@@ -1,10 +1,10 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-02. Version 0.1.3-dev: minimum SDK 34, target/compile SDK 37.
+Updated: 2026-12-02. Version 0.1.4-dev: minimum SDK 34, target/compile SDK 37.
 
 | Target | Build target | Physical device | System swipe-to-home |
 |---|---|---|---|
-| Android 14 / API 34 | minimum supported | launcher tests on connected NE2213; legacy injection/Binder/input/Shell discovery verified | experimental path; full cycle unverified |
+| Android 14 / API 34 | minimum supported | earlier NE2213 launcher/injection tests; 0.1.4 emulator tests | Shell HOME/cancel/overview and request adaptation verified in harness; physical swipe unverified |
 | Android 15 / API 35 | supported SDK range | not tested | not implemented |
 | Android 16 / API 36 | supported SDK range | earlier revision emulator tested; no physical device | not implemented |
 | Android 17 / API 37 | compile target | not tested | not implemented |
@@ -25,7 +25,13 @@ An optional experimental non-interactive HOME-to-icon transition exists. It is o
 by default. The separate interactive-recents setting uses a primary-display input
 monitor and the existing WMShell recents handler. Handler capture, monitor registration,
 event delivery and authenticated Binder were observed on the phone. Actual animation
-publication, HOME/overview/cancel completion and task selection remain unverified.
+publication and HOME/cancel/overview completion were subsequently exercised against
+real Android 14 WMShell using an emulator instrumentation harness. An adopted request
+with a Launcher3-created PendingIntent completed HOME; a request without a gesture
+was left unchanged. The harness invokes the adapter directly, not through LSPosed,
+and uses scripted progress, not real fingers. Task selection and physical input
+arbitration remain unverified. Version 0.1.4 adopts Quickstep's existing recents
+request instead of starting a second transition from the input monitor's MOVE.
 Do not treat a stock swipe returning HOME as evidence of our adapter running.
 The non-interactive HOME path is disabled when interactive recents is requested,
 so the two adapters cannot independently animate the same HOME return.
@@ -42,7 +48,7 @@ This is a functional foundation, not full Trebuchet parity.
 |---|---|---|
 | HOME role / app launching | yes | broader OEM validation |
 | App drawer / local search | yes | indexing shortcuts |
-| Launcher-local upward library swipe | yes | first swipe immediately after cold launch can be lost |
+| Launcher-local upward library swipe | yes; 1:1 travel, slop/cancel regression tests | cold-launch input timing still needs hardware QA |
 | Full-width swipe pages, dock, folders | yes; adaptive 2–6 rows | drag/reorder, folder renaming |
 | Adaptive/badged icons | yes | icon packs, themed icons |
 | Widget picker / binding / configuration | yes | resize handles, drag layout |
@@ -52,7 +58,7 @@ This is a functional foundation, not full Trebuchet parity.
 | Accessibility | native views/labels | TalkBack/device QA |
 | Notification dots | no | user-approved notification listener |
 | Custom recents / quick switch | experimental live-target cards | full history, dismissal, complete device validation |
-| Interactive home gesture | experimental opt-in adapter | full cycle unverified; stock retained on unknown contracts |
+| Interactive home gesture | experimental opt-in adapter | scripted Shell cycles verified; physical swipe/Quickstep arbitration unverified |
 | Predictive back | platform default | custom back integration |
 | Private Space | no | dedicated SDK 35+ locked-profile UX |
 

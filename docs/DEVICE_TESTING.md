@@ -3,7 +3,8 @@
 The connected NE2213 running Android 14 / LineageOS 21 was used for launcher tests,
 legacy LSPosed injection, authenticated Binder, Shell handler capture and input monitor
 delivery. Earlier revisions were tested on Android 14/16 x86_64 emulators.
-See [recorded verification](VERIFICATION.md). End-to-end interactive animation
+See [recorded verification](VERIFICATION.md). Scripted Shell animation cycles were
+subsequently tested on Android 14. End-to-end physical gestures/Quickstep arbitration
 and modern libxposed injection remain unverified.
 
 1. Keep another working HOME launcher installed. Use a test device, not your only phone.
@@ -41,6 +42,9 @@ device testing before this setting can be recommended for everyday use.
 finger-following frames, release-to-HOME, hold-to-overview, reverse/cancel,
 task selection, Binder death and timeout with logs proving animation publication
 and exactly-once completion. A stock swipe reaching HOME does not satisfy this test.
+Version 0.1.4 should log `Adopted stock Shell recents request` before publication.
+Verify that only one transition is started, that the original runner receives
+cancellation, and that a declined/unknown request remains with stock Quickstep.
 Restarting SystemUI on a secured phone can require unlocking again; do not mistake
 the deliberately excluded keyguard path for a failed desktop gesture.
 

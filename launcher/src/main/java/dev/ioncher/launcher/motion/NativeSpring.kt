@@ -30,7 +30,9 @@ class NativeSpring(private val update: (Float) -> Unit) : Closeable, Choreograph
         destination = value
         target(handle, value.toDouble())
         if (!scheduled) {
-            previous = 0
+            // Start at request time; waiting for a second vsync added a dead frame
+            // to every finger-up, especially visible on a 60 Hz screen.
+            previous = System.nanoTime()
             scheduled = true
             choreographer.postFrameCallback(this)
         }
@@ -43,7 +45,7 @@ class NativeSpring(private val update: (Float) -> Unit) : Closeable, Choreograph
     override fun doFrame(frameTimeNanos: Long) {
         if (handle == 0L) return
         val generation = frameGeneration
-        val dt = if (previous == 0L) 0.0 else (frameTimeNanos - previous) / 1e9
+        val dt = if (previous == 0L) 0.0 else ((frameTimeNanos - previous) / 1e9).coerceAtLeast(0.0)
         previous = frameTimeNanos
         update(step(handle, dt).toFloat())
         // Updates can close, snap or retarget this spring. Do not touch a freed handle or

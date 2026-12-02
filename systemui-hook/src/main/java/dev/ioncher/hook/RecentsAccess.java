@@ -15,6 +15,11 @@ final class RecentsAccess {
     private Method start;
     private Class<?> runner;
     private Method asInterface;
+    private volatile java.util.function.Consumer<Object[]> requestAdapter = args -> {};
+    private boolean requestHookReady;
+
+    void onRequest(java.util.function.Consumer<Object[]> adapter) { requestAdapter = adapter; }
+    boolean canAdaptRequest() { return requestHookReady; }
 
     void install(HookRuntime hooks, ClassLoader loader) {
         try {
@@ -26,6 +31,13 @@ final class RecentsAccess {
                 .getMethod("asInterface", IBinder.class);
             start = recentsType.getMethod("startRecentsTransition", PendingIntent.class,
                 Intent.class, Bundle.class, Class.forName("android.app.IApplicationThread", false, loader), runner);
+            hooks.before(start, (receiver, args) -> {
+                // Keep WMShell's original call and its exception behavior. Only the
+                // validated arguments change; no second startRecentsTransition call.
+                if (receiver == handler) requestAdapter.accept(args);
+                return HookRuntime.Decision.PROCEED;
+            });
+            requestHookReady = true;
             hooks.afterSuccess(transitions.getMethod("addHandler", handlerType), (receiver, args) -> {
                 try {
                     if (recentsType.isInstance(args[0])) {

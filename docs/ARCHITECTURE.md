@@ -61,17 +61,29 @@ with a known Dagger-provider fallback for already initialized/optimized SystemUI
 No global TransitionPlayer replacement is used. A primary-display input monitor
 considers only bottom-edge, single-pointer gestures with Ioncher as HOME, an
 authenticated opt-in client, gesture navigation, unlocked keyguard and a fullscreen app.
-Shell starts its own recents transition. A same-process typed runner accepts its
-controller and targets without copying version-specific hidden AIDL stubs.
+Quickstep's existing `startRecentsTransition` request is adapted only when an eligible
+bottom-edge gesture is active. Its creator must match the ROM's configured recents
+package. The adapter prepares the replacement HOME PendingIntent, runner, stock
+cancellation contract and timeout before changing arguments. It retains the request's
+transient-launch/source/timing options, calls the original Shell method exactly once,
+and notifies the original runner of cancellation. Modern libxposed explicitly forwards
+changed arguments to `chain.proceed(args)`; legacy callbacks edit `param.args`.
+The input monitor no longer issues a competing second transition on MOVE.
+A same-process typed runner accepts the controller and targets without copying
+version-specific hidden AIDL stubs. Unknown contracts leave the request untouched.
 
 The adapter wraps eligible app layers under Shell's disposable animation leashes.
 Only wrapper capabilities cross Binder. Preparation, restore and completion run
 on Shell's executor. Binder death, cancellation and timeout converge through an
 atomic completion gate. The client presents live-target overview slots, animates
 wrappers on Choreographer, and requests HOME, cancellation or selection through an
-authenticated session. This is a prototype: no complete drag/overview/selection
-cycle has been validated, and it currently lacks a full recent-task history,
-dismissal UI, PiP handoff and fully validated Quickstep input arbitration.
+authenticated session. Rectangles are interpolated in screen space with a uniform
+scale plus centered crop, not independent X/Y distortion. Release/retarget starts
+at the last displayed rectangle. Drag updates are coalesced to Choreographer frames.
+Scripted HOME/cancel/overview cycles and request adaptation were exercised against
+Android 14 WMShell in an emulator harness. This is still a prototype: real
+finger/Quickstep arbitration, a full recent-task history, dismissal and PiP handoff
+remain unverified.
 Shell remains responsible for keyguard, split screen and transition completion.
 
 ## Rendering
@@ -82,5 +94,11 @@ and AppWidgetHost behavior. The full-width pager is retained across catalog upda
 icon cells fill its viewport instead of scrolling inside a short fixed-height grid.
 Re-grabbing a moving page stops at its current position. Library animation has a
 single owner; resume no longer starts a competing scale/alpha animation.
+The sheet uses its full height as gesture travel, matching its rendered displacement.
+Only a claimed vertical drag stops the spring; child taps/scrolls do not. Pages consume
+touch slop before moving, track each input event once, and catch taps during settling.
+UI springs use critical damping to avoid the former endpoint bounce. App launching
+uses the platform transition rather than a forced tiny-icon scale-up animation;
+a custom reversible app-open transition is not implemented.
 This is not yet a fully native Vulkan desktop renderer. No busy 120 Hz loop, priority
 hacks, global animation-scale changes or SurfaceFlinger patches.

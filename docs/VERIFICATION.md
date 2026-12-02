@@ -1,5 +1,36 @@
 # Verification — 2026-12-02
 
+## Version 0.1.4-dev motion revision
+
+* `./build.sh` passed: host native CTest including monotonic critical-damping tests
+  at 60/90/120 Hz, four launcher geometry JVM tests, four bridge JVM tests, eight
+  installer/artifact-parser tests, APK/AAR builds, all lint and packaging checks.
+  Geometry tests cover uniform scaling, portrait/landscape crops, continuity at
+  release at 101 drag positions, cancellation and retargeting.
+* Sixteen launcher instrumentation tests passed on AOSP Android 14 x86_64:
+  the previous twelve plus 1:1 drawer travel/cancel, child-scroll non-interference,
+  page dragging over clickable icons/slop and suppressing icon taps in mid-settle.
+* A platform-test-signed harness exercised the actual Android 14 Shell controller:
+  live target publication -> scripted progress -> HOME, cancellation returning to
+  Settings, and overview -> HOME all completed via the client callback, before timeout.
+  Updated client code with frame-coalesced progress was also exercised.
+* Initial harness launches force-stopped SystemUI, breaking normal keyguard service
+  connections. Those launches are not input-arbitration evidence. A subsequent
+  `am instrument --no-restart` run kept the real SystemUI process and unlocked state.
+  A Launcher3-context donor supplied a real PendingIntent: without a candidate the
+  request remained unchanged; with a scripted candidate it was adapted, stock
+  cancellation was delivered, Shell published one target and Ioncher completed HOME.
+  The adapter was called directly and the original method invoked once by the harness,
+  not intercepted through LSPosed. The donor needed root on the debuggable emulator
+  because its test signer differed from Launcher3's. This is not device input QA.
+* The user's physical phone was absent from ADB throughout this revision; no 0.1.4
+  installation or performance assessment on that phone is claimed.
+* Previous GitHub run 46867070502 failed during signer-output parsing, after the Android
+  build passed. The verifier now accepts SDK-range signer labels as well as numbered
+  labels, compares all signing digests and excludes Source Stamp certificates, with
+  regression tests. The exact CI output was not retained; the next CI run is a
+  separate check, not presumed successful from the local build.
+
 ## Version 0.1.3-dev checks
 
 * JDK 21, Gradle 9.3.1, AGP 9.1.1, compile/target SDK 37, min SDK 34.
@@ -38,9 +69,11 @@
 
 ## Unverified and outstanding
 
-A complete interactive drag -> live surface publication -> HOME/overview/cancel
-cycle has **not** been demonstrated. The phone became secured again after SystemUI
-restart; the hook intentionally excludes keyguard. A stock swipe reaching HOME is
+A real-finger drag -> live surface publication -> HOME/overview/cancel cycle has
+**not** been demonstrated. Scripted Shell cycles above do not verify Quickstep input
+arbitration, original-runner cleanup under real timing, or physical-device smoothness.
+The phone became secured during earlier SystemUI restarts; the hook intentionally
+excludes keyguard. A stock swipe reaching HOME is
 not credited as our animation. The recents prototype lacks full recent-task history,
 dismissal UI and validated Quickstep input arbitration. PiP/split/keyguard transition
 stress, rotation, client death during real ownership, watchdog recovery, ARM frame-time

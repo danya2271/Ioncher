@@ -8,9 +8,10 @@ public final class IoncherModule extends XposedModule {
     private final SystemUiHooks hooks = new SystemUiHooks(new HookRuntime() {
         @Override public void before(Method method, Before callback) {
             hook(method).intercept(chain -> {
-                Decision decision = callback.invoke(chain.getThisObject(), chain.getArgs().toArray());
+                Object[] args = chain.getArgs().toArray();
+                Decision decision = callback.invoke(chain.getThisObject(), args);
                 // Keep the original call outside module exception handlers; never retry it.
-                return decision.skipOriginal() ? decision.value() : chain.proceed();
+                return decision.skipOriginal() ? decision.value() : chain.proceed(args);
             });
         }
         @Override public void afterSuccess(Method method, After callback) {

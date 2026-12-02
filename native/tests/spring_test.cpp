@@ -9,6 +9,18 @@ static void check(bool condition, const char* message) {
     if (!condition) { std::cerr << message << '\n'; std::exit(1); }
 }
 int main() {
+    // The UI default must not visibly bounce past a page/sheet endpoint.
+    for (double hz : {60.0, 90.0, 120.0}) {
+        ioncher::Spring spring;
+        spring.target(1.0);
+        double previous = 0;
+        for (int i = 0; i < hz; ++i) {
+            const double value = spring.step(1.0 / hz);
+            check(value >= previous && value <= 1.0, "UI default bounced past its endpoint");
+            previous = value;
+        }
+        check(spring.settled(), "UI default took over one second to settle");
+    }
     for (double damping : {0.65, 1.0, 1.4}) {
         ioncher::Spring a(5.5, damping), b(5.5, damping);
         a.target(1.0); b.target(1.0);

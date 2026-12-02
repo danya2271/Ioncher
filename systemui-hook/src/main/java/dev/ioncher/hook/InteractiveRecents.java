@@ -12,6 +12,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Choreographer;
 import android.view.MotionEvent;
@@ -36,16 +37,18 @@ final class InteractiveRecents {
     private final AtomicLong ids = new AtomicLong();
     private Object monitor, receiver;
     private Method pilfer;
-    private Session active;
-    private float downX, downY;
-    private long downTime, lastMove;
-    private boolean candidate;
-    private boolean failed;
+    private volatile Session active;
+    private float downY;
+    private volatile long downTime;
+    private long lastMove;
+    private volatile boolean candidate;
+    private volatile boolean failed;
     private float previousY, velocity;
     private final String descriptor = "android.view.IRecentsAnimationRunner";
 
     InteractiveRecents(Context context, Handler main, BridgeClient client, RecentsAccess access) {
         this.context = context; this.main = main; this.client = client; this.access = access;
+        access.onRequest(this::adaptRequest);
     }
     void install(ClassLoader loader) {
         main.post(() -> {
@@ -82,7 +85,47 @@ final class InteractiveRecents {
             }
         });
     }
-    boolean available() { return !failed && monitor != null && access.ready(); }
+    boolean available() { return !failed && monitor != null && access.ready() && access.canAdaptRequest(); }
+    private synchronized void adaptRequest(Object[] args) {
+        if (!candidate || active != null || !available() || !client.canRecents() ||
+            SystemClock.uptimeMillis() - downTime > 400 || args.length != 5) return;
+        Session session = null;
+        boolean adapted = false;
+        try {
+            if (!(args[0] instanceof PendingIntent original) || args[4] == null) return;
+            int resource = context.getResources().getIdentifier("config_recentsComponentName", "string", "android");
+            ComponentName stock = resource == 0 ? null : ComponentName.unflattenFromString(
+                context.getString(resource));
+            if (stock == null || !stock.getPackageName().equals(original.getCreatorPackage())) return;
+            KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
+            if (keyguard == null || keyguard.isKeyguardLocked()) return;
+            session = new Session(ids.incrementAndGet());
+            Object runner = session.prepareRunner();
+            PendingIntent home = session.homeIntent();
+            Intent fillIn = new Intent();
+            session.prepareStockCancellation(args[4]);
+            // Recovery is armed before publishing the runner or modifying arguments.
+            if (!main.postDelayed(session.timeout, 1500)) return;
+            active = session;
+            args[0] = home;
+            args[1] = fillIn;
+            // Preserve Shell's transient-launch/source/timing options from Quickstep.
+            args[3] = null;
+            args[4] = runner;
+            adapted = true;
+            session.notifyStockCancelled();
+            Log.i("IoncherHook", "Adopted stock Shell recents request");
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            if (adapted) {
+                // Keep the armed timeout if anything fails after ownership changed.
+                session.finish(false);
+                Log.w("IoncherHook", "Adopted recents request cancelled", error);
+            } else {
+                if (session != null) main.removeCallbacks(session.timeout);
+                Log.w("IoncherHook", "Recents request unchanged; stock retained", error);
+            }
+        }
+    }
     private boolean eligible() {
         if (!available() || !client.canRecents()) {
             Log.i("IoncherHook", "Gesture retained by stock: adapter/client not ready");
@@ -119,7 +162,7 @@ final class InteractiveRecents {
         if (event.getPointerCount() != 1) {
             candidate = false; if (active != null) active.finish(false); return;
         }
-        float y = event.getY(), x = event.getX();
+        float y = event.getY();
         int height = context.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds().height();
         float density = context.getResources().getDisplayMetrics().density;
         switch (event.getActionMasked()) {
@@ -127,7 +170,7 @@ final class InteractiveRecents {
                 if (active != null) return;
                 candidate = y >= height - 28 * density && eligible();
                 if (candidate) Log.i("IoncherHook", "Ioncher bottom-edge gesture candidate");
-                downX = x; downY = y; downTime = event.getEventTime();
+                downY = y; downTime = event.getEventTime();
                 lastMove = downTime; previousY = y; velocity = 0;
             }
             case MotionEvent.ACTION_MOVE -> {
@@ -136,12 +179,8 @@ final class InteractiveRecents {
                 if (dt > 0) velocity = (previousY - y) * 1000f / dt;
                 if (Math.abs(previousY - y) > 2 * density) lastMove = event.getEventTime();
                 previousY = y;
-                if (active == null && downY - y > 18 * density &&
-                    downY - y > Math.abs(x - downX) * 1.3f) {
-                    // Begin Shell animation first. Pilfer only after a valid live target arrives.
-                    active = new Session(ids.incrementAndGet());
-                    active.start();
-                }
+                // Quickstep already requested Shell preparation on DOWN. Its request
+                // is adopted above; never race it with another transition from MOVE.
                 if (active != null) active.progress((downY - y) / (height * .55f));
             }
             case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -162,6 +201,10 @@ final class InteractiveRecents {
         final long id;
         final AtomicBoolean done = new AtomicBoolean();
         final AtomicBoolean controllerFinished = new AtomicBoolean();
+        final AtomicBoolean stockNotified = new AtomicBoolean();
+        Object stockRunner;
+        Method stockCancelled;
+        Object emptySnapshots;
         private record Owned(SurfaceControl app, SurfaceControl parent, SurfaceControl wrapper) {}
         final List<Owned> surfaces = new ArrayList<>();
         Object controller;
@@ -196,9 +239,7 @@ final class InteractiveRecents {
         final List<Integer> taskIds = new ArrayList<>();
         final Binder runner = new Binder();
         Session(long id) { this.id = id; }
-        void start() {
-            Log.i("IoncherHook", "Requesting interactive Shell recents transition");
-            try {
+        Object prepareRunner() throws ReflectiveOperationException {
                 Class<?> listener = Class.forName("android.view.IRecentsAnimationRunner");
                 Object proxy = Proxy.newProxyInstance(listener.getClassLoader(), new Class<?>[]{listener},
                     (object, method, args) -> {
@@ -219,17 +260,47 @@ final class InteractiveRecents {
                 // Same-process Shell receives a typed interface; no hard-coded AIDL transaction
                 // numbers or version-dependent Parcel layouts, and no copied platform stubs.
                 runner.attachInterface((android.os.IInterface) proxy, descriptor);
+                return proxy;
+        }
+        void prepareStockCancellation(Object original) throws ReflectiveOperationException {
+            Class<?> listener = Class.forName("android.view.IRecentsAnimationRunner");
+            Method cancelled = java.util.Arrays.stream(listener.getMethods())
+                .filter(m -> m.getName().equals("onAnimationCanceled") && m.getParameterCount() == 2 &&
+                    m.getParameterTypes()[0] == int[].class && m.getParameterTypes()[1].isArray() &&
+                    m.getParameterTypes()[1].getComponentType().getName().equals("android.window.TaskSnapshot"))
+                .findFirst().orElseThrow(() -> new NoSuchMethodException("Recents cancellation"));
+            if (!listener.isInstance(original)) throw new IllegalArgumentException("Unexpected stock runner");
+            emptySnapshots = java.lang.reflect.Array.newInstance(cancelled.getParameterTypes()[1].getComponentType(), 0);
+            stockRunner = original;
+            stockCancelled = cancelled;
+        }
+        void notifyStockCancelled() {
+            if (stockRunner == null || !stockNotified.compareAndSet(false, true)) return;
+            client.worker(() -> {
+                try { stockCancelled.invoke(stockRunner, new int[0], emptySnapshots); }
+                catch (ReflectiveOperationException | RuntimeException error) {
+                    Log.w("IoncherHook", "Stock recents cancellation delivery failed", error);
+                }
+            });
+        }
+        PendingIntent homeIntent() {
+            Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                .setComponent(new ComponentName(Protocol.LAUNCHER_PACKAGE, "dev.ioncher.launcher.HomeActivity"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("ioncher_recents_session", id);
+            return PendingIntent.getActivity(context, 0x494F, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        }
+        // Kept for isolated Shell contract tests. Production only adapts the stock request.
+        void start() {
+            Log.i("IoncherHook", "Requesting interactive Shell recents transition");
+            try {
+                prepareRunner();
             } catch (Throwable error) {
                 Log.w("IoncherHook", "Recents listener unavailable", error);
                 finish(false); return;
             }
-            Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                .setComponent(new ComponentName(Protocol.LAUNCHER_PACKAGE, "dev.ioncher.launcher.HomeActivity"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("ioncher_recents_session", id);
-            PendingIntent pending = PendingIntent.getActivity(context, 0x494F,
-                intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             main.postDelayed(timeout, 1500);
-            access.start(pending, runner, error -> {
+            access.start(homeIntent(), runner, error -> {
                 Log.w("IoncherHook", "Shell recents start failed; stock retained", error);
                 main.post(() -> finish(false));
             });
@@ -286,7 +357,9 @@ final class InteractiveRecents {
                 main.post(() -> {
                     if (done.get()) return;
                     try {
-                        pilfer.invoke(monitor);
+                        notifyStockCancelled();
+                        // A short tap can end before Shell has prepared a surface.
+                        if (candidate) pilfer.invoke(monitor);
                         published = true;
                         main.removeCallbacks(timeout);
                         main.postDelayed(timeout, 15000); // Covers a stuck drag/overview/client.
@@ -344,6 +417,7 @@ final class InteractiveRecents {
         }
         void cleanup(boolean cancelled) {
             main.removeCallbacks(timeout);
+            notifyStockCancelled();
             if (active == this) active = null;
             candidate = false;
             if (published) client.recentsEnded(id, cancelled);

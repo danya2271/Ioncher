@@ -26,16 +26,14 @@ class HomeSurfaceAnimator {
             if (done) return
             if (!foreground) { end(true); return }
             val p = value.coerceIn(0f, 1f)
-            fun lerp(a: Int, b: Int) = (a + (b - a) * p).toInt()
-            val frame = Rect(lerp(source.left, destination.left), lerp(source.top, destination.top),
-                lerp(source.right, destination.right), lerp(source.bottom, destination.bottom))
+            val frame = SurfaceGeometry.between(source.motionRect(), destination.motionRect(), p, arc = true)
+            val pose = SurfaceGeometry.fit(source.width().toFloat(), source.height().toFloat(), frame)
             try {
                 if (!leash.isValid) { end(true); return }
-                transaction.setScale(leash, frame.width().toFloat() / source.width(),
-                    frame.height().toFloat() / source.height())
-                    .setPosition(leash, frame.left.toFloat(), frame.top.toFloat())
-                    .setCrop(leash, Rect(0, 0, source.width(), source.height()))
-                    .setAlpha(leash, 1f - ((p - 0.7f) / 0.3f).coerceIn(0f, 1f)).apply()
+                transaction.setScale(leash, pose.scale, pose.scale)
+                    .setPosition(leash, pose.x, pose.y)
+                    .setCrop(leash, pose.cropRect())
+                    .setAlpha(leash, 1f - ((p - .85f) / .15f).coerceIn(0f, 1f)).apply()
                 if (value == 1f) main.post { end(true) }
             } catch (_: RuntimeException) { end(true) }
         }

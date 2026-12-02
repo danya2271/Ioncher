@@ -55,8 +55,11 @@ Xposed framework. The launcher also works without the bridge.
 Observation is the default. «Системные жесты и Recents» enables an experimental
 primary-display fullscreen gesture path. Legacy LSPosed injection, input-monitor
 delivery, Shell handler discovery and authenticated Binder were verified on the
-connected Android 14 phone. A complete interactive drag/HOME/overview cycle is
-still unverified. This is not a validated Quickstep replacement.
+connected Android 14 phone. Version 0.1.4 adapts the existing Quickstep recents request,
+instead of starting a competing transition. Scripted HOME/cancel/overview cycles and
+request adaptation were verified against Android 14 WMShell in an emulator harness;
+real finger/Quickstep arbitration and Trebuchet-equivalent behavior remain unverified.
+This is not a validated Quickstep replacement.
 After updating the hook APK, restart SystemUI or reboot to load the new code.
 
 ## Interface

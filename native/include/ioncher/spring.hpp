@@ -5,7 +5,7 @@ namespace ioncher {
 // and after missed frames. Retargeting preserves velocity.
 class Spring {
 public:
-    Spring(double frequency_hz = 5.5, double damping_ratio = 0.82);
+    Spring(double frequency_hz = 4.5, double damping_ratio = 1.0);
     void reset(double value, double velocity = 0.0);
     void target(double value);
     double step(double seconds);

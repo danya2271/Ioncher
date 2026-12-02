@@ -3,7 +3,6 @@ package dev.ioncher.launcher
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
-import android.app.ActivityOptions
 import android.app.role.RoleManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
@@ -124,7 +123,6 @@ class HomeActivity : Activity() {
             if (!drawerOpen && value == 0f) drawer.visibility = View.GONE
         }
         root.hold = { spring.snap(root.progress) }
-        root.settle = { spring.animateTo(if (drawerOpen) 1f else 0f) }
         root.canSwipe = { downY, dy ->
             if (drawerOpen) dy > 0 && !search.hasFocus() && !drawerScroll.canScrollVertically(-1)
             else dy < 0 && downY > root.height * 0.68f
@@ -497,13 +495,9 @@ class HomeActivity : Activity() {
             addTile(grid, Space(this), grid.columnCount)
     }
     private fun launch(app: AppEntry) {
-        val source = iconViews[app.component.packageName]?.lastOrNull { it.isShown && it.getGlobalVisibleRect(Rect()) }
         closeDrawer()
         try {
-            val options = source?.let {
-                ActivityOptions.makeScaleUpAnimation(it, 0, 0, it.width, it.height).toBundle()
-            }
-            repository.launcherApps.startMainActivity(app.component, app.user, null, options)
+            repository.launcherApps.startMainActivity(app.component, app.user, null, null)
         }
         catch (_: RuntimeException) { toast("Приложение недоступно или профиль заблокирован") }
     }

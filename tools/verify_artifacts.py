@@ -21,10 +21,18 @@ def require(condition, message):
         raise SystemExit(message)
 
 
+def signer_digests(output):
+    # v3.1 rotated-key output identifies signers by SDK range instead of "#1".
+    # Source-stamp certificates are deliberately excluded.
+    return frozenset(re.findall(
+        r"^Signer (?:#\d+|\([^\r\n]+\)) certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$",
+        output, re.MULTILINE))
+
+
 def inspect_apk(apk, tools, entry=None, modern=False):
     signature = run(tools / "apksigner", "verify", "--verbose", "--print-certs", apk)
-    digest = re.search(r"Signer #1 certificate SHA-256 digest: (\w+)", signature)
-    require(digest is not None, f"Missing signing certificate: {apk}")
+    digests = signer_digests(signature)
+    require(digests, f"Missing signing certificate: {apk}\n{signature}")
     run(tools / "zipalign", "-c", "-P", "16", "4", apk)
     badging = run(tools / "aapt2", "dump", "badging", apk)
     require(re.search(r"^(?:minSdkVersion|sdkVersion):'34'$", badging, re.MULTILINE),
@@ -58,7 +66,7 @@ def inspect_apk(apk, tools, entry=None, modern=False):
                         "Missing legacy module metadata/scope")
                 resources = run(tools / "aapt2", "dump", "resources", apk)
                 require("com.android.systemui" in resources, "Legacy SystemUI scope absent")
-    return digest[1]
+    return digests
 
 
 def main():
