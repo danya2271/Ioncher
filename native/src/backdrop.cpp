@@ -26,7 +26,8 @@ void main() {
     base = mix(base, vec3(0.99, 0.62, 0.57), coral * 0.88);
     float edge = p.x + 0.3 * sin(p.y * 3.6) - 0.13;
     base = mix(base, vec3(0.23, 0.33, 0.66), (1.0 - smoothstep(-0.15, 0.06, edge)) * 0.8);
-    float fold = exp(-80.0 * pow(p.x - 0.30 + 0.17 * sin(p.y * 3.5), 2.0));
+    float foldDistance = p.x - 0.30 + 0.17 * sin(p.y * 3.5);
+    float fold = exp(-80.0 * foldDistance * foldDistance);
     base += vec3(0.19, 0.21, 0.31) * fold * 0.5;
     base *= 0.86 + 0.14 * p.y;
     color = vec4(base, 1.0);
