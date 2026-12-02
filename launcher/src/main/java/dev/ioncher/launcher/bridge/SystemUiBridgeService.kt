@@ -1,0 +1,120 @@
+package dev.ioncher.launcher.bridge
+
+import android.app.Service
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Binder
+import android.os.IBinder
+import dev.ioncher.bridge.IIoncherBridge
+import dev.ioncher.bridge.ISystemUiSession
+import dev.ioncher.bridge.ILauncherAnimation
+import dev.ioncher.bridge.ITransitionFinish
+import dev.ioncher.bridge.Protocol
+import dev.ioncher.launcher.motion.HomeSurfaceAnimator
+
+object BridgeState {
+    @Volatile var status = "SystemUI не подключён"
+    @Volatile var transitions = 0L
+}
+
+/** STATUS_BAR_SERVICE restricts binding; verify platform-signed SystemUI on every call. */
+class SystemUiBridgeService : Service() {
+    private val lock = Any()
+    private var session: ISystemUiSession? = null
+    private var death: IBinder.DeathRecipient? = null
+    private var lastSequence = 0L
+    private val animator = HomeSurfaceAnimator()
+    private val animationBinder = object : ILauncherAnimation.Stub() {
+        override fun animateHome(id: Long, surface: android.view.SurfaceControl?,
+                                 source: android.graphics.Rect?, packageName: String?,
+                                 completion: ITransitionFinish?) {
+            authenticate()
+            require(id > 0)
+            requireNotNull(surface)
+            try {
+                requireNotNull(source)
+                requireNotNull(completion)
+                val app = Protocol.bounded(packageName, 256)
+                require(source.width() in 1..16384 && source.height() in 1..16384)
+                if ((clientCapabilities() and Protocol.CAP_OWN_TRANSITION) == 0) {
+                    surface.release()
+                    completion.finish(id)
+                    return
+                }
+                animator.start(id, surface, source, app, completion)
+            } catch (error: RuntimeException) {
+                surface.release()
+                throw error
+            }
+        }
+        override fun cancel(id: Long) { authenticate(); animator.cancel(id) }
+    }
+    private fun clientCapabilities(): Int = Protocol.CAP_OBSERVE or
+        if (getSharedPreferences("workspace", MODE_PRIVATE).getBoolean("experimental_home", false) &&
+            HomeSurfaceAnimator.target != null)
+            Protocol.CAP_OWN_TRANSITION else 0
+
+    private fun authenticate() {
+        val uid = Binder.getCallingUid()
+        val packages = packageManager.getPackagesForUid(uid)?.toSet().orEmpty()
+        if (Protocol.SYSTEM_UI_PACKAGE !in packages ||
+            packageManager.checkSignatures("android", Protocol.SYSTEM_UI_PACKAGE) != PackageManager.SIGNATURE_MATCH)
+            throw SecurityException("Platform-signed SystemUI required")
+    }
+    private fun clearSession() {
+        val previous = session
+        val recipient = death
+        session = null
+        death = null
+        lastSequence = 0
+        if (previous != null && recipient != null)
+            previous.asBinder().unlinkToDeath(recipient, 0)
+    }
+    private val binder = object : IIoncherBridge.Stub() {
+        override fun getProtocolVersion(): Int { authenticate(); return Protocol.VERSION }
+        override fun getClientCapabilities(): Int { authenticate(); return clientCapabilities() }
+        override fun getAnimationClient(): ILauncherAnimation { authenticate(); return animationBinder }
+        override fun attach(client: ISystemUiSession?, version: Int, capabilities: Int,
+                            adapter: String?, fingerprint: String?) {
+            authenticate()
+            requireNotNull(client)
+            require(Protocol.compatible(version, capabilities)) { "Unsupported protocol/capability" }
+            val name = Protocol.bounded(adapter, 160)
+            Protocol.bounded(fingerprint, 512)
+            synchronized(lock) {
+                clearSession()
+                val endpoint = client.asBinder()
+                val recipient = IBinder.DeathRecipient {
+                    synchronized(lock) {
+                        if (session?.asBinder() == endpoint) {
+                            clearSession()
+                            animator.close()
+                            BridgeState.status = "Соединение с SystemUI потеряно"
+                        }
+                    }
+                }
+                endpoint.linkToDeath(recipient, 0)
+                session = client
+                death = recipient
+                BridgeState.transitions = 0
+                BridgeState.status = "Наблюдение: $name"
+            }
+        }
+        override fun transitionObserved(sequence: Long, type: Int, changeCount: Int) {
+            authenticate()
+            Protocol.validateNotice(sequence, changeCount)
+            synchronized(lock) {
+                if (session == null || sequence <= lastSequence) return
+                lastSequence = sequence
+                BridgeState.transitions++
+            }
+        }
+    }
+    override fun onBind(intent: Intent): IBinder = binder
+    override fun onDestroy() {
+        synchronized(lock) { clearSession() }
+        animator.close()
+        BridgeState.status = "Сервис моста остановлен"
+        super.onDestroy()
+    }
+}

@@ -10,3 +10,5 @@ local.properties
 dist/
 out/
 *.log
+__pycache__/
+*.pyc

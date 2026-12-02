@@ -1,0 +1,199 @@
+package dev.ioncher.hook;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.BroadcastReceiver;
+import android.content.ServiceConnection;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.RemoteException;
+import android.util.Log;
+import dev.ioncher.bridge.IIoncherBridge;
+import dev.ioncher.bridge.ISystemUiSession;
+import dev.ioncher.bridge.ILauncherAnimation;
+import dev.ioncher.bridge.ITransitionFinish;
+import dev.ioncher.bridge.Protocol;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+
+/** All IPC runs on the worker, never on the Shell thread. */
+final class BridgeClient implements ServiceConnection {
+    private final Context context;
+    private final Handler main;
+    private final Handler worker;
+    private final String adapter;
+    private volatile IIoncherBridge remote;
+    private volatile boolean enabled = true;
+    private volatile boolean animationEnabled;
+    private volatile ILauncherAnimation animation;
+    private volatile Runnable onDeath = () -> {};
+    private final AtomicBoolean pending = new AtomicBoolean();
+    private final AtomicLong sequence = new AtomicLong();
+    private boolean bound;
+    private int attempts;
+    private boolean started;
+    private IBinder.DeathRecipient death;
+    private final ISystemUiSession session = new ISystemUiSession.Stub() {
+        @Override public void setObservationEnabled(boolean value) {
+            int uid = android.os.Binder.getCallingUid();
+            try {
+                int expected = context.getPackageManager().getPackageUid(Protocol.LAUNCHER_PACKAGE, 0);
+                if (uid != expected) throw new SecurityException("Launcher UID required");
+            } catch (PackageManager.NameNotFoundException e) {
+                throw new SecurityException("Launcher missing", e);
+            }
+            enabled = value;
+        }
+    };
+    BridgeClient(Context context, Handler main, Handler worker, String adapter) {
+        this.context = context;
+        this.main = main;
+        this.worker = worker;
+        this.adapter = adapter;
+    }
+    void start() {
+        main.post(() -> {
+            if (started) return;
+            started = true;
+            context.registerReceiver(new BroadcastReceiver() {
+                @Override public void onReceive(Context ignored, Intent event) { attempts = 0; bind(); }
+            }, new IntentFilter(Intent.ACTION_USER_UNLOCKED), Context.RECEIVER_EXPORTED);
+            IntentFilter packages = new IntentFilter();
+            packages.addAction(Intent.ACTION_PACKAGE_ADDED);
+            packages.addAction(Intent.ACTION_PACKAGE_REPLACED);
+            packages.addDataScheme("package");
+            context.registerReceiver(new BroadcastReceiver() {
+                @Override public void onReceive(Context ignored, Intent event) {
+                    if (event.getData() != null && Protocol.LAUNCHER_PACKAGE.equals(
+                        event.getData().getSchemeSpecificPart())) { attempts = 0; bind(); }
+                }
+            }, packages, Context.RECEIVER_EXPORTED);
+            bind();
+        });
+    }
+    void bind() {
+        main.post(() -> {
+            if (bound) return;
+            attempts++;
+            try {
+                // Companion APKs must use the same signing key; do not hand off to a squatter.
+                if (context.getPackageManager().checkSignatures(
+                    "dev.ioncher.hook", Protocol.LAUNCHER_PACKAGE) != PackageManager.SIGNATURE_MATCH) {
+                    Log.w("IoncherHook", "Launcher absent or companion signature mismatch");
+                    retry();
+                    return;
+                }
+                Intent intent = new Intent().setComponent(
+                    new ComponentName(Protocol.LAUNCHER_PACKAGE, Protocol.SERVICE_CLASS));
+                bound = context.bindService(intent, this, Context.BIND_AUTO_CREATE);
+                if (!bound) retry();
+            } catch (RuntimeException e) {
+                Log.w("IoncherHook", "Bridge unavailable; stock transitions retained", e);
+                retry();
+            }
+        });
+    }
+    private void retry() { if (attempts < 12) main.postDelayed(this::bind, 5000); }
+    void onClientDeath(Runnable listener) { onDeath = listener; }
+    void authenticateLauncher() {
+        int uid = android.os.Binder.getCallingUid();
+        try {
+            if (uid != context.getPackageManager().getPackageUid(Protocol.LAUNCHER_PACKAGE, 0))
+                throw new SecurityException("Launcher UID required");
+        } catch (PackageManager.NameNotFoundException error) {
+            throw new SecurityException("Launcher missing", error);
+        }
+    }
+    boolean canAnimate() { return animationEnabled && animation != null && remote != null; }
+    boolean animate(long id, android.view.SurfaceControl leash, android.graphics.Rect bounds,
+                    String app, ITransitionFinish completion, java.util.function.BooleanSupplier alive) {
+        ILauncherAnimation target = animation;
+        if (!canAnimate() || target == null) return false;
+        // Parcel in the worker. At most one narrow HOME transition is allowed at a time.
+        return worker.post(() -> {
+            try { if (alive.getAsBoolean()) target.animateHome(id, leash, bounds, app, completion); }
+            catch (RemoteException | RuntimeException error) { onDeath.run(); }
+        });
+    }
+    void cancel(long id) {
+        ILauncherAnimation target = animation;
+        if (target != null) worker.post(() -> {
+            try { target.cancel(id); } catch (RemoteException | RuntimeException ignored) { /* Watchdog owns finish. */ }
+        });
+    }
+    private void pollCapabilities(IIoncherBridge bridge) {
+        if (remote != bridge) return;
+        try {
+            animationEnabled = (bridge.getClientCapabilities() & Protocol.CAP_OWN_TRANSITION) != 0;
+        } catch (RemoteException | RuntimeException error) { disconnect(); return; }
+        worker.postDelayed(() -> pollCapabilities(bridge), 500);
+    }
+    @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+        worker.post(() -> {
+            try {
+                IIoncherBridge bridge = IIoncherBridge.Stub.asInterface(binder);
+                if (bridge.getProtocolVersion() != Protocol.VERSION) return;
+                IBinder.DeathRecipient recipient = () -> {
+                    if (remote != null && remote.asBinder() == binder) disconnect();
+                };
+                binder.linkToDeath(recipient, 0);
+                ILauncherAnimation animationClient;
+                try {
+                    bridge.attach(session, Protocol.VERSION, Protocol.CAP_OBSERVE,
+                        adapter, Build.FINGERPRINT);
+                    animationClient = bridge.getAnimationClient();
+                } catch (RemoteException | RuntimeException e) {
+                    binder.unlinkToDeath(recipient, 0);
+                    throw e;
+                }
+                if (!binder.isBinderAlive()) {
+                    binder.unlinkToDeath(recipient, 0);
+                    return;
+                }
+                death = recipient;
+                animation = animationClient;
+                remote = bridge;
+                attempts = 0;
+                pollCapabilities(bridge);
+                Log.i("IoncherHook", "Authenticated observation bridge connected");
+            } catch (RemoteException | RuntimeException e) {
+                Log.w("IoncherHook", "Protocol negotiation failed; stock transitions retained", e);
+            }
+        });
+    }
+    void observed(int type, int changes) {
+        if (!enabled || remote == null || changes < 0 || changes > 512 ||
+            !pending.compareAndSet(false, true)) return;
+        worker.post(() -> {
+            try {
+                IIoncherBridge target = remote;
+                if (target != null) target.transitionObserved(sequence.incrementAndGet(), type, changes);
+            } catch (RemoteException | RuntimeException e) {
+                disconnect();
+            } finally { pending.set(false); }
+        });
+    }
+    private void disconnect() {
+        IIoncherBridge old = remote;
+        remote = null;
+        animationEnabled = false;
+        animation = null;
+        if (old != null && death != null) old.asBinder().unlinkToDeath(death, 0);
+        death = null;
+        onDeath.run();
+    }
+    @Override public void onServiceDisconnected(ComponentName name) { disconnect(); }
+    @Override public void onNullBinding(ComponentName name) {
+        disconnect();
+        if (bound) { context.unbindService(this); bound = false; }
+    }
+    @Override public void onBindingDied(ComponentName name) {
+        disconnect();
+        if (bound) { context.unbindService(this); bound = false; }
+        main.postDelayed(this::bind, 5000);
+    }
+}

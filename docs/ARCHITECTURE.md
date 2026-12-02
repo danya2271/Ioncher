@@ -25,26 +25,33 @@ available public operations.
 3. It discovers and validates the default transition handler; observation hooks
    call the original exactly once.
 4. An explicitly bound launcher service authenticates the SystemUI UID.
-5. Metadata-only notices are sent asynchronously; the hook never claims ownership
-   or exports a system window in this first development revision.
-6. The protocol reserves capability-gated transition handoff. Capability negotiation
-   currently advertises observation only.
+5. Observation metadata is sent asynchronously. Default mode never claims transitions.
+6. An explicit launcher setting can enable the experimental HOME ownership capability.
 
-## Future owned-transition path (not enabled)
+## Experimental HOME path (off by default; not tested with LSPosed)
 
-Before `startAnimation` can return true without invoking stock animation:
+The adapter claims only a two-task fullscreen transition to Ioncher on the primary
+display. Unknown flags, layouts, multiple roots, rotations and keyguard fail open.
+The following mechanisms are implemented but still need rooted device validation:
 
-* an authenticated, protocol-compatible foreground client must be ready;
-* unsupported keyguard, PiP, split-screen, remote or merged transitions are excluded;
+* an authenticated, protocol-compatible client must explicitly opt in;
+* keyguard, PiP, split-screen, multiwindow and unknown changes are excluded;
 * start transaction, finish transaction and Shell callback remain owned by SystemUI;
-* install a bounded watchdog and Binder death recipient **before** handing off;
+* install an 800 ms watchdog and Binder death recipient **before** handing off;
 * post all transaction/finish work to Shell's executor;
 * finish/cancel/death/timeout must converge on an exactly-once completion;
-* release only module-owned SurfaceControl copies;
-* merge, consumption, rotation and launcher restart need explicit policies.
+* wrap the app's leash in a disposable container layer; only that layer crosses Binder;
+* client-side C++ spring drives public SurfaceControl scale/position/crop/alpha;
+* SystemUI reparents the original app leash back and removes the container, so late
+  client frames cannot change the original app;
+* merge cancels the active animation; consumed transitions do not repeat Shell completion;
+* launcher process death and client timeout converge on the same completion gate.
 
 The launcher never owns WMShell's final callback. The watchdog does not assume a
 particular system timeout. Never replace TransitionPlayer globally to obtain recents.
+The HOME animation is autonomous after HOME appears, not interactive gesture input.
+Some ROM transitions will not satisfy the deliberately narrow eligibility filter.
+Corner radius, blur, gesture velocity and custom Recents are not implemented.
 
 ## Rendering
 
