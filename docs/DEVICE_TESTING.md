@@ -1,7 +1,8 @@
 # Device validation and recovery
 
-No physical Android device was connected during initial development. An AOSP Android
-16 x86_64 emulator was used for startup, JNI/Choreographer and Binder identity tests.
+No physical Android device was connected during development. The current revision
+was tested on an AOSP Android 14 x86_64 emulator; an earlier revision was also tested
+on Android 16 for startup, JNI/Choreographer and Binder identity.
 See [recorded verification](VERIFICATION.md). LSPosed injection remains untested.
 
 1. Keep another working HOME launcher installed. Use a test device, not your only phone.
@@ -9,7 +10,8 @@ See [recorded verification](VERIFICATION.md). LSPosed injection remains untested
 3. Select Ioncher using Android's HOME role picker (also available in Ioncher settings).
 4. Test launching, search, folders, dock persistence, widget consent/configuration,
    rotation, work-profile app badging, TalkBack and process recreation without root.
-5. Install `systemui-hook-debug.apk`; enable it in an **API 101+** LSPosed manager,
+5. Install `dist/systemui-hook.apk` for LSPosed 1.9.2/legacy Xposed, or
+   `dist/systemui-hook-modern.apk` for a modern **API 101+** runtime. Enable it in LSPosed,
    scope **only** `com.android.systemui`, then restart SystemUI/reboot manually.
 6. Check `adb logcat -s IoncherHook IoncherBridge` and diagnostics in launcher settings.
    Observe normal transitions. System animations remain stock in the default mode.

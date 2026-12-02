@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.LauncherApps
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
@@ -26,8 +27,10 @@ class AppRepository(private val context: Context) {
         val result = ArrayList<AppEntry>()
         for (user in launcherApps.profiles) {
             // Private Space needs a dedicated unlock/visibility UX, not leaked search results.
-            val type = runCatching { launcherApps.getLauncherUserInfo(user)?.userType }.getOrNull()
-            if (type == "android.os.usertype.profile.PRIVATE") continue
+            if (Build.VERSION.SDK_INT >= 35) {
+                val type = runCatching { launcherApps.getLauncherUserInfo(user)?.userType }.getOrNull()
+                if (type == "android.os.usertype.profile.PRIVATE") continue
+            }
             val serial = users.getSerialNumberForUser(user)
             val activities = try { launcherApps.getActivityList(null, user) }
                 catch (_: SecurityException) { continue }

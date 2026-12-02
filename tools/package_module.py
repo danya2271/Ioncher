@@ -10,20 +10,30 @@ ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 APKS = {
     "launcher.apk": ROOT / "launcher/build/outputs/apk/debug/launcher-debug.apk",
-    "systemui-hook.apk": ROOT / "systemui-hook/build/outputs/apk/debug/systemui-hook-debug.apk",
+    "systemui-hook.apk": ROOT / "systemui-hook/build/outputs/apk/legacy/debug/systemui-hook-legacy-debug.apk",
+}
+MODERN_APK = ROOT / "systemui-hook/build/outputs/apk/modern/debug/systemui-hook-modern-debug.apk"
+OTHER_ARTIFACTS = {
+    "systemui-hook-modern.apk": MODERN_APK,
+    "launcher-androidTest.apk": ROOT / "launcher/build/outputs/apk/androidTest/debug/launcher-debug-androidTest.apk",
+    "bridge-api.aar": ROOT / "bridge-api/build/outputs/aar/bridge-api-debug.aar",
 }
 
 
 def main():
-    for apk in APKS.values():
-        if not apk.is_file():
-            raise SystemExit(f"Build the debug APK first: {apk.relative_to(ROOT)}")
+    artifacts = APKS | OTHER_ARTIFACTS
+    for artifact in artifacts.values():
+        if not artifact.is_file():
+            raise SystemExit(f"Build the debug artifact first: {artifact.relative_to(ROOT)}")
     DIST.mkdir(exist_ok=True)
     files = {p.name: p.read_bytes() for p in sorted((ROOT / "packaging/kernelsu").iterdir()) if p.is_file()}
     files.update({f"apks/{name}": path.read_bytes() for name, path in APKS.items()})
     files["checksums.json"] = json.dumps({name: hashlib.sha256(data).hexdigest()
         for name, data in sorted(files.items())}, indent=2).encode()
-    output = DIST / "Ioncher-0.1.0-dev-kernelsu.zip"
+    properties = dict(line.split("=", 1) for line in
+        (ROOT / "packaging/kernelsu/module.prop").read_text().splitlines()
+        if line and not line.startswith("#"))
+    output = DIST / f"Ioncher-{properties['version']}-kernelsu.zip"
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for name, data in sorted(files.items()):
             info = zipfile.ZipInfo(name, (2026, 12, 2, 0, 0, 0))
@@ -31,10 +41,10 @@ def main():
             info.external_attr = (0o100000 | mode) << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, data)
-    for name, source in APKS.items():
+    for name, source in artifacts.items():
         shutil.copy2(source, DIST / name)
     checksums = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}"
-                 for p in sorted([output, *(DIST / name for name in APKS)])]
+                 for p in sorted([output, *(DIST / name for name in artifacts)])]
     (DIST / "SHA256SUMS").write_text("\n".join(checksums) + "\n")
     print(f"Built {output.relative_to(ROOT)} ({output.stat().st_size:,} bytes)")
 

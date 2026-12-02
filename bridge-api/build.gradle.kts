@@ -4,7 +4,7 @@ plugins {
 android {
     namespace = "dev.ioncher.bridge"
     compileSdk = 37
-    defaultConfig { minSdk = 35 }
+    defaultConfig { minSdk = 34 }
     buildFeatures { aidl = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

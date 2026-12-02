@@ -1,19 +1,31 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-02. Minimum SDK 35, target/compile SDK 37.
+Updated: 2026-12-02. Version 0.1.2-dev: minimum SDK 34, target/compile SDK 37.
 
 | Target | Build target | Physical device | System swipe-to-home |
 |---|---|---|---|
-| Android 15 / API 35 | minimum supported | not tested | not implemented |
-| Android 16 / API 36 | supported SDK range | emulator tested; no physical device | not implemented |
+| Android 14 / API 34 | minimum supported | six emulator tests passed; no physical device | not implemented |
+| Android 15 / API 35 | supported SDK range | not tested | not implemented |
+| Android 16 / API 36 | supported SDK range | earlier revision emulator tested; no physical device | not implemented |
 | Android 17 / API 37 | compile target | not tested | not implemented |
 | HyperOS / ColorOS / other OEM | no guarantee | not tested | no OEM bypass |
 
-Modern libxposed **API 101+** is required. Legacy API 93/100-only frameworks
-cannot load this module. KernelSU requires a compatible Zygisk implementation
-and LSPosed separately; installing a KernelSU ZIP alone does not inject hooks.
+Two separate bridge APKs are built. The default `systemui-hook.apk` uses legacy
+Xposed API 82 callbacks and metadata, suitable at the API level for LSPosed 1.9.2.
+It contains no modern libxposed entry point/classes. The optional
+`systemui-hook-modern.apk` requires modern libxposed **API 101+**. It contains no
+legacy entry point. Both use the same SystemUI controller and package ID; choose
+one APK, not both. Zygisk versions are not Xposed API levels. The runtime must
+itself support the installed Android/ROM; a legacy adapter cannot fix an incompatible
+LSPosed installation. Injection with either adapter still needs physical-device tests.
+KernelSU requires a compatible injection runtime and LSPosed separately; installing
+the KernelSU ZIP alone does not inject hooks. The ZIP installs the legacy APK.
 An optional experimental non-interactive HOME-to-icon transition exists. It is off
 by default and has not been validated with LSPosed. It is not global gesture support.
+Android 14 app enumeration skips the SDK 35-only LauncherUserInfo/Private Space API.
+Its SystemUI adapter recognizes the inherited default `onTransitionConsumed` callback,
+as well as the five-argument `mergeAnimation` contract. Rooted-device validation
+is still required; unknown framework layouts leave stock behavior untouched.
 
 ## Launcher feature checklist
 

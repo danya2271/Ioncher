@@ -9,11 +9,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.rule.ActivityTestRule;
 import dev.ioncher.launcher.motion.NativeSpring;
+import dev.ioncher.launcher.model.AppRepository;
 import dev.ioncher.bridge.IIoncherBridge;
 import dev.ioncher.launcher.ui.DrawerGestureLayout;
 import android.view.MotionEvent;
 import android.os.SystemClock;
 import android.widget.FrameLayout;
+import android.widget.EditText;
+import android.view.View;
+import android.view.ViewGroup;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -29,6 +33,64 @@ public class LauncherSmokeTest {
     @Test public void homeAndNativeLibraryStart() {
         assertFalse(activity.getActivity().isFinishing());
         assertTrue(activity.getActivity().getWindow().getDecorView().isAttachedToWindow());
+    }
+    @Test public void appCatalogLoadsOnSupportedSdk() {
+        Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        var apps = new AppRepository(target).load();
+        assertFalse("No launchable apps found in the test image", apps.isEmpty());
+        for (var app : apps) {
+            assertNotNull(app.getIcon());
+            assertFalse(app.getLabel().isEmpty());
+            assertNotNull(app.getUser());
+        }
+    }
+    @Test public void librarySearchFiltersAndShowsEmptyState() {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var catalog = new AppRepository(instrumentation.getTargetContext()).load();
+        assertFalse("Test device has no launchable apps", catalog.isEmpty());
+        String query = catalog.get(0).getLabel();
+        var catalogReady = new java.util.concurrent.atomic.AtomicBoolean();
+        // Wait for the real asynchronous catalog, not a fabricated fixture.
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        var library = new AtomicReference<View>();
+        do {
+            instrumentation.runOnMainSync(() -> {
+                var content = (FrameLayout) activity.getActivity().findViewById(android.R.id.content);
+                var root = (DrawerGestureLayout) content.getChildAt(0);
+                library.set(root.getChildAt(2));
+                var matches = new java.util.ArrayList<View>();
+                library.get().findViewsWithText(matches, query, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+                if (!matches.isEmpty()) catalogReady.set(true);
+            });
+            if (catalogReady.get()) break;
+            SystemClock.sleep(100);
+        } while (SystemClock.uptimeMillis() < deadline);
+        assertTrue("Async app catalog did not load", catalogReady.get());
+        instrumentation.runOnMainSync(() -> {
+            EditText input = findSearch(library.get());
+            assertNotNull(input);
+            input.setText(query);
+            var matches = new java.util.ArrayList<View>();
+            library.get().findViewsWithText(matches, query, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+            assertFalse("Search removed a matching app", matches.isEmpty());
+            input.setText("ioncher.no.such.app.9481");
+            matches.clear();
+            library.get().findViewsWithText(matches, "Ничего не найдено", View.FIND_VIEWS_WITH_TEXT);
+            assertEquals(1, matches.size());
+            assertEquals(View.VISIBLE, matches.get(0).getVisibility());
+            input.setText("");
+            assertEquals(View.GONE, matches.get(0).getVisibility());
+        });
+    }
+    private static EditText findSearch(View view) {
+        if (view instanceof EditText input) return input;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                EditText input = findSearch(group.getChildAt(i));
+                if (input != null) return input;
+            }
+        }
+        return null;
     }
     @Test public void nativeSpringCompletesOnChoreographer() throws Exception {
         var done = new CountDownLatch(1);

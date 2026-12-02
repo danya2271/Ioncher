@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Check built entry points, API metadata, signatures and KernelSU payloads."""
+from pathlib import Path
+import hashlib
+import json
+import os
+import re
+import subprocess
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+DIST = ROOT / "dist"
+
+
+def run(*args):
+    return subprocess.check_output([str(arg) for arg in args], text=True, stderr=subprocess.STDOUT)
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def inspect_apk(apk, tools, entry=None, modern=False):
+    signature = run(tools / "apksigner", "verify", "--verbose", "--print-certs", apk)
+    digest = re.search(r"Signer #1 certificate SHA-256 digest: (\w+)", signature)
+    require(digest is not None, f"Missing signing certificate: {apk}")
+    run(tools / "zipalign", "-c", "-P", "16", "4", apk)
+    badging = run(tools / "aapt2", "dump", "badging", apk)
+    require(re.search(r"^(?:minSdkVersion|sdkVersion):'34'$", badging, re.MULTILINE),
+            f"Unexpected minimum SDK: {apk}")
+    manifest = run(tools / "aapt2", "dump", "xmltree", apk, "--file", "AndroidManifest.xml")
+    with zipfile.ZipFile(apk) as archive:
+        require(archive.testzip() is None, f"APK CRC failure: {apk}")
+        names = set(archive.namelist())
+        if entry is not None:
+            marker = "META-INF/xposed/java_init.list" if modern else "assets/xposed_init"
+            other = "assets/xposed_init" if modern else "META-INF/xposed/java_init.list"
+            require(archive.read(marker).decode().strip() == entry, f"Wrong entry point: {apk}")
+            require(other not in names, f"Mixed legacy/modern entry points: {apk}")
+            dex = b"".join(archive.read(name) for name in names if re.fullmatch(r"classes\d*\.dex", name))
+            require(entry.replace(".", "/").encode() in dex, f"Entry class absent from DEX: {apk}")
+            require(b"Lde/robv/android/xposed/XposedBridge;" not in dex or not modern,
+                    f"Modern APK references legacy API: {apk}")
+            require(b"Lio/github/libxposed/api/XposedModule;" not in dex or modern,
+                    f"Legacy APK references modern API: {apk}")
+            if modern:
+                props = archive.read("META-INF/xposed/module.prop").decode()
+                require("minApiVersion=101" in props, "Modern API requirement changed unexpectedly")
+                require(archive.read("META-INF/xposed/scope.list").decode().strip() == "com.android.systemui",
+                        "Modern scope must be SystemUI only")
+                require('"xposedminversion"' not in manifest, "Modern APK has legacy metadata")
+            else:
+                require(re.search(r'"xposedminversion"[^\n]*\n\s+A: [^\n]*:value\([^\n]*?\)=(?:82|0x52)\s*$',
+                                  manifest, re.MULTILINE),
+                        "Legacy APK must declare Xposed API 82")
+                require('"xposedmodule"' in manifest and '"xposedscope"' in manifest,
+                        "Missing legacy module metadata/scope")
+                resources = run(tools / "aapt2", "dump", "resources", apk)
+                require("com.android.systemui" in resources, "Legacy SystemUI scope absent")
+    return digest[1]
+
+
+def main():
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    require(sdk, "Set ANDROID_HOME to verify built APKs")
+    candidates = sorted((Path(sdk) / "build-tools").glob("*"),
+                        key=lambda path: [int(n) for n in re.findall(r"\d+", path.name)], reverse=True)
+    tools = next((path for path in candidates if all((path / tool).is_file()
+                 for tool in ("aapt2", "apksigner", "zipalign"))), None)
+    require(tools is not None, "Android build-tools (aapt2, apksigner, zipalign) are required")
+    launcher_cert = inspect_apk(DIST / "launcher.apk", tools)
+    for name, entry, modern in (
+        ("systemui-hook.apk", "dev.ioncher.hook.LegacyIoncherModule", False),
+        ("systemui-hook-modern.apk", "dev.ioncher.hook.IoncherModule", True),
+    ):
+        require(inspect_apk(DIST / name, tools, entry, modern) == launcher_cert,
+                f"Signer differs from launcher: {name}")
+    properties = dict(line.split("=", 1) for line in
+                      (ROOT / "packaging/kernelsu/module.prop").read_text().splitlines()
+                      if line and not line.startswith("#"))
+    bundle = DIST / f"Ioncher-{properties['version']}-kernelsu.zip"
+    with zipfile.ZipFile(bundle) as archive:
+        require(archive.testzip() is None, "KernelSU ZIP CRC failure")
+        checksums = json.loads(archive.read("checksums.json"))
+        require(set(checksums) == set(archive.namelist()) - {"checksums.json"}, "Incomplete ZIP checksums")
+        for name, expected in checksums.items():
+            require(hashlib.sha256(archive.read(name)).hexdigest() == expected, f"Payload hash mismatch: {name}")
+            if name.endswith(".sh"):
+                require((archive.getinfo(name).external_attr >> 16) & 0o111, f"Non-executable script: {name}")
+        for name in ("launcher.apk", "systemui-hook.apk"):
+            require(archive.read(f"apks/{name}") == (DIST / name).read_bytes(), f"Stale payload: {name}")
+    print("Verified: legacy/API 82 and modern/API 101 entry points, min SDK 34, matching signers, zipalign and KernelSU payloads")
+
+
+if __name__ == "__main__":
+    main()

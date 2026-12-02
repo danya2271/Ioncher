@@ -10,7 +10,7 @@ class WorkspaceStore(context: Context) {
         get() = prefs.getInt("columns", 4).coerceIn(4, 6)
         set(value) { prefs.edit().putInt("columns", value.coerceIn(4, 6)).apply() }
     var page: Int = 0
-    val pageSize get() = columns * 4
+    val pageSize get() = columns * 3
     var home: MutableList<String> = readList("home")
     var dock: MutableList<String> = readList("dock")
     var hidden: MutableList<String> = readList("hidden")

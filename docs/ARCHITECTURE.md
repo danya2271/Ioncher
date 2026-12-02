@@ -7,7 +7,7 @@ interactive recents animation normally involve the selected Quickstep provider.
 Hooking `DefaultTransitionHandler.startAnimation` does **not** by itself implement
 swipe-to-home or make a third-party app the overview provider.
 
-DexKit finds bytecode candidates, not semantic compatibility. Android 15/16/17,
+DexKit finds bytecode candidates, not semantic compatibility. Android 14/15/16/17,
 monthly releases and OEMs require signature validation and device testing.
 SystemUI can also run Shell in different packaging/classloader arrangements.
 Unknown layouts must leave the original handler untouched.

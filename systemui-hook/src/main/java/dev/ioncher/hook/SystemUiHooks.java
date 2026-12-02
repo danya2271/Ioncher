@@ -7,36 +7,34 @@ import android.os.HandlerThread;
 import android.os.Looper;
 import android.util.Log;
 import dev.ioncher.bridge.Protocol;
-import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-public final class IoncherModule extends XposedModule {
+final class SystemUiHooks {
+    private final HookRuntime runtime;
     private final AtomicBoolean installed = new AtomicBoolean();
     private final AtomicBoolean applicationHook = new AtomicBoolean();
 
-    @Override public void onPackageReady(PackageReadyParam param) {
-        if (!Protocol.SYSTEM_UI_PACKAGE.equals(param.getPackageName()) ||
-            Build.VERSION.SDK_INT > 37 ||
+    SystemUiHooks(HookRuntime runtime) { this.runtime = runtime; }
+
+    void install(String packageName, String applicationClass, ClassLoader loader) {
+        if (!Protocol.SYSTEM_UI_PACKAGE.equals(packageName) ||
+            Build.VERSION.SDK_INT < 34 || Build.VERSION.SDK_INT > 37 ||
             !applicationHook.compareAndSet(false, true)) return;
         try {
-            String appClass = param.getApplicationInfo().className;
-            if (appClass == null) throw new ClassNotFoundException("No SystemUI Application class");
-            Class<?> app = Class.forName(appClass, false, param.getClassLoader());
+            if (applicationClass == null) throw new ClassNotFoundException("No SystemUI Application class");
+            Class<?> app = Class.forName(applicationClass, false, loader);
             Method onCreate = app.getMethod("onCreate");
-            hook(onCreate).intercept(chain -> {
-                // The stock exception and return value must pass through untouched.
-                Object result = chain.proceed();
+            runtime.afterSuccess(onCreate, (receiver, args) -> {
                 try {
-                    if (chain.getThisObject() instanceof Application context &&
-                        installed.compareAndSet(false, true)) initialize(context, param.getClassLoader());
+                    if (receiver instanceof Application context &&
+                        installed.compareAndSet(false, true)) initialize(context, loader);
                 } catch (Throwable error) {
-                    log(Log.ERROR, "IoncherHook", "Adapter disabled; stock SystemUI retained", error);
+                    Log.e("IoncherHook", "Adapter disabled; stock SystemUI retained", error);
                 }
-                return result;
             });
         } catch (Throwable error) {
-            log(Log.ERROR, "IoncherHook", "Application hook unavailable; fail open", error);
+            Log.e("IoncherHook", "Application hook unavailable; fail open", error);
         }
     }
     private void initialize(Application context, ClassLoader loader) {
@@ -48,7 +46,7 @@ public final class IoncherModule extends XposedModule {
             try {
                 var starts = HookDiscovery.discover(context, loader);
                 if (starts.isEmpty()) {
-                    log(Log.WARN, "IoncherHook", "Unknown/ambiguous Shell layout; no transition hook");
+                    Log.w("IoncherHook", "Unknown/ambiguous Shell layout; no transition hook");
                     thread.quitSafely();
                     return;
                 }
@@ -66,28 +64,32 @@ public final class IoncherModule extends XposedModule {
                         .filter(m -> m.getName().equals("mergeAnimation") &&
                             (m.getParameterCount() == 5 || m.getParameterCount() == 6))
                         .toList();
-                    Method consumed = java.util.Arrays.stream(handler.getDeclaredMethods())
-                        .filter(m -> m.getName().equals("onTransitionConsumed") && m.getParameterCount() == 3)
-                        .findFirst().orElseThrow();
+                    // Android 14 inherits this default method from TransitionHandler.
+                    Method consumed = handler.getMethod("onTransitionConsumed",
+                        android.os.IBinder.class, boolean.class, android.view.SurfaceControl.Transaction.class);
                     if (merges.isEmpty()) throw new NoSuchMethodException("No merge handler");
-                    for (Method merge : merges) hook(merge).intercept(chain -> {
+                    for (Method merge : merges) runtime.before(merge, (receiver, args) -> {
                         try {
-                            home.merged((android.os.IBinder) chain.getArg(merge.getParameterCount() - 2));
-                        } catch (Throwable error) { log(Log.WARN, "IoncherHook", "Merge cancellation failed", error); }
-                        return chain.proceed();
+                            home.merged((android.os.IBinder) args[merge.getParameterCount() - 2]);
+                        } catch (Throwable error) { Log.w("IoncherHook", "Merge cancellation failed", error); }
+                        return HookRuntime.Decision.PROCEED;
                     });
-                    hook(consumed).intercept(chain -> {
-                        try { home.consumed((android.os.IBinder) chain.getArg(0)); }
-                        catch (Throwable error) { log(Log.WARN, "IoncherHook", "Consume cancellation failed", error); }
-                        return chain.proceed();
+                    runtime.before(consumed, (receiver, args) -> {
+                        try {
+                            // An inherited interface hook can also run for unrelated handlers.
+                            if (handler.isInstance(receiver))
+                                home.consumed((android.os.IBinder) args[0]);
+                        }
+                        catch (Throwable error) { Log.w("IoncherHook", "Consume cancellation failed", error); }
+                        return HookRuntime.Decision.PROCEED;
                     });
                     home.ready();
                 } catch (Throwable unavailable) {
-                    log(Log.WARN, "IoncherHook", "HOME ownership disabled: lifecycle contract unknown", unavailable);
+                    Log.w("IoncherHook", "HOME ownership disabled: lifecycle contract unknown", unavailable);
                 }
-                for (Method candidate : starts) hook(candidate).intercept(chain -> {
+                for (Method candidate : starts) runtime.before(candidate, (receiver, args) -> {
                     try {
-                        Object info = chain.getArg(1);
+                        Object info = args[1];
                         int type = (Integer) getType.invoke(info);
                         int changes = ((java.util.List<?>) getChanges.invoke(info)).size();
                         client.observed(type, changes);
@@ -95,16 +97,16 @@ public final class IoncherModule extends XposedModule {
                         // Observation cannot affect stock animation, including its exceptions.
                     }
                     try {
-                        if (home.tryStart(chain.getThisObject(), chain.getArgs().toArray())) return true;
+                        if (home.tryStart(receiver, args)) return HookRuntime.Decision.returned(true);
                     } catch (Throwable error) {
-                        log(Log.WARN, "IoncherHook", "HOME interception failed open", error);
+                        Log.w("IoncherHook", "HOME interception failed open", error);
                     }
-                    return chain.proceed();
+                    return HookRuntime.Decision.PROCEED;
                 });
                 client.start();
-                log(Log.INFO, "IoncherHook", "Observation installed; HOME requires explicit client opt-in");
+                Log.i("IoncherHook", "Observation installed; HOME requires explicit client opt-in");
             } catch (Throwable error) {
-                log(Log.ERROR, "IoncherHook", "Discovery failed; stock transitions retained", error);
+                Log.e("IoncherHook", "Discovery failed; stock transitions retained", error);
                 thread.quitSafely();
             }
         });

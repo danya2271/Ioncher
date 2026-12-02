@@ -21,14 +21,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Install SDK and native build tools
         run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;27.3.13750724' 'cmake;4.1.2'
-      - name: Native physics tests
-        run: cmake -S native -B out/native -DCMAKE_BUILD_TYPE=Debug && cmake --build out/native && ctest --test-dir out/native --output-on-failure
-      - name: Android APKs, unit tests and lint
-        run: ./gradlew :launcher:assembleDebug :launcher:assembleDebugAndroidTest :systemui-hook:assembleDebug :bridge-api:testDebugUnitTest :launcher:lintDebug :systemui-hook:lintDebug :bridge-api:lintDebug --console plain
-      - name: Check KernelSU scripts
-        run: shellcheck -s sh packaging/kernelsu/*.sh
-      - name: Package development installer
-        run: python3 tools/package_module.py
+      - name: Build, test and package all development artifacts
+        run: ./build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Ioncher-development
@@ -38,5 +32,6 @@ jobs:
         with:
           name: verification-reports
           path: |
-            **/build/reports/lint-results-debug.*
+            **/build/reports/lint-results-*.html
+            **/build/reports/lint-results-*.xml
             **/build/test-results/testDebugUnitTest/*.xml

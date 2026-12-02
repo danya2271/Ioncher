@@ -15,10 +15,20 @@ precision highp float;
 in vec2 uv;
 out vec4 color;
 void main() {
-    vec3 base = mix(vec3(0.025, 0.055, 0.12), vec3(0.09, 0.18, 0.27), uv.y);
-    float a = exp(-5.0 * length((uv - vec2(0.15, 0.78)) * vec2(0.8, 1.2)));
-    float b = exp(-4.5 * length((uv - vec2(0.98, 0.32)) * vec2(0.8, 1.1)));
-    base += vec3(0.08, 0.52, 0.49) * a + vec3(0.28, 0.12, 0.40) * b;
+    // Original layered silk wallpaper. Static rendering keeps idle GPU use low.
+    vec2 p = uv;
+    vec3 base = mix(vec3(0.12, 0.16, 0.38), vec3(0.37, 0.46, 0.77), p.y);
+    float sweep = p.y - 0.17 - 0.35 * sin(p.x * 2.6 + 0.25);
+    float ribbon = exp(-19.0 * sweep * sweep);
+    base = mix(base, vec3(0.65, 0.64, 0.91), ribbon * 0.7);
+    float coral = exp(-3.8 * dot((p - vec2(1.08, 0.65)) * vec2(1.0, 1.2),
+                               (p - vec2(1.08, 0.65)) * vec2(1.0, 1.2)));
+    base = mix(base, vec3(0.99, 0.62, 0.57), coral * 0.88);
+    float edge = p.x + 0.3 * sin(p.y * 3.6) - 0.13;
+    base = mix(base, vec3(0.23, 0.33, 0.66), (1.0 - smoothstep(-0.15, 0.06, edge)) * 0.8);
+    float fold = exp(-80.0 * pow(p.x - 0.30 + 0.17 * sin(p.y * 3.5), 2.0));
+    base += vec3(0.19, 0.21, 0.31) * fold * 0.5;
+    base *= 0.86 + 0.14 * p.y;
     color = vec4(base, 1.0);
 })";
 GLuint shader(GLenum kind, const char* source) {
