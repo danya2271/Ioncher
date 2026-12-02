@@ -3,7 +3,7 @@
 ## Version 0.1.4-dev motion revision
 
 * `./build.sh` passed: host native CTest including monotonic critical-damping tests
-  at 60/90/120 Hz, four launcher geometry JVM tests, four bridge JVM tests, eight
+  at 60/90/120 Hz, four launcher geometry JVM tests, four bridge JVM tests, nine
   installer/artifact-parser tests, APK/AAR builds, all lint and packaging checks.
   Geometry tests cover uniform scaling, portrait/landscape crops, continuity at
   release at 101 drag positions, cancellation and retargeting.
@@ -25,11 +25,12 @@
   because its test signer differed from Launcher3's. This is not device input QA.
 * The user's physical phone was absent from ADB throughout this revision; no 0.1.4
   installation or performance assessment on that phone is claimed.
-* Previous GitHub run 46867070502 failed during signer-output parsing, after the Android
-  build passed. The verifier now accepts SDK-range signer labels as well as numbered
-  labels, compares all signing digests and excludes Source Stamp certificates, with
-  regression tests. The exact CI output was not retained; the next CI run is a
-  separate check, not presumed successful from the local build.
+* GitHub runs 46867070502 and 46879430786 failed during signer-output parsing,
+  after the Android builds passed. The second run captured the exact output:
+  `V2 Signer: certificate SHA-256 digest: ...`. The verifier now accepts scheme,
+  SDK-range and numbered labels, compares all signing digests and excludes Source
+  Stamp certificates. A regression test covers the actual CI output. Remote CI is
+  checked separately from the local build.
 
 ## Version 0.1.3-dev checks
 

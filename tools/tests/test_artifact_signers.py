@@ -13,6 +13,11 @@ class SignerOutputTest(unittest.TestCase):
                   f"Signer (minSdkVersion=28, maxSdkVersion=32) certificate SHA-256 digest: {second}\n")
         self.assertEqual(signer_digests(output), {first, second})
 
+    def test_scheme_label_from_ci(self):
+        digest = "8b4fc57e978b391f8c94819fd91348966fde030b8bd7240a73b3d54ad9d48448"
+        output = f"Number of signers: 1\nV2 Signer: certificate SHA-256 digest: {digest}\n"
+        self.assertEqual(signer_digests(output), {digest})
+
     def test_source_stamp_or_malformed_digest_is_not_an_apk_signer(self):
         self.assertFalse(signer_digests(f"Source Stamp Signer certificate SHA-256 digest: {'a' * 64}\n"))
         self.assertFalse(signer_digests("Signer #1 certificate SHA-256 digest: abc\n"))

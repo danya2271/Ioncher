@@ -22,10 +22,11 @@ def require(condition, message):
 
 
 def signer_digests(output):
-    # v3.1 rotated-key output identifies signers by SDK range instead of "#1".
+    # Build-tools can label by number, SDK range (rotation), or signature scheme.
     # Source-stamp certificates are deliberately excluded.
-    return frozenset(re.findall(
-        r"^Signer (?:#\d+|\([^\r\n]+\)) certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$",
+    labels = r"(?:Signer (?:#\d+|\([^\r\n]+\))|V[1-4](?:\.\d+)? Signer(?: #\d+)?:)"
+    return frozenset(digest.lower() for digest in re.findall(
+        rf"^{labels} certificate SHA-256 digest: ([0-9a-fA-F]{{64}})\s*$",
         output, re.MULTILINE))
 
 
