@@ -13,6 +13,8 @@ class DrawerGestureLayout(context: Context) : FrameLayout(context) {
     var canSwipe: (downY: Float, deltaY: Float) -> Boolean = { _, _ -> false }
     var drag: (Float) -> Unit = {}
     var release: (Float, Float) -> Unit = { _, _ -> }
+    var hold: () -> Unit = {}
+    var settle: () -> Unit = {}
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
@@ -26,6 +28,7 @@ class DrawerGestureLayout(context: Context) : FrameLayout(context) {
                 tracker = VelocityTracker.obtain().also { it.addMovement(event) }
                 downX = event.x; downY = event.y; initial = progress
                 dragging = false
+                hold()
             }
             MotionEvent.ACTION_MOVE -> {
                 val dy = event.y - downY
@@ -40,6 +43,7 @@ class DrawerGestureLayout(context: Context) : FrameLayout(context) {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 tracker?.recycle(); tracker = null
+                settle()
             }
         }
         return false

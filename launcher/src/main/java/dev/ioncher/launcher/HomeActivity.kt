@@ -3,6 +3,7 @@ package dev.ioncher.launcher
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
+import android.app.ActivityOptions
 import android.app.role.RoleManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
@@ -26,6 +27,8 @@ import android.util.SizeF
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.MotionEvent
+import android.animation.ValueAnimator
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import android.window.OnBackInvokedCallback
@@ -36,14 +39,13 @@ import dev.ioncher.launcher.model.AppRepository
 import dev.ioncher.launcher.model.WorkspaceStore
 import dev.ioncher.launcher.motion.NativeSpring
 import dev.ioncher.launcher.motion.HomeSurfaceAnimator
-import dev.ioncher.launcher.ui.NativeBackdrop
 import dev.ioncher.launcher.ui.DrawerGestureLayout
 import dev.ioncher.launcher.ui.AppIconView
 import dev.ioncher.launcher.ui.SymbolView
-import java.text.DateFormat
-import java.util.Date
-import java.text.SimpleDateFormat
-import java.util.Locale
+import dev.ioncher.launcher.ui.WorkspacePager
+import dev.ioncher.launcher.ui.WorkspaceGrid
+import dev.ioncher.launcher.ui.RecentsPanel
+import dev.ioncher.launcher.motion.RecentsAnimation
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -57,8 +59,11 @@ class HomeActivity : Activity() {
     private lateinit var drawerScroll: ScrollView
     private lateinit var drawerEmpty: TextView
     private lateinit var search: EditText
-    private lateinit var backdrop: NativeBackdrop
+    private lateinit var pager: WorkspacePager
+    private lateinit var pageNavigation: LinearLayout
+    private lateinit var dock: LinearLayout
     private lateinit var spring: NativeSpring
+    private lateinit var recentsPanel: RecentsPanel
     private lateinit var widgetHost: AppWidgetHost
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -66,8 +71,10 @@ class HomeActivity : Activity() {
     private var apps = emptyList<AppEntry>()
     private var drawerOpen = false
     private var pendingWidget = -1
-    private val iconViews = LinkedHashMap<String, View>()
-    private val back = OnBackInvokedCallback { closeDrawer() }
+    private val iconViews = LinkedHashMap<String, MutableList<View>>()
+    private val back = OnBackInvokedCallback {
+        if (!::recentsPanel.isInitialized || !recentsPanel.closeOverview()) closeDrawer()
+    }
     private val callbacks = object : LauncherApps.Callback() {
         override fun onPackageRemoved(packageName: String, user: UserHandle) = reload()
         override fun onPackageAdded(packageName: String, user: UserHandle) = reload()
@@ -84,36 +91,40 @@ class HomeActivity : Activity() {
         widgetHost = AppWidgetHost(this, 0x494F)
         pendingWidget = savedInstanceState?.getInt("pendingWidget", -1) ?: -1
         root = DrawerGestureLayout(this)
-        backdrop = NativeBackdrop(this)
-        root.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
+        // Wallpaper is composed by Android (including live wallpapers), never replaced here.
+        root.addView(View(this), FrameLayout.LayoutParams(-1, -1))
         desktop = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(8), dp(22), dp(12))
+            clipChildren = false
+            clipToPadding = false
+            setPadding(0, dp(8), 0, dp(12))
             setOnLongClickListener { settings(); true }
         }
         root.addView(desktop, FrameLayout.LayoutParams(-1, -1))
         buildDrawer()
+        recentsPanel = RecentsPanel(this)
+        root.addView(recentsPanel, FrameLayout.LayoutParams(-1, -1))
+        RecentsAnimation.host = recentsPanel
         setContentView(root)
         root.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
                 android.view.WindowInsets.Type.displayCutout())
             val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
-            desktop.setPadding(dp(22) + bars.left, dp(8) + bars.top,
-                dp(22) + bars.right, dp(12) + bars.bottom)
+            desktop.setPadding(bars.left, dp(4) + bars.top, bars.right, dp(8) + bars.bottom)
             drawer.setPadding(dp(22) + bars.left, dp(12) + bars.top,
                 dp(22) + bars.right, dp(12) + maxOf(bars.bottom, ime.bottom))
             insets
         }
         spring = NativeSpring { value ->
-            root.progress = value
-            drawer.translationY = (1f - value) * root.height
             val fraction = value.coerceIn(0f, 1f)
-            desktop.alpha = 1f - fraction * 0.65f
-            desktop.scaleX = 1f - fraction * 0.045f
-            desktop.scaleY = desktop.scaleX
-            // SurfaceView content itself is never blurred/copied each frame.
+            root.progress = fraction
+            drawer.translationY = (1f - fraction) * root.height
+            desktop.alpha = 1f - fraction * .4f
+            desktop.translationY = -fraction * dp(24)
             if (!drawerOpen && value == 0f) drawer.visibility = View.GONE
         }
+        root.hold = { spring.snap(root.progress) }
+        root.settle = { spring.animateTo(if (drawerOpen) 1f else 0f) }
         root.canSwipe = { downY, dy ->
             if (drawerOpen) dy > 0 && !search.hasFocus() && !drawerScroll.canScrollVertically(-1)
             else dy < 0 && downY > root.height * 0.68f
@@ -138,13 +149,14 @@ class HomeActivity : Activity() {
             OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
         renderDesktop()
         HomeSurfaceAnimator.target = { packageName ->
-            val view = iconViews[packageName]
+            val view = iconViews[packageName]?.lastOrNull { it.isShown && it.getGlobalVisibleRect(Rect()) }
             if (view != null && view.isShown && !drawerOpen) {
                 val xy = IntArray(2)
                 view.getLocationOnScreen(xy)
                 Rect(xy[0], xy[1], xy[0] + view.width, xy[1] + view.height)
             } else null
         }
+        RecentsAnimation.iconTarget = HomeSurfaceAnimator.target
         reload()
     }
     override fun onStart() {
@@ -153,13 +165,11 @@ class HomeActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
-        backdrop.onResume()
         HomeSurfaceAnimator.foreground = true
     }
     override fun onPause() {
         HomeSurfaceAnimator.foreground = false
-        closeDrawer()
-        backdrop.onPause()
+        closeDrawer(immediate = true)
         super.onPause()
     }
     override fun onStop() {
@@ -172,6 +182,8 @@ class HomeActivity : Activity() {
         onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back)
         spring.close()
         HomeSurfaceAnimator.target = null
+        RecentsAnimation.host = null
+        RecentsAnimation.iconTarget = null
         executor.shutdownNow()
         super.onDestroy()
     }
@@ -182,9 +194,8 @@ class HomeActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        closeDrawer()
-        store.page = 0
-        renderDesktop()
+        closeDrawer(immediate = true)
+        if (!intent.hasExtra("ioncher_recents_session") && ::pager.isInitialized) pager.setPage(0)
     }
     private fun reload() {
         if (isDestroyed) return
@@ -269,45 +280,75 @@ class HomeActivity : Activity() {
     }
     private fun renderDesktop() {
         iconViews.clear()
-        desktop.removeAllViews()
-        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        header.addView(label("Ioncher", 15f).apply {
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            alpha = .9f; letterSpacing = .02f
-        }, LinearLayout.LayoutParams(0, dp(40), 1f))
-        header.addView(iconButton("grid", "Настройки", Color.WHITE, 0x22FFFFFF) { settings() },
-            LinearLayout.LayoutParams(dp(36), dp(36)))
-        desktop.addView(header, LinearLayout.LayoutParams(-1, dp(40)))
-        val scroll = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_NEVER
-            isFillViewport = false
-        }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(14), 0, dp(4))
-        }
-        addOverview(content)
-        addWidgets(content)
-        val grid = GridLayout(this).apply { columnCount = store.columns }
-        val count = ((store.home.size + store.pageSize - 1) / store.pageSize).coerceAtLeast(1)
-        store.page = store.page.coerceIn(0, count - 1)
-        for (key in store.home.drop(store.page * store.pageSize).take(store.pageSize)) {
-            if (key.startsWith("folder:")) {
-                addTile(grid, folderTile(key), store.columns)
-            } else {
-                apps.find { it.key == key && it.key !in store.hidden }?.let {
-                    addTile(grid, appTile(it, trackIcon = true), store.columns)
+        if (!::pager.isInitialized) {
+            pager = WorkspacePager(this).apply {
+                contentDescription = "Рабочие столы"
+                onViewportChanged = { _, height ->
+                    val rowHeight = dp(86) + (resources.configuration.fontScale.coerceAtLeast(1f) - 1f) * dp(24)
+                    val rows = ((height - dp(12)) / rowHeight).toInt().coerceIn(2, 6)
+                    if (rows != store.rows) { store.rows = rows; renderDesktop() }
                 }
             }
+            desktop.addView(pager, LinearLayout.LayoutParams(-1, 0, 1f))
+            pageNavigation = LinearLayout(this).apply { gravity = Gravity.CENTER }
+            desktop.addView(pageNavigation, LinearLayout.LayoutParams(-1, dp(24)))
+            val searchPill = LinearLayout(this).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(14), 0, dp(14), 0)
+                background = touchBackground(0x35FFFFFF, 20)
+                isFocusable = true
+                contentDescription = "Поиск · Библиотека"
+                addView(SymbolView(this@HomeActivity, "search"),
+                    LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) })
+                addView(label("Поиск", 13f).apply { typeface = Typeface.DEFAULT_BOLD })
+                setOnClickListener { openDrawer() }
+                setOnLongClickListener { settings(); true }
+            }
+            desktop.addView(searchPill, LinearLayout.LayoutParams(-2, dp(36)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(2); bottomMargin = dp(10)
+            })
+            dock = LinearLayout(this).apply {
+                gravity = Gravity.CENTER
+                background = glass(0x55E9EAFF, 30)
+                setPadding(dp(7), dp(10), dp(7), dp(10))
+                setOnLongClickListener { settings(); true }
+            }
+            desktop.addView(dock, LinearLayout.LayoutParams(-1, dp(84)).apply {
+                marginStart = dp(16); marginEnd = dp(16)
+            })
         }
-        completeGrid(grid)
-        content.addView(grid)
-        if (apps.isEmpty()) content.addView(label("Загрузка приложений…", 16f))
-        content.setOnLongClickListener { settings(); true }
-        scroll.addView(content)
-        desktop.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        val navigation = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        pager.removeAllViews()
+        pageNavigation.removeAllViews()
+        dock.removeAllViews()
+        val entries = store.home.filter { key ->
+            if (key.startsWith("folder:")) key in store.folders
+            else key !in store.hidden && apps.any { it.key == key }
+        }
+        val widgets = widgetHost.appWidgetIds.any { it != pendingWidget }
+        val widgetPages = if (widgets) 1 else 0
+        val count = ((entries.size + store.pageSize - 1) / store.pageSize).coerceAtLeast(1) + widgetPages
+        store.page = store.page.coerceIn(0, count - 1)
+        if (widgets) {
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(20), dp(6), dp(20), dp(6))
+            }
+            addWidgets(content)
+            pager.addView(ScrollView(this).apply { addView(content) }, FrameLayout.LayoutParams(-1, -1))
+        }
+        repeat(count - widgetPages) { page ->
+            val grid = WorkspaceGrid(this, store.columns, store.rows).apply {
+                setPadding(dp(16), dp(4), dp(16), dp(8))
+                isLongClickable = true
+                setOnLongClickListener { settings(); true }
+            }
+            for (key in entries.drop(page * store.pageSize).take(store.pageSize)) {
+                if (key.startsWith("folder:")) grid.addView(folderTile(key))
+                else apps.find { it.key == key }?.let { grid.addView(appTile(it, trackIcon = true)) }
+            }
+            pager.addView(grid, FrameLayout.LayoutParams(-1, -1))
+        }
+        val dots = mutableListOf<View>()
         if (count > 1) repeat(count) { page ->
             val dot = FrameLayout(this).apply {
                 contentDescription = "Страница ${page + 1} из $count"
@@ -316,37 +357,25 @@ class HomeActivity : Activity() {
                 background = touchBackground(Color.TRANSPARENT, 20)
                 addView(View(this@HomeActivity).apply {
                     background = rounded(if (page == store.page) Color.WHITE else 0x66FFFFFF, 4)
+                    dots.add(this)
                 }, FrameLayout.LayoutParams(dp(6), dp(6), Gravity.CENTER))
-                setOnClickListener { store.page = page; renderDesktop() }
+                setOnClickListener { pager.setPage(page) }
             }
-            navigation.addView(dot, LinearLayout.LayoutParams(dp(32), dp(32)))
+            pageNavigation.addView(dot, LinearLayout.LayoutParams(dp(32), dp(32)))
         }
-        if (count > 1) desktop.addView(navigation, LinearLayout.LayoutParams(-1, dp(30)))
-        val searchPill = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(14), 0, dp(14), 0)
-            background = touchBackground(0x35FFFFFF, 20)
-            isFocusable = true
-            contentDescription = "Поиск · Библиотека"
-            addView(SymbolView(this@HomeActivity, "search"),
-                LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) })
-            addView(label("Поиск", 13f).apply { typeface = Typeface.DEFAULT_BOLD })
-            setOnClickListener { openDrawer() }
+        pager.onPageChanged = { page ->
+            store.page = page
+            dots.forEachIndexed { index, dot ->
+                dot.background = rounded(if (index == page) Color.WHITE else 0x66FFFFFF, 4)
+                (dot.parent as View).isSelected = index == page
+            }
         }
-        desktop.addView(searchPill, LinearLayout.LayoutParams(-2, dp(36)).apply {
-            gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(5); bottomMargin = dp(14)
-        })
-        val dock = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            background = glass(0x55E9EAFF, 30)
-            setPadding(dp(7), dp(10), dp(7), dp(10))
-        }
+        pager.setPage(store.page, animate = false)
         store.dock.take(4).forEach { key ->
             apps.find { it.key == key && it.key !in store.hidden }?.let {
                 dock.addView(appTile(it, compact = true, trackIcon = true), LinearLayout.LayoutParams(0, dp(64), 1f))
             }
         }
-        desktop.addView(dock, LinearLayout.LayoutParams(-1, dp(84)))
     }
     private fun renderDrawer() {
         if (!::drawerGrid.isInitialized) return
@@ -357,63 +386,6 @@ class HomeActivity : Activity() {
         drawerEmpty.visibility = if (matches.isEmpty()) View.VISIBLE else View.GONE
         matches.forEach { addTile(drawerGrid, appTile(it, onLight = true), store.columns) }
         completeGrid(drawerGrid)
-    }
-    private fun addOverview(container: LinearLayout) {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val now = Date()
-        val calendar = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            background = touchBackground(0xF5FFFFFF.toInt(), 24)
-            isFocusable = true
-            contentDescription = DateFormat.getDateInstance(DateFormat.FULL).format(now)
-            addView(label(SimpleDateFormat("EEEE", Locale.getDefault()).format(now)
-                .replaceFirstChar { it.uppercase() }, 12f, 0xFFFF3B30.toInt()).apply {
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                maxLines = 1
-            })
-            addView(label(SimpleDateFormat("d", Locale.getDefault()).format(now), 48f, INK).apply {
-                typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
-                includeFontPadding = false
-            }, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(label(SimpleDateFormat("LLLL", Locale.getDefault()).format(now)
-                .replaceFirstChar { it.uppercase() }, 13f, SECONDARY))
-            setOnClickListener {
-                runCatching { startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN,
-                    Intent.CATEGORY_APP_CALENDAR)) }.onFailure { toast(contentDescription.toString()) }
-            }
-            setOnLongClickListener { pickWidget(); true }
-        }
-        row.addView(calendar, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(12) })
-        val library = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF),
-                GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(0xDD505CB5.toInt(), 0xCC303C87.toInt())).apply {
-                    cornerRadius = dp(24).toFloat()
-                }, rounded(Color.WHITE, 24))
-            isFocusable = true
-            contentDescription = "Открыть библиотеку приложений"
-            val miniatures = LinearLayout(this@HomeActivity).apply { gravity = Gravity.CENTER_VERTICAL }
-            apps.filter { it.key !in store.hidden }.take(3).forEach { app ->
-                miniatures.addView(AppIconView(this@HomeActivity, app.icon, app.work),
-                    LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(5) })
-            }
-            if (miniatures.childCount == 0) miniatures.addView(SymbolView(this@HomeActivity, "grid"),
-                LinearLayout.LayoutParams(dp(26), dp(26)))
-            addView(miniatures, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(label("Библиотека", 17f).apply {
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                maxLines = 1
-            })
-            addView(label("Все приложения", 12f, 0xCCFFFFFF.toInt()),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
-            setOnClickListener { openDrawer() }
-            setOnLongClickListener { settings(); true }
-        }
-        row.addView(library, LinearLayout.LayoutParams(0, -1, 1f))
-        container.addView(row, LinearLayout.LayoutParams(-1, dp(126)).apply { bottomMargin = dp(16) })
     }
     private fun appTile(app: AppEntry, compact: Boolean = false, trackIcon: Boolean = false,
                         onLight: Boolean = false): View {
@@ -429,9 +401,17 @@ class HomeActivity : Activity() {
         }
         val icon = AppIconView(this, app.icon, app.work)
         if (trackIcon && app.user == android.os.Process.myUserHandle())
-            iconViews[app.component.packageName] = icon
+            iconViews.getOrPut(app.component.packageName) { mutableListOf() }.add(icon)
         val size = if (store.columns >= 6) 42 else if (store.columns == 5) 50 else 58
         tile.addView(icon, LinearLayout.LayoutParams(dp(size), dp(size)))
+        tile.setOnTouchListener { _, event ->
+            if (ValueAnimator.areAnimatorsEnabled()) when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> icon.animate().scaleX(.88f).scaleY(.88f).setDuration(90).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    icon.animate().scaleX(1f).scaleY(1f).setDuration(180).start()
+            }
+            false
+        }
         if (!compact) tile.addView(label(app.label, 11.5f, if (onLight) INK else Color.WHITE).apply {
             gravity = Gravity.CENTER
             maxLines = 1
@@ -517,8 +497,14 @@ class HomeActivity : Activity() {
             addTile(grid, Space(this), grid.columnCount)
     }
     private fun launch(app: AppEntry) {
+        val source = iconViews[app.component.packageName]?.lastOrNull { it.isShown && it.getGlobalVisibleRect(Rect()) }
         closeDrawer()
-        try { repository.launcherApps.startMainActivity(app.component, app.user, null, null) }
+        try {
+            val options = source?.let {
+                ActivityOptions.makeScaleUpAnimation(it, 0, 0, it.width, it.height).toBundle()
+            }
+            repository.launcherApps.startMainActivity(app.component, app.user, null, options)
+        }
         catch (_: RuntimeException) { toast("Приложение недоступно или профиль заблокирован") }
     }
     private fun appMenu(app: AppEntry) {
@@ -659,11 +645,24 @@ class HomeActivity : Activity() {
             store.hidden.clear(); saveWorkspace()
         }
         val system = group("СИСТЕМА И АНИМАЦИИ")
+        val interactive = getSharedPreferences("workspace", MODE_PRIVATE).getBoolean("interactive_recents", false)
+        row(system, "Системные жесты и Recents", if (interactive) "Включено" else "Выключено",
+            "spark", BLUE) {
+            AlertDialog.Builder(this).setTitle("Системные жесты")
+                .setMessage("Свайп от нижнего края управляет окном приложения. " +
+                    "Свайп с удержанием открывает карточки недавних. Нужны подключённый мост LSPosed, " +
+                    "Ioncher как HOME и жестовая навигация Android. Совместимость с вашей прошивкой требует проверки.")
+                .setPositiveButton(if (interactive) "Выключить" else "Включить") { _, _ ->
+                    getSharedPreferences("workspace", MODE_PRIVATE).edit()
+                        .putBoolean("interactive_recents", !interactive).apply()
+                }.setNegativeButton("Отмена", null).show()
+        }
         row(system, "Мост SystemUI", "Состояние подключения", "info", BLUE) {
             AlertDialog.Builder(this).setTitle("SystemUI")
                     .setMessage("${BridgeState.status}\nПереходов: ${BridgeState.transitions}\n\n" +
                         "API ${android.os.Build.VERSION.SDK_INT}\n" +
-                        "Интерактивный системный свайп и Recents пока не заменяются.")
+                        "Системные жесты: ${if (interactive) "запрошены" else "выключены"}\n" +
+                        "Настройка требует готового адаптера WMShell на вашей прошивке.")
                     .setPositiveButton("OK", null).show()
         }
         val experimental = getSharedPreferences("workspace", MODE_PRIVATE).getBoolean("experimental_home", false)
@@ -701,13 +700,13 @@ class HomeActivity : Activity() {
         drawer.visibility = View.VISIBLE
         spring.animateTo(1f)
     }
-    private fun closeDrawer() {
+    private fun closeDrawer(immediate: Boolean = false) {
         if (!::spring.isInitialized) return
         drawerOpen = false
         desktop.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         search.clearFocus()
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(search.windowToken, 0)
-        spring.animateTo(0f)
+        if (immediate) spring.snap(0f) else spring.animateTo(0f)
     }
     private fun saveWorkspace() { store.save(); renderDesktop(); renderDrawer() }
     private fun pickWidget() {

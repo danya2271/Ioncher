@@ -11,10 +11,12 @@ class NativeSpring(private val update: (Float) -> Unit) : Closeable, Choreograph
     private var previous = 0L
     private var scheduled = false
     private var destination = 0f
+    private var frameGeneration = 0L
     private val choreographer = Choreographer.getInstance()
 
     fun snap(value: Float) {
         if (handle == 0L) return
+        frameGeneration++
         choreographer.removeFrameCallback(this)
         scheduled = false
         previous = 0
@@ -40,9 +42,13 @@ class NativeSpring(private val update: (Float) -> Unit) : Closeable, Choreograph
     }
     override fun doFrame(frameTimeNanos: Long) {
         if (handle == 0L) return
+        val generation = frameGeneration
         val dt = if (previous == 0L) 0.0 else (frameTimeNanos - previous) / 1e9
         previous = frameTimeNanos
         update(step(handle, dt).toFloat())
+        // Updates can close, snap or retarget this spring. Do not touch a freed handle or
+        // enqueue a second frame when a callback has already changed the animation.
+        if (handle == 0L || generation != frameGeneration) return
         if (settled(handle)) {
             scheduled = false
             previous = 0
@@ -50,6 +56,7 @@ class NativeSpring(private val update: (Float) -> Unit) : Closeable, Choreograph
         } else choreographer.postFrameCallback(this)
     }
     override fun close() {
+        frameGeneration++
         choreographer.removeFrameCallback(this)
         scheduled = false
         if (handle != 0L) destroy(handle)

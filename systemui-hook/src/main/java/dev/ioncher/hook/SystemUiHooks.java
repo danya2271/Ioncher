@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 final class SystemUiHooks {
     private final HookRuntime runtime;
+    private final RecentsAccess recents = new RecentsAccess();
     private final AtomicBoolean installed = new AtomicBoolean();
     private final AtomicBoolean applicationHook = new AtomicBoolean();
 
@@ -24,6 +25,7 @@ final class SystemUiHooks {
         try {
             if (applicationClass == null) throw new ClassNotFoundException("No SystemUI Application class");
             Class<?> app = Class.forName(applicationClass, false, loader);
+            recents.install(runtime, loader);
             Method onCreate = app.getMethod("onCreate");
             runtime.afterSuccess(onCreate, (receiver, args) -> {
                 try {
@@ -42,22 +44,26 @@ final class SystemUiHooks {
         thread.start();
         Handler worker = new Handler(thread.getLooper());
         Handler main = new Handler(Looper.getMainLooper());
+        recents.captureInitialized(context, loader);
+        BridgeClient client = new BridgeClient(context, main, worker, "API " + Build.VERSION.SDK_INT);
+        InteractiveRecents interactive = new InteractiveRecents(context, main, client, recents);
+        interactive.install(loader);
+        client.recentsAvailable(interactive::available);
+        client.onClientDeath(interactive::clientDied);
+        client.start();
         worker.post(() -> {
             try {
                 var starts = HookDiscovery.discover(context, loader);
                 if (starts.isEmpty()) {
                     Log.w("IoncherHook", "Unknown/ambiguous Shell layout; no transition hook");
-                    thread.quitSafely();
                     return;
                 }
                 Method start = starts.get(0);
                 Class<?> infoType = start.getParameterTypes()[1];
                 Method getType = infoType.getMethod("getType");
                 Method getChanges = infoType.getMethod("getChanges");
-                BridgeClient client = new BridgeClient(context, main, worker,
-                    "API " + Build.VERSION.SDK_INT + " / " + start.getDeclaringClass().getSimpleName());
                 HomeTransitionController home = new HomeTransitionController(context, main, client);
-                client.onClientDeath(home::clientDied);
+                client.onClientDeath(() -> { interactive.clientDied(); home.clientDied(); });
                 try {
                     Class<?> handler = start.getDeclaringClass();
                     var merges = java.util.Arrays.stream(handler.getDeclaredMethods())
@@ -103,11 +109,9 @@ final class SystemUiHooks {
                     }
                     return HookRuntime.Decision.PROCEED;
                 });
-                client.start();
                 Log.i("IoncherHook", "Observation installed; HOME requires explicit client opt-in");
             } catch (Throwable error) {
                 Log.e("IoncherHook", "Discovery failed; stock transitions retained", error);
-                thread.quitSafely();
             }
         });
     }

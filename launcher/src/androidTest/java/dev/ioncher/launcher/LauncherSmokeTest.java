@@ -18,6 +18,17 @@ import android.widget.FrameLayout;
 import android.widget.EditText;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Rect;
+import android.graphics.drawable.AdaptiveIconDrawable;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import dev.ioncher.launcher.ui.AppIconView;
+import dev.ioncher.launcher.ui.WorkspacePager;
+import dev.ioncher.launcher.ui.WorkspaceGrid;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -33,6 +44,167 @@ public class LauncherSmokeTest {
     @Test public void homeAndNativeLibraryStart() {
         assertFalse(activity.getActivity().isFinishing());
         assertTrue(activity.getActivity().getWindow().getDecorView().isAttachedToWindow());
+    }
+    @Test public void systemWallpaperIsNotCoveredByLauncher() {
+        assertTrue((activity.getActivity().getWindow().getAttributes().flags &
+            WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER) != 0);
+        var content = (FrameLayout) activity.getActivity().findViewById(android.R.id.content);
+        var root = (DrawerGestureLayout) content.getChildAt(0);
+        assertFalse(root.getChildAt(0) instanceof android.opengl.GLSurfaceView);
+        assertNull(root.getChildAt(0).getBackground());
+    }
+    @Test public void workspaceUsesWholeViewportWithoutHeaderOrVerticalScroll() {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var laidOut = new java.util.concurrent.atomic.AtomicBoolean();
+        var layoutState = new AtomicReference<String>("not measured");
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        do {
+            instrumentation.runOnMainSync(() -> {
+                var content = (FrameLayout) activity.getActivity().findViewById(android.R.id.content);
+                var root = (DrawerGestureLayout) content.getChildAt(0);
+                var desktop = (ViewGroup) root.getChildAt(1);
+                if (!(desktop.getChildAt(0) instanceof WorkspacePager pager)) return;
+                layoutState.set("pager=" + pager.getWidth() + "x" + pager.getHeight() +
+                    ", shown=" + pager.isShown() + ", requested=" + pager.isLayoutRequested());
+                if (pager.getWidth() == 0 || pager.getHeight() == 0 || pager.isLayoutRequested()) return;
+                for (int i = 0; i < pager.getChildCount(); i++) {
+                    View page = pager.getChildAt(i);
+                    if (page.getHeight() == 0 || page.isLayoutRequested()) {
+                        layoutState.set(layoutState.get() + ", page=" + page.getWidth() + "x" + page.getHeight());
+                        return;
+                    }
+                }
+                laidOut.set(true);
+            });
+            if (laidOut.get()) break;
+            SystemClock.sleep(32);
+        } while (SystemClock.uptimeMillis() < deadline);
+        assertTrue("Workspace did not finish its asynchronous layout: " + layoutState.get(), laidOut.get());
+        instrumentation.runOnMainSync(() -> {
+            var content = (FrameLayout) activity.getActivity().findViewById(android.R.id.content);
+            var root = (DrawerGestureLayout) content.getChildAt(0);
+            var desktop = (ViewGroup) root.getChildAt(1);
+            assertTrue("A header still consumes workspace height", desktop.getChildAt(0) instanceof WorkspacePager);
+            var pager = (WorkspacePager) desktop.getChildAt(0);
+            assertEquals(root.getWidth() - desktop.getPaddingLeft() - desktop.getPaddingRight(), pager.getWidth());
+            assertTrue("Workspace height is too small", pager.getHeight() > root.getHeight() * .6f);
+            for (int i = 0; i < pager.getChildCount(); i++) {
+                if (!(pager.getChildAt(i) instanceof WorkspaceGrid grid)) continue; // Dedicated widget page.
+                assertEquals(pager.getHeight(), grid.getHeight());
+                assertTrue(grid.getRows() >= 2);
+                for (int j = 0; j < grid.getChildCount(); j++) {
+                    View cell = grid.getChildAt(j);
+                    assertTrue(cell.getBottom() <= grid.getHeight() - grid.getPaddingBottom());
+                    assertTrue(cell.getTop() >= grid.getPaddingTop());
+                }
+            }
+        });
+    }
+    @Test public void springCanBeClosedFromItsFrameCallback() throws Exception {
+        var done = new CountDownLatch(1);
+        var spring = new AtomicReference<NativeSpring>();
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            spring.set(new NativeSpring(value -> {
+                if (value > 0f) { spring.get().close(); done.countDown(); }
+                return kotlin.Unit.INSTANCE;
+            }));
+            spring.get().animateTo(1f);
+        });
+        assertTrue("No frame callback", done.await(2, TimeUnit.SECONDS));
+    }
+    @Test public void pageAnimationCanBeGrabbedAndReversedWithoutJump() {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var pager = new AtomicReference<WorkspacePager>();
+        instrumentation.runOnMainSync(() -> {
+            var p = new WorkspacePager(activity.getActivity()); pager.set(p);
+            p.addView(new View(activity.getActivity()), new FrameLayout.LayoutParams(-1, -1));
+            p.addView(new View(activity.getActivity()), new FrameLayout.LayoutParams(-1, -1));
+            p.measure(View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
+            p.layout(0, 0, 800, 800); p.setPage(0, false); p.setPage(1, true);
+        });
+        SystemClock.sleep(65);
+        instrumentation.runOnMainSync(() -> {
+            var p = pager.get();
+            float before = p.getChildAt(0).getTranslationX();
+            assertTrue("No intermediate animation frame", before < 0 && before > -800);
+            long time = SystemClock.uptimeMillis();
+            var down = MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, 100, 400, 0);
+            p.dispatchTouchEvent(down); down.recycle();
+            assertEquals("Grabbing a page jumped its position", before, p.getChildAt(0).getTranslationX(), .1f);
+            var move = MotionEvent.obtain(time, time + 100, MotionEvent.ACTION_MOVE, 500, 400, 0);
+            p.dispatchTouchEvent(move); move.recycle();
+            var up = MotionEvent.obtain(time, time + 200, MotionEvent.ACTION_UP, 750, 400, 0);
+            p.dispatchTouchEvent(up); up.recycle();
+        });
+        SystemClock.sleep(700);
+        instrumentation.runOnMainSync(() -> {
+            assertEquals(0, pager.get().getCurrentPage());
+            assertEquals(0f, pager.get().getChildAt(0).getTranslationX(), .5f);
+            pager.get().releaseResources();
+        });
+    }
+    @Test public void adaptiveIconMatchesPlatformArtworkAndMask() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            var adaptive = new AdaptiveIconDrawable(new ColorDrawable(Color.BLUE), new Drawable() {
+                @Override public void draw(Canvas canvas) {
+                    Rect b = getBounds();
+                    var paint = new android.graphics.Paint();
+                    paint.setColor(Color.RED);
+                    canvas.drawRect(b.left + b.width() * .36f, b.top + b.height() * .36f,
+                        b.left + b.width() * .64f, b.top + b.height() * .64f, paint);
+                }
+                @Override public void setAlpha(int alpha) {}
+                @Override public void setColorFilter(android.graphics.ColorFilter filter) {}
+                @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+            });
+            var rendered = Bitmap.createBitmap(120, 120, Bitmap.Config.ARGB_8888);
+            var expected = Bitmap.createBitmap(120, 120, Bitmap.Config.ARGB_8888);
+            var view = new AppIconView(activity.getActivity(), adaptive, false);
+            view.layout(0, 0, 120, 120);
+            view.draw(new Canvas(rendered));
+            adaptive.setBounds(0, 0, 120, 120);
+            adaptive.draw(new Canvas(expected));
+            assertTrue("Launcher changed adaptive artwork/mask", expected.sameAs(rendered));
+            rendered.recycle(); expected.recycle();
+        });
+    }
+    @Test public void horizontalPagesFollowFingerAndSwipeBothWays() {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var pager = new AtomicReference<WorkspacePager>();
+        instrumentation.runOnMainSync(() -> {
+            var view = new WorkspacePager(activity.getActivity());
+            pager.set(view);
+            view.addView(new View(activity.getActivity()), new FrameLayout.LayoutParams(-1, -1));
+            view.addView(new View(activity.getActivity()), new FrameLayout.LayoutParams(-1, -1));
+            view.measure(View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
+            view.layout(0, 0, 800, 800);
+            view.setPage(0, false);
+            sendHorizontal(view, 700, 100);
+            assertTrue("Page did not follow the finger", view.getChildAt(0).getTranslationX() < -400);
+        });
+        SystemClock.sleep(700);
+        instrumentation.runOnMainSync(() -> {
+            assertEquals(1, pager.get().getCurrentPage());
+            assertEquals(0f, pager.get().getChildAt(1).getTranslationX(), .5f);
+            sendHorizontal(pager.get(), 100, 700);
+        });
+        SystemClock.sleep(700);
+        instrumentation.runOnMainSync(() -> {
+            assertEquals(0, pager.get().getCurrentPage());
+            assertEquals(0f, pager.get().getChildAt(0).getTranslationX(), .5f);
+            pager.get().releaseResources();
+        });
+    }
+    private static void sendHorizontal(View view, float start, float end) {
+        long time = SystemClock.uptimeMillis();
+        for (int i = 0; i <= 2; i++) {
+            var event = MotionEvent.obtain(time, time + i * 150,
+                i == 0 ? MotionEvent.ACTION_DOWN : i == 2 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE,
+                start + (end - start) * i / 2, 400f, 0);
+            view.dispatchTouchEvent(event); event.recycle();
+        }
     }
     @Test public void appCatalogLoadsOnSupportedSdk() {
         Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();

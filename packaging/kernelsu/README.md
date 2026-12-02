@@ -8,12 +8,12 @@ Launcher and hook APKs must have the same signer. Rooted-device hook testing rem
 outstanding; API compatibility does not guarantee runtime/ROM compatibility.
 
 Build everything with `./build.sh` from the repository root.
-Install `dist/Ioncher-0.1.2-dev-kernelsu.zip` through KernelSU, reboot, check
+Install `dist/Ioncher-0.1.3-dev-kernelsu.zip` through KernelSU, reboot, check
 `/data/adb/modules/ioncher/install.log`, then select HOME and configure LSPosed scope
 manually. PackageManager refuses an update signed with another key; the installer
 records the failure instead of deleting user data.
 
-Version 0.1.2-dev accepts Android 14–17 / API 34–37. Both APKs require API 34.
+Version 0.1.3-dev accepts Android 14–17 / API 34–37. Both APKs require API 34.
 The installer reports the detected Android release, SDK and ABI before checking
 compatibility. Older ZIPs reject Android 14 before installing either APK.
 The ZIP contains `systemui-hook.apk` (legacy); the separate

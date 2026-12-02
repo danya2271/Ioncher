@@ -21,12 +21,13 @@ available public operations.
 ## Current data path
 
 1. The launcher is a normal HOME app, independent of root.
-2. A modern libxposed module loads only in `com.android.systemui`.
+2. A legacy Xposed or modern libxposed module loads only in `com.android.systemui`.
 3. It discovers and validates the default transition handler; observation hooks
    call the original exactly once.
 4. An explicitly bound launcher service authenticates the SystemUI UID.
 5. Observation metadata is sent asynchronously. Default mode never claims transitions.
-6. An explicit launcher setting can enable the experimental HOME ownership capability.
+6. Explicit launcher settings select the experimental HOME or interactive-recents
+   capability. Interactive recents takes precedence over autonomous HOME.
 
 ## Experimental HOME path (off by default; not tested with LSPosed)
 
@@ -51,11 +52,35 @@ The launcher never owns WMShell's final callback. The watchdog does not assume a
 particular system timeout. Never replace TransitionPlayer globally to obtain recents.
 The HOME animation is autonomous after HOME appears, not interactive gesture input.
 Some ROM transitions will not satisfy the deliberately narrow eligibility filter.
-Corner radius, blur, gesture velocity and custom Recents are not implemented.
+This path does not implement finger-driven input or custom recents.
+
+## Interactive recents prototype
+
+`RecentsAccess` captures an existing Shell `RecentsTransitionHandler` at registration,
+with a known Dagger-provider fallback for already initialized/optimized SystemUI.
+No global TransitionPlayer replacement is used. A primary-display input monitor
+considers only bottom-edge, single-pointer gestures with Ioncher as HOME, an
+authenticated opt-in client, gesture navigation, unlocked keyguard and a fullscreen app.
+Shell starts its own recents transition. A same-process typed runner accepts its
+controller and targets without copying version-specific hidden AIDL stubs.
+
+The adapter wraps eligible app layers under Shell's disposable animation leashes.
+Only wrapper capabilities cross Binder. Preparation, restore and completion run
+on Shell's executor. Binder death, cancellation and timeout converge through an
+atomic completion gate. The client presents live-target overview slots, animates
+wrappers on Choreographer, and requests HOME, cancellation or selection through an
+authenticated session. This is a prototype: no complete drag/overview/selection
+cycle has been validated, and it currently lacks a full recent-task history,
+dismissal UI, PiP handoff and fully validated Quickstep input arbitration.
+Shell remains responsible for keyguard, split screen and transition completion.
 
 ## Rendering
 
-GLSurfaceView renders an on-demand GLES3 backdrop; native springs drive platform
-views on Choreographer frames, preserving accessibility and AppWidgetHost behavior.
+Android renders the selected static/live wallpaper. There is no custom GLES backdrop.
+Native springs drive platform views on Choreographer frames, preserving accessibility
+and AppWidgetHost behavior. The full-width pager is retained across catalog updates;
+icon cells fill its viewport instead of scrolling inside a short fixed-height grid.
+Re-grabbing a moving page stops at its current position. Library animation has a
+single owner; resume no longer starts a competing scale/alpha animation.
 This is not yet a fully native Vulkan desktop renderer. No busy 120 Hz loop, priority
 hacks, global animation-scale changes or SurfaceFlinger patches.

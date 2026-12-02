@@ -6,13 +6,13 @@ LSPosed SystemUI adapter. **Early development, not a finished Quickstep replacem
 ## Design
 
 * `launcher`: Kotlin HOME app, LauncherApps, native Android widget hosting,
-  accessible icons and C++ spring animations / GLES3 backdrop.
+  accessible platform icons, Android wallpaper and C++ spring animations.
 * `native`: frame-rate-independent analytic springs; host-testable without Android.
 * `bridge-api`: versioned AIDL boundary. SystemUI owns transition completion.
 * `systemui-hook`: separate legacy Xposed API 82 (including LSPosed 1.9.2) and
   modern libxposed API 101 builds, DexKit discovery, SystemUI-only scope,
-  observation by default. Opt-in experimental single-app HOME animation with
-  Binder surfaces, cancellation and watchdog. No system_server hooks or SELinux edits.
+  observation by default. Opt-in experimental HOME and interactive recents paths
+  with Binder surfaces, cancellation and watchdog. No system_server hooks or SELinux edits.
 * `packaging/kernelsu`: optional APK installer, not a substitute for LSPosed/Zygisk.
 
 The goal is iOS-like responsiveness, not copying Apple's assets. 120 FPS depends on
@@ -52,14 +52,21 @@ For a modern API 101+ runtime, `dist/systemui-hook-modern.apk` is available sepa
 Both bridge variants share a package ID and signer: install only one at a time.
 Zygisk release numbers and Xposed API levels are separate; Zygisk alone is not an
 Xposed framework. The launcher also works without the bridge.
-Observation is the default. The experimental HOME animation is an explicit setting
-and still requires rooted-device testing. Global gesture navigation and custom
-Recents are not implemented; this project does not yet replace Quickstep.
+Observation is the default. «Системные жесты и Recents» enables an experimental
+primary-display fullscreen gesture path. Legacy LSPosed injection, input-monitor
+delivery, Shell handler discovery and authenticated Binder were verified on the
+connected Android 14 phone. A complete interactive drag/HOME/overview cycle is
+still unverified. This is not a validated Quickstep replacement.
+After updating the hook APK, restart SystemUI or reboot to load the new code.
 
 ## Interface
 
-The home screen uses an original blue/lilac/coral wallpaper, rounded square icons,
-a translucent four-icon dock, page dots and a compact search pill. A light app
-library, calendar card, folder previews and grouped settings follow iOS-inspired
-spacing and typography while keeping Android app artwork, profile badges and
-native widget consent. The panels use translucent fills, not a live background blur.
+The home screen uses the user's Android wallpaper, including live wallpapers,
+and preserves platform icon masks, aspect ratios and work-profile badges.
+The workspace spans the screen width; row count and cell height follow available
+space above the dock. Horizontal swipes move pages with the finger and can interrupt
+or reverse a settling spring. There is no launcher title/header on the desktop.
+Long-press empty space, the search pill or the dock for settings.
+Widgets occupy a separate scrollable page; icon pages do not scroll vertically.
+A translucent four-icon dock, light app library, folder previews and grouped
+settings follow iOS-inspired spacing. Panels use translucent fills, not live blur.

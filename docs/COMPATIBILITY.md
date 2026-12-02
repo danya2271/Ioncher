@@ -1,10 +1,10 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-02. Version 0.1.2-dev: minimum SDK 34, target/compile SDK 37.
+Updated: 2026-12-02. Version 0.1.3-dev: minimum SDK 34, target/compile SDK 37.
 
 | Target | Build target | Physical device | System swipe-to-home |
 |---|---|---|---|
-| Android 14 / API 34 | minimum supported | six emulator tests passed; no physical device | not implemented |
+| Android 14 / API 34 | minimum supported | launcher tests on connected NE2213; legacy injection/Binder/input/Shell discovery verified | experimental path; full cycle unverified |
 | Android 15 / API 35 | supported SDK range | not tested | not implemented |
 | Android 16 / API 36 | supported SDK range | earlier revision emulator tested; no physical device | not implemented |
 | Android 17 / API 37 | compile target | not tested | not implemented |
@@ -17,11 +17,18 @@ It contains no modern libxposed entry point/classes. The optional
 legacy entry point. Both use the same SystemUI controller and package ID; choose
 one APK, not both. Zygisk versions are not Xposed API levels. The runtime must
 itself support the installed Android/ROM; a legacy adapter cannot fix an incompatible
-LSPosed installation. Injection with either adapter still needs physical-device tests.
+LSPosed installation. Legacy injection was verified on the connected Android 14
+phone (LineageOS 21); modern injection remains untested.
 KernelSU requires a compatible injection runtime and LSPosed separately; installing
 the KernelSU ZIP alone does not inject hooks. The ZIP installs the legacy APK.
 An optional experimental non-interactive HOME-to-icon transition exists. It is off
-by default and has not been validated with LSPosed. It is not global gesture support.
+by default. The separate interactive-recents setting uses a primary-display input
+monitor and the existing WMShell recents handler. Handler capture, monitor registration,
+event delivery and authenticated Binder were observed on the phone. Actual animation
+publication, HOME/overview/cancel completion and task selection remain unverified.
+Do not treat a stock swipe returning HOME as evidence of our adapter running.
+The non-interactive HOME path is disabled when interactive recents is requested,
+so the two adapters cannot independently animate the same HOME return.
 Android 14 app enumeration skips the SDK 35-only LauncherUserInfo/Private Space API.
 Its SystemUI adapter recognizes the inherited default `onTransitionConsumed` callback,
 as well as the five-argument `mergeAnimation` contract. Rooted-device validation
@@ -33,10 +40,10 @@ This is a functional foundation, not full Trebuchet parity.
 
 | Feature | Planned first revision | Outstanding |
 |---|---|---|
-| HOME role / app launching | yes | device validation |
+| HOME role / app launching | yes | broader OEM validation |
 | App drawer / local search | yes | indexing shortcuts |
 | Launcher-local upward library swipe | yes | first swipe immediately after cold launch can be lost |
-| Persistent pages, dock, folders | yes | drag/reorder, folder renaming |
+| Full-width swipe pages, dock, folders | yes; adaptive 2–6 rows | drag/reorder, folder renaming |
 | Adaptive/badged icons | yes | icon packs, themed icons |
 | Widget picker / binding / configuration | yes | resize handles, drag layout |
 | Work profiles | LauncherApps enumeration | profile pause/resume UI |
@@ -44,8 +51,9 @@ This is a functional foundation, not full Trebuchet parity.
 | Hidden apps, grid settings | yes | migration/backup |
 | Accessibility | native views/labels | TalkBack/device QA |
 | Notification dots | no | user-approved notification listener |
-| Custom recents / quick switch | no | authenticated interactive gesture adapter |
-| Predictive back / home gestures | platform default | WMShell/Quickstep integration |
+| Custom recents / quick switch | experimental live-target cards | full history, dismissal, complete device validation |
+| Interactive home gesture | experimental opt-in adapter | full cycle unverified; stock retained on unknown contracts |
+| Predictive back | platform default | custom back integration |
 | Private Space | no | dedicated SDK 35+ locked-profile UX |
 
 Never treat an Android version number as a sufficient compatibility fingerprint.

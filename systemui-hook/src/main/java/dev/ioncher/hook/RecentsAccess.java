@@ -1,0 +1,100 @@
+package dev.ioncher.hook;
+
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.IBinder;
+import android.util.Log;
+import java.lang.reflect.Method;
+import java.util.concurrent.Executor;
+
+/** Captures the live Shell handler without replacing TransitionPlayer or Quickstep globally. */
+final class RecentsAccess {
+    volatile Object handler;
+    volatile Executor executor;
+    private Method start;
+    private Class<?> runner;
+    private Method asInterface;
+
+    void install(HookRuntime hooks, ClassLoader loader) {
+        try {
+            Class<?> transitions = Class.forName("com.android.wm.shell.transition.Transitions", false, loader);
+            Class<?> handlerType = Class.forName("com.android.wm.shell.transition.Transitions$TransitionHandler", false, loader);
+            Class<?> recentsType = Class.forName("com.android.wm.shell.recents.RecentsTransitionHandler", false, loader);
+            runner = Class.forName("android.view.IRecentsAnimationRunner", false, loader);
+            asInterface = Class.forName("android.view.IRecentsAnimationRunner$Stub", false, loader)
+                .getMethod("asInterface", IBinder.class);
+            start = recentsType.getMethod("startRecentsTransition", PendingIntent.class,
+                Intent.class, Bundle.class, Class.forName("android.app.IApplicationThread", false, loader), runner);
+            hooks.afterSuccess(transitions.getMethod("addHandler", handlerType), (receiver, args) -> {
+                try {
+                    if (recentsType.isInstance(args[0])) {
+                        executor = mainExecutor(transitions, receiver);
+                        handler = args[0];
+                        Log.i("IoncherHook", "Live Shell recents handler captured");
+                    }
+                } catch (Throwable error) { Log.w("IoncherHook", "Recents handler unavailable", error); }
+            });
+        } catch (Throwable error) { Log.w("IoncherHook", "Interactive recents contract unavailable", error); }
+    }
+    boolean ready() { return handler != null && executor != null && start != null; }
+    void captureInitialized(android.app.Application context, ClassLoader loader) {
+        if (ready()) return;
+        try {
+            var field = context.getClass().getDeclaredField("mInitializer");
+            field.setAccessible(true);
+            Object initializer = field.get(context);
+            Object wm = initializer.getClass().getMethod("getWMComponent").invoke(initializer);
+            // Optimized SystemUI builds can remove the outer reference from ShellTransitionImpl.
+            // Dagger's actual Recents provider is an alternative known contract, validated by type.
+            try {
+                var providerField = wm.getClass().getDeclaredField("provideRecentsTransitionHandlerProvider");
+                providerField.setAccessible(true);
+                Object provider = providerField.get(wm);
+                Object candidate = Class.forName("javax.inject.Provider", false, loader)
+                    .getMethod("get").invoke(provider);
+                Class<?> type = Class.forName("com.android.wm.shell.recents.RecentsTransitionHandler", false, loader);
+                if (type.isInstance(candidate)) {
+                    var exec = type.getDeclaredField("mExecutor"); exec.setAccessible(true);
+                    executor = (Executor) exec.get(candidate);
+                    handler = candidate;
+                    Log.i("IoncherHook", "Initialized Shell recents provider captured");
+                    return;
+                }
+            } catch (NoSuchFieldException layout) { /* Try the exported Transitions path. */ }
+            Object external = Class.forName("com.android.systemui.dagger.WMComponent", false, loader)
+                .getMethod("getTransitions").invoke(wm);
+            Object transitions = external;
+            try {
+                var outer = external.getClass().getDeclaredField("this$0");
+                outer.setAccessible(true); transitions = outer.get(external);
+            } catch (NoSuchFieldException direct) { /* Some builds export Transitions directly. */ }
+            Class<?> transitionsType = Class.forName("com.android.wm.shell.transition.Transitions", false, loader);
+            if (!transitionsType.isInstance(transitions)) return;
+            var handlers = transitionsType.getDeclaredField("mHandlers"); handlers.setAccessible(true);
+            for (Object candidate : (java.util.List<?>) handlers.get(transitions)) {
+                if (candidate.getClass().getName().equals("com.android.wm.shell.recents.RecentsTransitionHandler")) {
+                    executor = mainExecutor(transitionsType, transitions);
+                    handler = candidate;
+                    Log.i("IoncherHook", "Initialized Shell recents handler captured");
+                    return;
+                }
+            }
+        } catch (Throwable error) { Log.w("IoncherHook", "No initialized recents handler", error); }
+    }
+    private static Executor mainExecutor(Class<?> type, Object object) throws Exception {
+        try { return (Executor) type.getMethod("getMainExecutor").invoke(object); }
+        catch (NoSuchMethodException optimized) {
+            var field = type.getDeclaredField("mMainExecutor"); field.setAccessible(true);
+            return (Executor) field.get(object);
+        }
+    }
+    void start(PendingIntent intent, IBinder listener, java.util.function.Consumer<Throwable> failed) {
+        Executor shell = executor;
+        if (!ready() || shell == null) { failed.accept(new IllegalStateException("No Shell recents")); return; }
+        shell.execute(() -> {
+            try { start.invoke(handler, intent, new Intent(), new Bundle(), null, asInterface.invoke(null, listener)); }
+            catch (Throwable error) { failed.accept(error); }
+        });
+    }
+}

@@ -30,6 +30,8 @@ final class BridgeClient implements ServiceConnection {
     private volatile boolean enabled = true;
     private volatile boolean animationEnabled;
     private volatile ILauncherAnimation animation;
+    private volatile boolean recentsEnabled;
+    private volatile java.util.function.BooleanSupplier recentsAvailable = () -> false;
     private volatile Runnable onDeath = () -> {};
     private final AtomicBoolean pending = new AtomicBoolean();
     private final AtomicLong sequence = new AtomicLong();
@@ -109,6 +111,34 @@ final class BridgeClient implements ServiceConnection {
         }
     }
     boolean canAnimate() { return animationEnabled && animation != null && remote != null; }
+    void recentsAvailable(java.util.function.BooleanSupplier available) { recentsAvailable = available; }
+    boolean canRecents() { return recentsEnabled && animation != null && remote != null; }
+    void worker(Runnable action) { worker.post(action); }
+    void recentsStarted(long id, android.os.Bundle[] tasks, dev.ioncher.bridge.IRecentsSession session) {
+        worker.post(() -> {
+            try {
+                ILauncherAnimation target = animation;
+                if (target == null) { onDeath.run(); return; }
+                target.recentsStarted(id, tasks, session);
+            } catch (RemoteException | RuntimeException error) { onDeath.run(); }
+        });
+    }
+    void recentsProgress(long id, float progress, int destination) {
+        worker.post(() -> {
+            try {
+                ILauncherAnimation target = animation;
+                if (target != null) target.gestureProgress(id, progress, destination);
+            } catch (RemoteException | RuntimeException error) { onDeath.run(); }
+        });
+    }
+    void recentsEnded(long id, boolean cancelled) {
+        worker.post(() -> {
+            try {
+                ILauncherAnimation target = animation;
+                if (target != null) target.recentsEnded(id, cancelled);
+            } catch (RemoteException | RuntimeException error) { /* Shell already completed. */ }
+        });
+    }
     boolean animate(long id, android.view.SurfaceControl leash, android.graphics.Rect bounds,
                     String app, ITransitionFinish completion, java.util.function.BooleanSupplier alive) {
         ILauncherAnimation target = animation;
@@ -128,10 +158,20 @@ final class BridgeClient implements ServiceConnection {
     private void pollCapabilities(IIoncherBridge bridge) {
         if (remote != bridge) return;
         try {
-            animationEnabled = (bridge.getClientCapabilities() & Protocol.CAP_OWN_TRANSITION) != 0;
+            int capabilities = bridge.getClientCapabilities();
+            animationEnabled = (capabilities & Protocol.CAP_OWN_TRANSITION) != 0;
+            recentsEnabled = recentsAvailable.getAsBoolean() &&
+                (capabilities & Protocol.CAP_INTERACTIVE_RECENTS) != 0;
+            if (lastCapabilities != capabilities || lastRecents != recentsEnabled) {
+                Log.i("IoncherHook", "Client capabilities=" + capabilities +
+                    ", interactive adapter ready=" + recentsAvailable.getAsBoolean());
+                lastCapabilities = capabilities; lastRecents = recentsEnabled;
+            }
         } catch (RemoteException | RuntimeException error) { disconnect(); return; }
         worker.postDelayed(() -> pollCapabilities(bridge), 500);
     }
+    private int lastCapabilities = -1;
+    private boolean lastRecents;
     @Override public void onServiceConnected(ComponentName name, IBinder binder) {
         worker.post(() -> {
             try {
@@ -143,7 +183,8 @@ final class BridgeClient implements ServiceConnection {
                 binder.linkToDeath(recipient, 0);
                 ILauncherAnimation animationClient;
                 try {
-                    bridge.attach(session, Protocol.VERSION, Protocol.CAP_OBSERVE,
+                    bridge.attach(session, Protocol.VERSION, Protocol.CAP_OBSERVE |
+                        Protocol.CAP_INTERACTIVE_RECENTS,
                         adapter, Build.FINGERPRINT);
                     animationClient = bridge.getAnimationClient();
                 } catch (RemoteException | RuntimeException e) {
@@ -181,6 +222,7 @@ final class BridgeClient implements ServiceConnection {
         IIoncherBridge old = remote;
         remote = null;
         animationEnabled = false;
+        recentsEnabled = false;
         animation = null;
         if (old != null && death != null) old.asBinder().unlinkToDeath(death, 0);
         death = null;

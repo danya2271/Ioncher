@@ -11,6 +11,9 @@ import dev.ioncher.bridge.ILauncherAnimation
 import dev.ioncher.bridge.ITransitionFinish
 import dev.ioncher.bridge.Protocol
 import dev.ioncher.launcher.motion.HomeSurfaceAnimator
+import dev.ioncher.launcher.motion.RecentsAnimation
+import dev.ioncher.bridge.IRecentsSession
+import android.os.Bundle
 
 object BridgeState {
     @Volatile var status = "SystemUI не подключён"
@@ -24,6 +27,7 @@ class SystemUiBridgeService : Service() {
     private var death: IBinder.DeathRecipient? = null
     private var lastSequence = 0L
     private val animator = HomeSurfaceAnimator()
+    private val recents = RecentsAnimation()
     private val animationBinder = object : ILauncherAnimation.Stub() {
         override fun animateHome(id: Long, surface: android.view.SurfaceControl?,
                                  source: android.graphics.Rect?, packageName: String?,
@@ -48,11 +52,44 @@ class SystemUiBridgeService : Service() {
             }
         }
         override fun cancel(id: Long) { authenticate(); animator.cancel(id) }
+        override fun recentsStarted(id: Long, tasks: Array<Bundle>?, commands: IRecentsSession?) {
+            authenticate()
+            try {
+                require(id > 0 && commands != null && tasks != null && tasks.size in 1..32)
+                require((clientCapabilities() and Protocol.CAP_INTERACTIVE_RECENTS) != 0)
+                require(tasks.all {
+                    val bounds = it.getParcelable("bounds", android.graphics.Rect::class.java)
+                    it.getInt("taskId", -1) >= 0 && bounds != null &&
+                        bounds.width() in 1..16384 && bounds.height() in 1..16384 &&
+                        it.getString("package")?.length in 1..256 &&
+                        it.getParcelable("leash", android.view.SurfaceControl::class.java)?.isValid == true
+                })
+                recents.start(id, tasks, commands)
+            } catch (error: RuntimeException) {
+                tasks?.forEach {
+                    it.getParcelable("leash", android.view.SurfaceControl::class.java)?.release()
+                }
+                runCatching { commands?.finish(id, false) }
+                throw error
+            }
+        }
+        override fun gestureProgress(id: Long, progress: Float, destination: Int) {
+            authenticate()
+            require(progress.isFinite() && progress in 0f..1f && destination in 0..3)
+            recents.progress(id, progress, destination)
+        }
+        override fun recentsEnded(id: Long, cancelled: Boolean) { authenticate(); recents.ended(id) }
     }
-    private fun clientCapabilities(): Int = Protocol.CAP_OBSERVE or
-        if (getSharedPreferences("workspace", MODE_PRIVATE).getBoolean("experimental_home", false) &&
-            HomeSurfaceAnimator.target != null)
-            Protocol.CAP_OWN_TRANSITION else 0
+    private fun clientCapabilities(): Int {
+        val prefs = getSharedPreferences("workspace", MODE_PRIVATE)
+        var capabilities = Protocol.CAP_OBSERVE
+        if (!prefs.getBoolean("interactive_recents", false) &&
+            prefs.getBoolean("experimental_home", false) && HomeSurfaceAnimator.target != null)
+            capabilities = capabilities or Protocol.CAP_OWN_TRANSITION
+        if (prefs.getBoolean("interactive_recents", false) && RecentsAnimation.host != null)
+            capabilities = capabilities or Protocol.CAP_INTERACTIVE_RECENTS
+        return capabilities
+    }
 
     private fun authenticate() {
         val uid = Binder.getCallingUid()
@@ -89,6 +126,7 @@ class SystemUiBridgeService : Service() {
                         if (session?.asBinder() == endpoint) {
                             clearSession()
                             animator.close()
+                            recents.close()
                             BridgeState.status = "Соединение с SystemUI потеряно"
                         }
                     }
@@ -114,6 +152,7 @@ class SystemUiBridgeService : Service() {
     override fun onDestroy() {
         synchronized(lock) { clearSession() }
         animator.close()
+        recents.close()
         BridgeState.status = "Сервис моста остановлен"
         super.onDestroy()
     }

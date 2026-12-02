@@ -1,9 +1,10 @@
 # Device validation and recovery
 
-No physical Android device was connected during development. The current revision
-was tested on an AOSP Android 14 x86_64 emulator; an earlier revision was also tested
-on Android 16 for startup, JNI/Choreographer and Binder identity.
-See [recorded verification](VERIFICATION.md). LSPosed injection remains untested.
+The connected NE2213 running Android 14 / LineageOS 21 was used for launcher tests,
+legacy LSPosed injection, authenticated Binder, Shell handler capture and input monitor
+delivery. Earlier revisions were tested on Android 14/16 x86_64 emulators.
+See [recorded verification](VERIFICATION.md). End-to-end interactive animation
+and modern libxposed injection remain unverified.
 
 1. Keep another working HOME launcher installed. Use a test device, not your only phone.
 2. Install the debug launcher with `adb install -r launcher/build/outputs/apk/debug/launcher-debug.apk`.
@@ -30,8 +31,19 @@ Binder death, stalled client, watchdog, exactly-once finish, unknown signatures 
 unsupported transitions. Record ROM fingerprint, APK version/digest, refresh rate
 and relevant LSPosed version; never include user data or surface handles.
 
-The optional HOME experiment is under settings → «Экспериментальная анимация HOME».
+The optional HOME experiment is under settings → «Анимация HOME».
 It only attempts a narrow two-task fullscreen return to an icon on the visible page.
 It does not supply interactive navigation gestures or custom recents. Its disposable
 animation layer, watchdog, merge/consume hooks and Binder death cleanup require root
 device testing before this setting can be recommended for everyday use.
+
+«Системные жесты и Recents» is a separate opt-in prototype. Validate input capture,
+finger-following frames, release-to-HOME, hold-to-overview, reverse/cancel,
+task selection, Binder death and timeout with logs proving animation publication
+and exactly-once completion. A stock swipe reaching HOME does not satisfy this test.
+Restarting SystemUI on a secured phone can require unlocking again; do not mistake
+the deliberately excluded keyguard path for a failed desktop gesture.
+
+For a physical phone already using Ioncher, install the test APK and run
+`adb -s SERIAL shell am instrument -w dev.ioncher.launcher.test/androidx.test.runner.AndroidJUnitRunner`.
+This avoids Gradle's connected-test cleanup uninstalling the user's selected HOME.
