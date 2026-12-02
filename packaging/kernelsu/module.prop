@@ -1,0 +1,6 @@
+id=ioncher
+name=Ioncher Launcher (development)
+version=0.1.0-dev
+versionCode=1
+author=danya2271
+description=Installs Ioncher launcher and SystemUI bridge APKs. Requires API 101+ LSPosed and compatible injection runtime. Observation default; experimental HOME opt-in.

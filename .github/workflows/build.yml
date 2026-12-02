@@ -1,0 +1,39 @@
+name: Build and verify
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install SDK and native build tools
+        run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;27.3.13750724' 'cmake;4.1.2'
+      - name: Native physics tests
+        run: cmake -S native -B out/native -DCMAKE_BUILD_TYPE=Debug && cmake --build out/native && ctest --test-dir out/native --output-on-failure
+      - name: Android APKs, unit tests and lint
+        run: ./gradlew :launcher:assembleDebug :launcher:assembleDebugAndroidTest :systemui-hook:assembleDebug :bridge-api:testDebugUnitTest :launcher:lintDebug :systemui-hook:lintDebug :bridge-api:lintDebug --console plain
+      - name: Check KernelSU scripts
+        run: shellcheck -s sh packaging/kernelsu/*.sh
+      - name: Package development installer
+        run: python3 tools/package_module.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ioncher-development
+          path: dist/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-reports
+          path: |
+            **/build/reports/lint-results-debug.*
+            **/build/test-results/testDebugUnitTest/*.xml
