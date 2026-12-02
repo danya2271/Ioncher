@@ -16,6 +16,7 @@ import dev.ioncher.bridge.IIoncherBridge;
 import dev.ioncher.bridge.ISystemUiSession;
 import dev.ioncher.bridge.ILauncherAnimation;
 import dev.ioncher.bridge.ITransitionFinish;
+import dev.ioncher.bridge.IQuickstepInput;
 import dev.ioncher.bridge.Protocol;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -39,6 +40,7 @@ final class BridgeClient implements ServiceConnection {
     private int attempts;
     private boolean started;
     private IBinder.DeathRecipient death;
+    private IQuickstepInput input;
     private final ISystemUiSession session = new ISystemUiSession.Stub() {
         @Override public void setObservationEnabled(boolean value) {
             int uid = android.os.Binder.getCallingUid();
@@ -101,6 +103,7 @@ final class BridgeClient implements ServiceConnection {
     }
     private void retry() { if (attempts < 12) main.postDelayed(this::bind, 5000); }
     void onClientDeath(Runnable listener) { onDeath = listener; }
+    void inputSession(IQuickstepInput value) { input = value; }
     void authenticateLauncher() {
         int uid = android.os.Binder.getCallingUid();
         try {
@@ -137,6 +140,14 @@ final class BridgeClient implements ServiceConnection {
                 ILauncherAnimation target = animation;
                 if (target != null) target.recentsEnded(id, cancelled);
             } catch (RemoteException | RuntimeException error) { /* Shell already completed. */ }
+        });
+    }
+    void overviewInput(long id, int action, float x, float y, long downTime, long time) {
+        worker.post(() -> {
+            try {
+                ILauncherAnimation target = animation;
+                if (target != null) target.overviewInput(id, action, x, y, downTime, time);
+            } catch (RemoteException | RuntimeException error) { onDeath.run(); }
         });
     }
     boolean animate(long id, android.view.SurfaceControl leash, android.graphics.Rect bounds,
@@ -186,6 +197,7 @@ final class BridgeClient implements ServiceConnection {
                     bridge.attach(session, Protocol.VERSION, Protocol.CAP_OBSERVE |
                         Protocol.CAP_INTERACTIVE_RECENTS,
                         adapter, Build.FINGERPRINT);
+                    if (input != null) bridge.attachInput(input);
                     animationClient = bridge.getAnimationClient();
                 } catch (RemoteException | RuntimeException e) {
                     binder.unlinkToDeath(recipient, 0);

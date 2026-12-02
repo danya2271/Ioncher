@@ -1,13 +1,13 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-02. Version 0.1.4-dev: minimum SDK 34, target/compile SDK 37.
+Updated: 2026-12-02. Version 0.1.5-dev: minimum SDK 34, target/compile SDK 37.
 
 | Target | Build target | Physical device | System swipe-to-home |
 |---|---|---|---|
-| Android 14 / API 34 | minimum supported | earlier NE2213 launcher/injection tests; 0.1.4 emulator tests | Shell HOME/cancel/overview and request adaptation verified in harness; physical swipe unverified |
-| Android 15 / API 35 | supported SDK range | not tested | not implemented |
-| Android 16 / API 36 | supported SDK range | earlier revision emulator tested; no physical device | not implemented |
-| Android 17 / API 37 | compile target | not tested | not implemented |
+| Android 14 / API 34 | minimum supported | NE2213 legacy adapter failed input arbitration; 0.1.5 emulator tests | input relay and Shell HOME tested with scripted real-UID events; new physical swipe unverified |
+| Android 15 / API 35 | supported SDK range | not tested | relay implemented; runtime unverified |
+| Android 16 / API 36 | supported SDK range | earlier revision emulator tested; no physical device | relay implemented; current runtime unverified |
+| Android 17 / API 37 | compile target | not tested | relay implemented; runtime unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | not tested | no OEM bypass |
 
 Two separate bridge APKs are built. The default `systemui-hook.apk` uses legacy
@@ -21,20 +21,28 @@ LSPosed installation. Legacy injection was verified on the connected Android 14
 phone (LineageOS 21); modern injection remains untested.
 KernelSU requires a compatible injection runtime and LSPosed separately; installing
 the KernelSU ZIP alone does not inject hooks. The ZIP installs the legacy APK.
-An optional experimental non-interactive HOME-to-icon transition exists. It is off
-by default. The separate interactive-recents setting uses a primary-display input
-monitor and the existing WMShell recents handler. Handler capture, monitor registration,
-event delivery and authenticated Binder were observed on the phone. Actual animation
-publication and HOME/cancel/overview completion were subsequently exercised against
-real Android 14 WMShell using an emulator instrumentation harness. An adopted request
-with a Launcher3-created PendingIntent completed HOME; a request without a gesture
-was left unchanged. The harness invokes the adapter directly, not through LSPosed,
-and uses scripted progress, not real fingers. Task selection and physical input
-arbitration remain unverified. Version 0.1.4 adopts Quickstep's existing recents
-request instead of starting a second transition from the input monitor's MOVE.
-Do not treat a stock swipe returning HOME as evidence of our adapter running.
-The non-interactive HOME path is disabled when interactive recents is requested,
-so the two adapters cannot independently animate the same HOME return.
+Scope is now SystemUI **and** `com.android.launcher3`; existing LSPosed installations
+must add the second package and restart both processes. The configured recents package
+must be a system app with MONITOR_INPUT. It need not share the `android` platform
+certificate: AOSP Launcher3 uses its own system certificate. OEM recents packages,
+other Quickstep layouts, landscape/secondary displays, quick switch and trackpads are
+not supported by the new relay. Unknown contracts leave stock handling enabled.
+Autonomous HOME interception is disabled. The opt-in `interactive_recents_v4` setting
+uses protocol 4 and is off by default, ignoring earlier broken experiment flags.
+Physical Android 14 testing of 0.1.4 and the initial 0.1.5 monitor-based attempt
+FAILED: InputDispatcher showed `[Gesture Monitor] swipe-up` cancelling Ioncher's
+competing input monitor before its MOVE/UP delivery. A published target consequently
+ended with input-cancel or the watchdog. Successful stock HOME returns were not credited.
+The replacement uses Quickstep's own input consumer/monitor. SystemUI authenticates
+its UID and arms completion, Binder death and a timeout before admission. No stock
+Recents request is launched for an admitted DOWN; SystemUI starts the single Shell
+session. The original Quickstep implementation handles gestures refused at admission.
+The new relay is tested with scripted input from the actual Launcher3 UID and real
+Android 14 Shell; it has not been injected via LSPosed on the user's phone. Method-signature
+validation of input/cleanup methods succeeded on the AOSP14 emulator. SystemUI's
+surface endpoint remains protected separately. Live overview sessions currently expire
+after 15 seconds and return to the app; permanent overview/task-history support remains
+outstanding. See VERIFICATION.md for exact checks.
 Android 14 app enumeration skips the SDK 35-only LauncherUserInfo/Private Space API.
 Its SystemUI adapter recognizes the inherited default `onTransitionConsumed` callback,
 as well as the five-argument `mergeAnimation` contract. Rooted-device validation
@@ -58,7 +66,7 @@ This is a functional foundation, not full Trebuchet parity.
 | Accessibility | native views/labels | TalkBack/device QA |
 | Notification dots | no | user-approved notification listener |
 | Custom recents / quick switch | experimental live-target cards | full history, dismissal, complete device validation |
-| Interactive home gesture | experimental opt-in adapter | scripted Shell cycles verified; physical swipe/Quickstep arbitration unverified |
+| Interactive home gesture | experimental opt-in adapter | single-monitor relay implemented; physical LSPosed input unverified |
 | Predictive back | platform default | custom back integration |
 | Private Space | no | dedicated SDK 35+ locked-profile UX |
 

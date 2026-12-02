@@ -21,17 +21,19 @@ available public operations.
 ## Current data path
 
 1. The launcher is a normal HOME app, independent of root.
-2. A legacy Xposed or modern libxposed module loads only in `com.android.systemui`.
+2. A legacy Xposed or modern libxposed module loads in `com.android.systemui` and
+   `com.android.launcher3`; other packages and system_server are excluded.
 3. It discovers and validates the default transition handler; observation hooks
    call the original exactly once.
 4. An explicitly bound launcher service authenticates the SystemUI UID.
 5. Observation metadata is sent asynchronously. Default mode never claims transitions.
-6. Explicit launcher settings select the experimental HOME or interactive-recents
-   capability. Interactive recents takes precedence over autonomous HOME.
+6. The explicit `interactive_recents_v4` setting enables protocol 4 interactive recents.
+   Autonomous HOME interception is not installed.
 
-## Experimental HOME path (off by default; not tested with LSPosed)
+## Inactive HOME prototype (not installed in version 0.1.5)
 
-The adapter claims only a two-task fullscreen transition to Ioncher on the primary
+This retained prototype is not hooked or advertised by version 0.1.5. It was designed
+to claim only a two-task fullscreen transition to Ioncher on the primary
 display. Unknown flags, layouts, multiple roots, rotations and keyguard fail open.
 The following mechanisms are implemented but still need rooted device validation:
 
@@ -58,19 +60,42 @@ This path does not implement finger-driven input or custom recents.
 
 `RecentsAccess` captures an existing Shell `RecentsTransitionHandler` at registration,
 with a known Dagger-provider fallback for already initialized/optimized SystemUI.
-No global TransitionPlayer replacement is used. A primary-display input monitor
-considers only bottom-edge, single-pointer gestures with Ioncher as HOME, an
-authenticated opt-in client, gesture navigation, unlocked keyguard and a fullscreen app.
-Quickstep's existing `startRecentsTransition` request is adapted only when an eligible
-bottom-edge gesture is active. Its creator must match the ROM's configured recents
-package. The adapter prepares the replacement HOME PendingIntent, runner, stock
-cancellation contract and timeout before changing arguments. It retains the request's
-transient-launch/source/timing options, calls the original Shell method exactly once,
-and notifies the original runner of cancellation. Modern libxposed explicitly forwards
-changed arguments to `chain.proceed(args)`; legacy callbacks edit `param.args`.
-The input monitor no longer issues a competing second transition on MOVE.
-A same-process typed runner accepts the controller and targets without copying
-version-specific hidden AIDL stubs. Unknown contracts leave the request untouched.
+No global TransitionPlayer replacement is used. The earlier separate SystemUI gesture
+monitor was removed after InputDispatcher logs proved that Quickstep pilfer cancelled
+it. A Quickstep hook validates the exact OtherActivityInputConsumer input, completion,
+cleanup and monitor contracts before installing. It leaves unsupported methods alone.
+
+An input-only service protected by MONITOR_INPUT authenticates the configured system
+Launcher3 UID and hands it only SystemUI's `IQuickstepInput` capability. It exposes
+no surfaces or animation commands. SystemUI independently repeats caller validation
+on every input method. The separate STATUS_BAR_SERVICE animation endpoint still
+requires platform-signed SystemUI. The module/launcher signer match is checked before
+binding either companion service.
+
+On DOWN, Quickstep synchronously requests admission on a SystemUI Binder thread; that
+thread never waits for SystemUI's main/Shell executor. Admission checks opt-in client,
+portrait/default display, bottom edge, gestural navigation, Ioncher HOME, unlocked
+keyguard and a fullscreen standard app. SystemUI prepares a typed runner, input order,
+process-death recipient and 1500 ms startup timeout before returning a nonzero ID.
+Only then does Quickstep suppress stock input handling. A refused DOWN calls the
+original normally, once. No system_server hook or stock TransitionPlayer replacement
+is used. This admission transaction and privileged task queries still need physical
+latency/ANR stress validation; synchronous IPC is limited to initial admission.
+
+For admitted gestures SystemUI starts one Shell Recents transition with transient
+launch/source options; stock Quickstep never creates its competing transition. MOVE,
+UP and CANCEL use one-way IPC with bounded coordinates, monotonic times, session IDs
+and terminal-event ordering. The SystemUI main queue coalesces input to its latest
+sample. Quickstep pilfers through the same monitor delivering the stream after upward
+slop, then cleans up its consumer on release. A lifetime Binder stays alive through
+settlement. Opening HOME leashes are shown explicitly. At overview, Shell grants
+focus via setInputConsumerEnabled; the stock recents input receiver forwards bounded
+single-pointer events to the active launcher overview. Its original receiver still
+acknowledges input normally. On consumer replacement, only old resources are recycled; the new consumer
+is not reset. Binder death, timeout and errors cancel the session; a later DOWN can
+use stock again. Published sessions have a 15 s watchdog. The launcher coalesces surface
+progress to Choreographer frames. A same-process typed runner avoids copied hidden
+AIDL transaction numbers. Unknown contracts leave stock input handling untouched.
 
 The adapter wraps eligible app layers under Shell's disposable animation leashes.
 Only wrapper capabilities cross Binder. Preparation, restore and completion run
@@ -80,7 +105,7 @@ wrappers on Choreographer, and requests HOME, cancellation or selection through 
 authenticated session. Rectangles are interpolated in screen space with a uniform
 scale plus centered crop, not independent X/Y distortion. Release/retarget starts
 at the last displayed rectangle. Drag updates are coalesced to Choreographer frames.
-Scripted HOME/cancel/overview cycles and request adaptation were exercised against
+Scripted HOME/cancel/overview cycles and real-UID input relay were exercised against
 Android 14 WMShell in an emulator harness. This is still a prototype: real
 finger/Quickstep arbitration, a full recent-task history, dismissal and PiP handoff
 remain unverified.

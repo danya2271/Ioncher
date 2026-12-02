@@ -14,7 +14,8 @@ and modern libxposed injection remain unverified.
    rotation, work-profile app badging, TalkBack and process recreation without root.
 5. Install `dist/systemui-hook.apk` for LSPosed 1.9.2/legacy Xposed, or
    `dist/systemui-hook-modern.apk` for a modern **API 101+** runtime. Enable it in LSPosed,
-   scope **only** `com.android.systemui`, then restart SystemUI/reboot manually.
+   scope `com.android.systemui` **and** `com.android.launcher3`, then reboot to load
+   both hooks. Verify the actual recents provider is the system Launcher3 package.
 6. Check `adb logcat -s IoncherHook IoncherBridge` and diagnostics in launcher settings.
    Observe normal transitions. System animations remain stock in the default mode.
 7. Exercise home, recents, back, PiP, split screen, keyguard, rotation, app crash,
@@ -27,24 +28,20 @@ safe mode. If using the ZIP installer, disable/remove `ioncher` in KernelSU.
 That ZIP does not enable/disable the LSPosed scope for you. Do not uninstall the only
 HOME app; restore the old default HOME before removing Ioncher.
 
-Before enabling the experimental HOME switch on a real device, run tests for merge/consume,
-Binder death, stalled client, watchdog, exactly-once finish, unknown signatures and
-unsupported transitions. Record ROM fingerprint, APK version/digest, refresh rate
-and relevant LSPosed version; never include user data or surface handles.
+«Системные жесты и недавние» is the opt-in protocol 4 prototype. Old experimental
+settings are ignored. Autonomous HOME interception is disabled.
+Validate finger-following frames, release-to-HOME, hold-to-overview, reverse/cancel,
+task selection, consumer replacement, Binder death and timeout with logs proving
+publication and exactly-once completion. A stock swipe reaching HOME is not evidence.
+Version 0.1.5 should log `Quickstep stream admitted by SystemUI`, then
+`Interactive recents published` and `Quickstep release`; completion should report
+`reason=client-finish`, not watchdog. Check InputDispatcher shows only the stock
+swipe-up monitor taking input; there must be no `Ioncher gestures` monitor.
+Test default-off, missing client, missing Launcher3 scope and unknown contracts:
+stock navigation must still work. Test horizontal quick switch separately; the
+current vertical prototype does not implement it. Record ROM/APK/runtime versions
+and frame times without recording surface handles or user data.
 
-The optional HOME experiment is under settings → «Анимация HOME».
-It only attempts a narrow two-task fullscreen return to an icon on the visible page.
-It does not supply interactive navigation gestures or custom recents. Its disposable
-animation layer, watchdog, merge/consume hooks and Binder death cleanup require root
-device testing before this setting can be recommended for everyday use.
-
-«Системные жесты и Recents» is a separate opt-in prototype. Validate input capture,
-finger-following frames, release-to-HOME, hold-to-overview, reverse/cancel,
-task selection, Binder death and timeout with logs proving animation publication
-and exactly-once completion. A stock swipe reaching HOME does not satisfy this test.
-Version 0.1.4 should log `Adopted stock Shell recents request` before publication.
-Verify that only one transition is started, that the original runner receives
-cancellation, and that a declined/unknown request remains with stock Quickstep.
 Restarting SystemUI on a secured phone can require unlocking again; do not mistake
 the deliberately excluded keyguard path for a failed desktop gesture.
 

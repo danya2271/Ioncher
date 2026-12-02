@@ -13,9 +13,11 @@ import dev.ioncher.bridge.Protocol
 import dev.ioncher.launcher.motion.HomeSurfaceAnimator
 import dev.ioncher.launcher.motion.RecentsAnimation
 import dev.ioncher.bridge.IRecentsSession
+import dev.ioncher.bridge.IQuickstepInput
 import android.os.Bundle
 
 object BridgeState {
+    @Volatile var input: IQuickstepInput? = null
     @Volatile var status = "SystemUI не подключён"
     @Volatile var transitions = 0L
 }
@@ -29,6 +31,12 @@ class SystemUiBridgeService : Service() {
     private val animator = HomeSurfaceAnimator()
     private val recents = RecentsAnimation()
     private val animationBinder = object : ILauncherAnimation.Stub() {
+        override fun overviewInput(id: Long, action: Int, x: Float, y: Float, down: Long, time: Long) {
+            authenticate()
+            dev.ioncher.bridge.GestureInput.validate(x, y, time, android.os.SystemClock.uptimeMillis())
+            require(action in 0..3 && down > 0 && down <= time && time - down <= 15000)
+            recents.overviewInput(id, action, x, y, down, time)
+        }
         override fun animateHome(id: Long, surface: android.view.SurfaceControl?,
                                  source: android.graphics.Rect?, packageName: String?,
                                  completion: ITransitionFinish?) {
@@ -81,14 +89,10 @@ class SystemUiBridgeService : Service() {
         override fun recentsEnded(id: Long, cancelled: Boolean) { authenticate(); recents.ended(id) }
     }
     private fun clientCapabilities(): Int {
-        val prefs = getSharedPreferences("workspace", MODE_PRIVATE)
-        var capabilities = Protocol.CAP_OBSERVE
-        if (!prefs.getBoolean("interactive_recents", false) &&
-            prefs.getBoolean("experimental_home", false) && HomeSurfaceAnimator.target != null)
-            capabilities = capabilities or Protocol.CAP_OWN_TRANSITION
-        if (prefs.getBoolean("interactive_recents", false) && RecentsAnimation.host != null)
-            capabilities = capabilities or Protocol.CAP_INTERACTIVE_RECENTS
-        return capabilities
+        val enabled = getSharedPreferences("workspace", MODE_PRIVATE)
+            .getBoolean("interactive_recents_v4", false)
+        return Protocol.CAP_OBSERVE or if (enabled && RecentsAnimation.host != null)
+            Protocol.CAP_INTERACTIVE_RECENTS else 0
     }
 
     private fun authenticate() {
@@ -99,6 +103,7 @@ class SystemUiBridgeService : Service() {
             throw SecurityException("Platform-signed SystemUI required")
     }
     private fun clearSession() {
+        BridgeState.input = null
         val previous = session
         val recipient = death
         session = null
@@ -111,6 +116,14 @@ class SystemUiBridgeService : Service() {
         override fun getProtocolVersion(): Int { authenticate(); return Protocol.VERSION }
         override fun getClientCapabilities(): Int { authenticate(); return clientCapabilities() }
         override fun getAnimationClient(): ILauncherAnimation { authenticate(); return animationBinder }
+        override fun attachInput(input: IQuickstepInput?) {
+            authenticate()
+            requireNotNull(input)
+            synchronized(lock) {
+                check(session != null) { "Attach the SystemUI session first" }
+                BridgeState.input = input
+            }
+        }
         override fun attach(client: ISystemUiSession?, version: Int, capabilities: Int,
                             adapter: String?, fingerprint: String?) {
             authenticate()

@@ -1,5 +1,50 @@
 # Verification — 2026-12-02
 
+## Version 0.1.5-dev input relay (protocol 4, versionCode 7)
+
+* Physical NE2213 testing exposed a confirmed failure in the old monitor architecture:
+  InputDispatcher's stock `swipe-up` monitor cancelled the Ioncher monitor before
+  MOVE/UP. Published sessions ended with input-cancel or watchdog. The separate
+  SystemUI input monitor and autonomous HOME interception have been removed.
+* The replacement hook uses Launcher3's existing input consumer/monitor, an input-only
+  authenticated Binder session, admission before suppressing stock DOWN, ordered
+  bounded input, consumer cleanup, Binder death and startup/active watchdogs. Scope
+  now includes `com.android.launcher3` alongside SystemUI. Protocol 4 deliberately
+  rejects installed experimental protocol 3; `interactive_recents_v4` defaults off.
+* `./build.sh` passed on the final code: host native CTest, 14 bridge JVM tests
+  (six gesture-policy and four input-order/bounds tests plus four existing tests),
+  four surface-geometry JVM tests, nine installer/artifact-parser tests, both Xposed
+  adapter builds, launcher/test APK, bridge AAR, lint and KernelSU packaging checks.
+  Lint completed with warnings for private APIs in the hook and existing DexKit
+  discovery usage; passing lint does not prove framework/OEM compatibility.
+* All **17** launcher instrumentation tests passed on AOSP Android 14 x86_64.
+  The added test verifies that an ordinary app cannot use the input-only endpoint.
+* A platform-test-signed SystemUI instrumentation harness attached the actual Shell
+  adapter and launcher service. A Launcher3 instrumentation donor used the actual
+  configured Quickstep UID and MONITOR_INPUT permission. The original strict
+  platform-certificate check rejected AOSP Launcher3 (signed with a separate system
+  key); authentication now requires the configured package, exact UID, system-app
+  flag and privileged input permission. Ordinary app callers remain rejected.
+* The final protocol 4 harness run rejected a non-edge DOWN, then exercised live
+  surface publication and scripted input for HOME, CANCEL returning to Settings,
+  and pause -> overview -> relayed HOME-button DOWN/UP. All three completed through
+  the client callback (`reason=client-finish`), without watchdog. The donor validated
+  exact Quickstep input/cleanup methods and the stock recents input receiver method.
+* The overview probe initially timed out: transient launch focus was missing, HOME's
+  animation leash remained transparent and the stock `recents_animation_input_consumer`
+  consumed touch. The adapter now shows the HOME target, requests overview focus via
+  Shell and relays that existing consumer's input through the active session. After
+  these changes the scripted overview HOME-button input completed successfully.
+* These harnesses invoke admission/input directly and install a recording HookRuntime;
+  they do **not** install real Xposed hooks. Synthetic IPC progress and overview
+  button input are not evidence of actual pilfer arbitration, real finger input or
+  LSPosed cleanup timing. Harness/test keys stay under ignored `out/`.
+* The physical phone was disconnected during implementation of the new relay. Its
+  last monitor-based experiment was disabled before disconnect. No new APK installation,
+  Launcher3 LSPosed scope change or protocol 4 device gesture validation is claimed.
+* Historical GitHub run 46880311980 (signer parser fix) succeeded; CI for this revision
+  is tracked separately after pushing.
+
 ## Version 0.1.4-dev motion revision
 
 * `./build.sh` passed: host native CTest including monotonic critical-damping tests
@@ -71,15 +116,16 @@
 ## Unverified and outstanding
 
 A real-finger drag -> live surface publication -> HOME/overview/cancel cycle has
-**not** been demonstrated. Scripted Shell cycles above do not verify Quickstep input
-arbitration, original-runner cleanup under real timing, or physical-device smoothness.
-The phone became secured during earlier SystemUI restarts; the hook intentionally
-excludes keyguard. A stock swipe reaching HOME is
-not credited as our animation. The recents prototype lacks full recent-task history,
-dismissal UI and validated Quickstep input arbitration. PiP/split/keyguard transition
-stress, rotation, client death during real ownership, watchdog recovery, ARM frame-time
-measurements and modern libxposed loading remain outstanding. Do not claim iOS-equivalent
-system animations, universal gestures or Trebuchet parity from these checks.
+**not** been demonstrated. The old monitor-based attempt failed on the physical
+phone; the replacement Quickstep relay is only exercised through scripted real-UID
+IPC and Shell harnesses. Actual Xposed hook invocation, pilfer and input-receiver
+routing, repeated interruption and consumer cleanup need physical device testing.
+The recents prototype lacks full task history, dismissal and horizontal quick switch.
+It currently retains live sessions for at most 15 seconds, then cancels back to the
+app; leaving overview open indefinitely is not supported. Reversible custom app-open
+animations, PiP/split/keyguard stress, rotation, client death during real ownership,
+ARM frame-time measurements and modern libxposed loading remain outstanding. Do not
+claim iOS-equivalent animations, universal gestures or Trebuchet parity from these checks.
 
 Android 15/17 runtime tests and a fresh run on Android 16 remain outstanding. Work
 profiles, widget provider configuration, TalkBack, very large font scales and real

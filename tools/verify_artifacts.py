@@ -56,8 +56,9 @@ def inspect_apk(apk, tools, entry=None, modern=False):
             if modern:
                 props = archive.read("META-INF/xposed/module.prop").decode()
                 require("minApiVersion=101" in props, "Modern API requirement changed unexpectedly")
-                require(archive.read("META-INF/xposed/scope.list").decode().strip() == "com.android.systemui",
-                        "Modern scope must be SystemUI only")
+                require(archive.read("META-INF/xposed/scope.list").decode().split() ==
+                        ["com.android.systemui", "com.android.launcher3"],
+                        "Modern scope must contain only SystemUI and Quickstep")
                 require('"xposedminversion"' not in manifest, "Modern APK has legacy metadata")
             else:
                 require(re.search(r'"xposedminversion"[^\n]*\n\s+A: [^\n]*:value\([^\n]*?\)=(?:82|0x52)\s*$',
@@ -67,6 +68,7 @@ def inspect_apk(apk, tools, entry=None, modern=False):
                         "Missing legacy module metadata/scope")
                 resources = run(tools / "aapt2", "dump", "resources", apk)
                 require("com.android.systemui" in resources, "Legacy SystemUI scope absent")
+                require("com.android.launcher3" in resources, "Legacy Quickstep scope absent")
     return digests
 
 

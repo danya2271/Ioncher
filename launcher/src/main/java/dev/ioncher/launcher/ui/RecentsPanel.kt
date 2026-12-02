@@ -84,6 +84,12 @@ class RecentsPanel(context: Context) : FrameLayout(context), RecentsAnimation.Ho
     override fun progress(value: Float) { alpha = (value / .3f).coerceIn(0f, 1f) }
     override fun hide() { visibility = GONE; slots.clear(); cards.removeAllViews(); homeAction = null }
     override fun setOnGeometryChanged(callback: (() -> Unit)?) { geometryChanged = callback }
+    override fun input(event: android.view.MotionEvent) {
+        val xy = IntArray(2)
+        getLocationOnScreen(xy)
+        event.offsetLocation(-xy[0].toFloat(), -xy[1].toFloat())
+        dispatchTouchEvent(event)
+    }
     fun closeOverview(): Boolean {
         val action = homeAction ?: return false
         action()

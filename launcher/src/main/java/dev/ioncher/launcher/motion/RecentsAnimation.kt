@@ -18,6 +18,7 @@ class RecentsAnimation : Closeable {
         fun progress(value: Float)
         fun hide()
         fun setOnGeometryChanged(callback: (() -> Unit)?)
+        fun input(event: android.view.MotionEvent)
     }
     companion object {
         @Volatile var host: Host? = null
@@ -37,6 +38,8 @@ class RecentsAnimation : Closeable {
     private var settlementStart = 0f
     private val geometry = mutableMapOf<Int, SurfaceTrack>()
     private var finishing = false
+    private var inputDown = 0L
+    private var inputTime = 0L
     private val choreographer = Choreographer.getInstance()
     private var pendingGesture: Pair<Float, Int>? = null
     private var gestureFrameQueued = false
@@ -147,9 +150,26 @@ class RecentsAnimation : Closeable {
         } catch (_: RuntimeException) { closeCurrent(true) }
     }
     fun ended(sessionId: Long) { main.post { if (sessionId == id) closeCurrent(false) } }
+    fun overviewInput(sessionId: Long, action: Int, x: Float, y: Float, down: Long, time: Long) {
+        main.post {
+            if (sessionId != id || session == null || destination != Protocol.GESTURE_RECENTS) return@post
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                if (inputDown != 0L) return@post
+                inputDown = down
+                inputTime = down
+            }
+            if (inputDown != down || time < inputTime) return@post
+            inputTime = time
+            val event = android.view.MotionEvent.obtain(down, time, action, x, y, 0)
+            try { host?.input(event) } finally { event.recycle() }
+            if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL)
+                inputDown = 0L
+        }
+    }
     private fun closeCurrent(notify: Boolean) {
         if (notify) runCatching { session?.finish(id, false) }
         session = null
+        inputDown = 0L
         pendingGesture = null
         gestureFrameQueued = false
         choreographer.removeFrameCallback(gestureFrame)

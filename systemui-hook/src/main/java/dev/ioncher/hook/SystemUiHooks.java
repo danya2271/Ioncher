@@ -19,6 +19,11 @@ final class SystemUiHooks {
     SystemUiHooks(HookRuntime runtime) { this.runtime = runtime; }
 
     void install(String packageName, String applicationClass, ClassLoader loader) {
+        if (Protocol.QUICKSTEP_PACKAGE.equals(packageName)) {
+            if (Build.VERSION.SDK_INT >= 34 && Build.VERSION.SDK_INT <= 37 &&
+                applicationHook.compareAndSet(false, true)) new QuickstepHooks(runtime).install(loader);
+            return;
+        }
         if (!Protocol.SYSTEM_UI_PACKAGE.equals(packageName) ||
             Build.VERSION.SDK_INT < 34 || Build.VERSION.SDK_INT > 37 ||
             !applicationHook.compareAndSet(false, true)) return;
@@ -44,10 +49,10 @@ final class SystemUiHooks {
         thread.start();
         Handler worker = new Handler(thread.getLooper());
         Handler main = new Handler(Looper.getMainLooper());
-        recents.captureInitialized(context, loader);
         BridgeClient client = new BridgeClient(context, main, worker, "API " + Build.VERSION.SDK_INT);
+        recents.captureInitialized(context, loader);
         InteractiveRecents interactive = new InteractiveRecents(context, main, client, recents);
-        interactive.install(loader);
+        client.inputSession(interactive.input);
         client.recentsAvailable(interactive::available);
         client.onClientDeath(interactive::clientDied);
         client.start();
@@ -62,38 +67,7 @@ final class SystemUiHooks {
                 Class<?> infoType = start.getParameterTypes()[1];
                 Method getType = infoType.getMethod("getType");
                 Method getChanges = infoType.getMethod("getChanges");
-                HomeTransitionController home = new HomeTransitionController(context, main, client);
-                client.onClientDeath(() -> { interactive.clientDied(); home.clientDied(); });
-                try {
-                    Class<?> handler = start.getDeclaringClass();
-                    var merges = java.util.Arrays.stream(handler.getDeclaredMethods())
-                        .filter(m -> m.getName().equals("mergeAnimation") &&
-                            (m.getParameterCount() == 5 || m.getParameterCount() == 6))
-                        .toList();
-                    // Android 14 inherits this default method from TransitionHandler.
-                    Method consumed = handler.getMethod("onTransitionConsumed",
-                        android.os.IBinder.class, boolean.class, android.view.SurfaceControl.Transaction.class);
-                    if (merges.isEmpty()) throw new NoSuchMethodException("No merge handler");
-                    for (Method merge : merges) runtime.before(merge, (receiver, args) -> {
-                        try {
-                            home.merged((android.os.IBinder) args[merge.getParameterCount() - 2]);
-                        } catch (Throwable error) { Log.w("IoncherHook", "Merge cancellation failed", error); }
-                        return HookRuntime.Decision.PROCEED;
-                    });
-                    runtime.before(consumed, (receiver, args) -> {
-                        try {
-                            // An inherited interface hook can also run for unrelated handlers.
-                            if (handler.isInstance(receiver))
-                                home.consumed((android.os.IBinder) args[0]);
-                        }
-                        catch (Throwable error) { Log.w("IoncherHook", "Consume cancellation failed", error); }
-                        return HookRuntime.Decision.PROCEED;
-                    });
-                    home.ready();
-                } catch (Throwable unavailable) {
-                    Log.w("IoncherHook", "HOME ownership disabled: lifecycle contract unknown", unavailable);
-                }
-                for (Method candidate : starts) runtime.before(candidate, (receiver, args) -> {
+                for (Method candidate : starts) runtime.afterSuccess(candidate, (receiver, args) -> {
                     try {
                         Object info = args[1];
                         int type = (Integer) getType.invoke(info);
@@ -102,14 +76,8 @@ final class SystemUiHooks {
                     } catch (Throwable error) {
                         // Observation cannot affect stock animation, including its exceptions.
                     }
-                    try {
-                        if (home.tryStart(receiver, args)) return HookRuntime.Decision.returned(true);
-                    } catch (Throwable error) {
-                        Log.w("IoncherHook", "HOME interception failed open", error);
-                    }
-                    return HookRuntime.Decision.PROCEED;
                 });
-                Log.i("IoncherHook", "Observation installed; HOME requires explicit client opt-in");
+                Log.i("IoncherHook", "Observation installed; recents requires protocol 4 client opt-in");
             } catch (Throwable error) {
                 Log.e("IoncherHook", "Discovery failed; stock transitions retained", error);
             }

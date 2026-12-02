@@ -15,11 +15,8 @@ final class RecentsAccess {
     private Method start;
     private Class<?> runner;
     private Method asInterface;
-    private volatile java.util.function.Consumer<Object[]> requestAdapter = args -> {};
-    private boolean requestHookReady;
-
-    void onRequest(java.util.function.Consumer<Object[]> adapter) { requestAdapter = adapter; }
-    boolean canAdaptRequest() { return requestHookReady; }
+    private Method transientLaunch, sourceInfo;
+    private int recentsSource;
 
     void install(HookRuntime hooks, ClassLoader loader) {
         try {
@@ -31,13 +28,10 @@ final class RecentsAccess {
                 .getMethod("asInterface", IBinder.class);
             start = recentsType.getMethod("startRecentsTransition", PendingIntent.class,
                 Intent.class, Bundle.class, Class.forName("android.app.IApplicationThread", false, loader), runner);
-            hooks.before(start, (receiver, args) -> {
-                // Keep WMShell's original call and its exception behavior. Only the
-                // validated arguments change; no second startRecentsTransition call.
-                if (receiver == handler) requestAdapter.accept(args);
-                return HookRuntime.Decision.PROCEED;
-            });
-            requestHookReady = true;
+            transientLaunch = android.app.ActivityOptions.class.getMethod("setTransientLaunch");
+            sourceInfo = android.app.ActivityOptions.class.getMethod("setSourceInfo", int.class, long.class);
+            recentsSource = Class.forName("android.app.ActivityOptions$SourceInfo")
+                .getField("TYPE_RECENTS_ANIMATION").getInt(null);
             hooks.afterSuccess(transitions.getMethod("addHandler", handlerType), (receiver, args) -> {
                 try {
                     if (recentsType.isInstance(args[0])) {
@@ -49,7 +43,10 @@ final class RecentsAccess {
             });
         } catch (Throwable error) { Log.w("IoncherHook", "Interactive recents contract unavailable", error); }
     }
-    boolean ready() { return handler != null && executor != null && start != null; }
+    boolean ready() {
+        return handler != null && executor != null && start != null &&
+            transientLaunch != null && sourceInfo != null;
+    }
     void captureInitialized(android.app.Application context, ClassLoader loader) {
         if (ready()) return;
         try {
@@ -105,7 +102,12 @@ final class RecentsAccess {
         Executor shell = executor;
         if (!ready() || shell == null) { failed.accept(new IllegalStateException("No Shell recents")); return; }
         shell.execute(() -> {
-            try { start.invoke(handler, intent, new Intent(), new Bundle(), null, asInterface.invoke(null, listener)); }
+            try {
+                android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic();
+                transientLaunch.invoke(options);
+                sourceInfo.invoke(options, recentsSource, android.os.SystemClock.uptimeMillis());
+                start.invoke(handler, intent, new Intent(), options.toBundle(), null, asInterface.invoke(null, listener));
+            }
             catch (Throwable error) { failed.accept(error); }
         });
     }

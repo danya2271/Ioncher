@@ -1,6 +1,6 @@
 id=ioncher
 name=Ioncher Launcher (development)
-version=0.1.4-dev
-versionCode=5
+version=0.1.5-dev
+versionCode=7
 author=danya2271
 description=Installs Ioncher launcher and legacy SystemUI bridge (LSPosed 1.9.2 API compatible). Android 14-17. Requires LSPosed and injection runtime separately. Observation default.

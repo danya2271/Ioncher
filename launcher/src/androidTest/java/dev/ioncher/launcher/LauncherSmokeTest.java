@@ -11,6 +11,7 @@ import androidx.test.rule.ActivityTestRule;
 import dev.ioncher.launcher.motion.NativeSpring;
 import dev.ioncher.launcher.model.AppRepository;
 import dev.ioncher.bridge.IIoncherBridge;
+import dev.ioncher.bridge.IQuickstepRelay;
 import dev.ioncher.launcher.ui.DrawerGestureLayout;
 import android.view.MotionEvent;
 import android.os.SystemClock;
@@ -327,6 +328,32 @@ public class LauncherSmokeTest {
             } finally { caller.unbindService(connection); }
         } catch (SecurityException expected) {
             // Manifest STATUS_BAR_SERVICE prevents non-platform binding before Binder dispatch.
+        }
+    }
+    @Test public void nonQuickstepCannotUseInputRelay() throws Exception {
+        Context caller = InstrumentationRegistry.getInstrumentation().getContext();
+        var done = new CountDownLatch(1);
+        var rejected = new java.util.concurrent.atomic.AtomicBoolean();
+        var connection = new ServiceConnection() {
+            @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+                try { IQuickstepRelay.Stub.asInterface(binder).getInputSession(); }
+                catch (SecurityException expected) { rejected.set(true); }
+                catch (android.os.RemoteException failed) { /* Transport errors are not identity checks. */ }
+                finally { done.countDown(); }
+            }
+            @Override public void onServiceDisconnected(ComponentName name) {}
+        };
+        var intent = new Intent().setComponent(new ComponentName(
+            "dev.ioncher.launcher", "dev.ioncher.launcher.bridge.QuickstepRelayService"));
+        try {
+            assertTrue("Input service did not bind or reject caller", caller.bindService(
+                intent, connection, Context.BIND_AUTO_CREATE));
+            try {
+                assertTrue("No input Binder callback", done.await(5, TimeUnit.SECONDS));
+                assertTrue("Input service accepted app UID", rejected.get());
+            } finally { caller.unbindService(connection); }
+        } catch (SecurityException expected) {
+            // Manifest MONITOR_INPUT also blocks an ordinary app at binding.
         }
     }
 }

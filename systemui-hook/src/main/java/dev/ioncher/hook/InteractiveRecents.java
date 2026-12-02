@@ -11,15 +11,17 @@ import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
-import android.view.Choreographer;
 import android.view.MotionEvent;
 import android.view.SurfaceControl;
 import android.view.WindowManager;
+import android.view.ViewConfiguration;
 import dev.ioncher.bridge.IRecentsSession;
 import dev.ioncher.bridge.Protocol;
+import dev.ioncher.bridge.RecentsGesture;
+import dev.ioncher.bridge.GestureInput;
+import dev.ioncher.bridge.IQuickstepInput;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
@@ -35,97 +37,97 @@ final class InteractiveRecents {
     private final BridgeClient client;
     private final RecentsAccess access;
     private final AtomicLong ids = new AtomicLong();
-    private Object monitor, receiver;
-    private Method pilfer;
     private volatile Session active;
-    private float downY;
-    private volatile long downTime;
-    private long lastMove;
-    private volatile boolean candidate;
-    private volatile boolean failed;
-    private float previousY, velocity;
+    private final RecentsGesture gesture = new RecentsGesture();
     private final String descriptor = "android.view.IRecentsAnimationRunner";
 
     InteractiveRecents(Context context, Handler main, BridgeClient client, RecentsAccess access) {
         this.context = context; this.main = main; this.client = client; this.access = access;
-        access.onRequest(this::adaptRequest);
     }
-    void install(ClassLoader loader) {
-        main.post(() -> {
-            try {
-                Class<?> monitorType = Class.forName("android.view.InputMonitor");
-                Class<?> listenerType = Class.forName(
-                    "com.android.systemui.shared.system.InputChannelCompat$InputEventListener", false, loader);
-                Object listener = Proxy.newProxyInstance(loader, new Class<?>[]{listenerType}, (proxy, method, args) -> {
-                    if (method.getName().equals("onInputEvent")) {
-                        try { if (args[0] instanceof MotionEvent event) input(event); }
-                        catch (Throwable error) {
-                            Log.e("IoncherHook", "Gesture disabled after input error", error);
-                            failed = true;
-                            if (active != null) active.finish(false);
-                        }
+    final IQuickstepInput input = new IQuickstepInput.Stub() {
+        @Override public int getProtocolVersion() { authenticateQuickstep(); return Protocol.VERSION; }
+        @Override public long beginGesture(float x, float y, long time, IBinder lifetime) {
+            authenticateQuickstep();
+            GestureInput.validate(x, y, time, SystemClock.uptimeMillis());
+            synchronized (InteractiveRecents.this) {
+                if (active != null || lifetime == null || !eligible()) return 0;
+                Rect bounds = context.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
+                float density = context.getResources().getDisplayMetrics().density;
+                if (bounds.width() >= bounds.height() || x < 0 || x > bounds.width() ||
+                    y < bounds.height() - 28 * density || y > bounds.height()) return 0;
+                Session session = new Session(ids.incrementAndGet());
+                try {
+                    // Validate all private contracts and arm recovery BEFORE Quickstep suppresses DOWN.
+                    session.prepareRunner();
+                    session.inputOrder = new GestureInput(time);
+                    session.lifetime = lifetime;
+                    session.inputDeath = () -> main.post(() -> session.finish(false));
+                    lifetime.linkToDeath(session.inputDeath, 0);
+                    if (!main.postDelayed(session.timeout, 1500)) {
+                        lifetime.unlinkToDeath(session.inputDeath, 0);
+                        return 0;
                     }
-                    return null;
-                });
-                Class<?> manager = Class.forName("android.hardware.input.InputManagerGlobal");
-                monitor = manager.getMethod("monitorGestureInput", String.class, int.class)
-                    .invoke(manager.getMethod("getInstance").invoke(null), "Ioncher gestures", 0);
-                pilfer = monitorType.getMethod("pilferPointers");
-                Object channel = monitorType.getMethod("getInputChannel").invoke(monitor);
-                receiver = Class.forName("com.android.systemui.shared.system.InputChannelCompat$InputEventReceiver", false, loader)
-                    .getConstructor(Class.forName("android.view.InputChannel"), Looper.class,
-                        Choreographer.class, listenerType)
-                    .newInstance(channel, Looper.getMainLooper(), Choreographer.getInstance(), listener);
-                Log.i("IoncherHook", "Input monitor installed; gestures require explicit client opt-in");
-            } catch (Throwable error) {
-                Log.w("IoncherHook", "Input monitor unavailable; stock navigation retained", error);
-                if (monitor != null) try { monitor.getClass().getMethod("dispose").invoke(monitor); }
-                catch (ReflectiveOperationException ignored) { /* Setup did not claim input. */ }
-                monitor = null;
-            }
-        });
-    }
-    boolean available() { return !failed && monitor != null && access.ready() && access.canAdaptRequest(); }
-    private synchronized void adaptRequest(Object[] args) {
-        if (!candidate || active != null || !available() || !client.canRecents() ||
-            SystemClock.uptimeMillis() - downTime > 400 || args.length != 5) return;
-        Session session = null;
-        boolean adapted = false;
-        try {
-            if (!(args[0] instanceof PendingIntent original) || args[4] == null) return;
-            int resource = context.getResources().getIdentifier("config_recentsComponentName", "string", "android");
-            ComponentName stock = resource == 0 ? null : ComponentName.unflattenFromString(
-                context.getString(resource));
-            if (stock == null || !stock.getPackageName().equals(original.getCreatorPackage())) return;
-            KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
-            if (keyguard == null || keyguard.isKeyguardLocked()) return;
-            session = new Session(ids.incrementAndGet());
-            Object runner = session.prepareRunner();
-            PendingIntent home = session.homeIntent();
-            Intent fillIn = new Intent();
-            session.prepareStockCancellation(args[4]);
-            // Recovery is armed before publishing the runner or modifying arguments.
-            if (!main.postDelayed(session.timeout, 1500)) return;
-            active = session;
-            args[0] = home;
-            args[1] = fillIn;
-            // Preserve Shell's transient-launch/source/timing options from Quickstep.
-            args[3] = null;
-            args[4] = runner;
-            adapted = true;
-            session.notifyStockCancelled();
-            Log.i("IoncherHook", "Adopted stock Shell recents request");
-        } catch (ReflectiveOperationException | RuntimeException error) {
-            if (adapted) {
-                // Keep the armed timeout if anything fails after ownership changed.
-                session.finish(false);
-                Log.w("IoncherHook", "Adopted recents request cancelled", error);
-            } else {
-                if (session != null) main.removeCallbacks(session.timeout);
-                Log.w("IoncherHook", "Recents request unchanged; stock retained", error);
+                    gesture.begin(x, y, time, bounds.height(),
+                        ViewConfiguration.get(context).getScaledTouchSlop());
+                    active = session;
+                    session.start();
+                    Log.i("IoncherHook", "Quickstep gesture admitted; recovery armed");
+                    return session.id;
+                } catch (ReflectiveOperationException | android.os.RemoteException | RuntimeException error) {
+                    main.removeCallbacks(session.timeout);
+                    if (session.inputDeath != null && lifetime.isBinderAlive())
+                        lifetime.unlinkToDeath(session.inputDeath, 0);
+                    if (active == session) active = null;
+                    Log.w("IoncherHook", "Gesture admission rejected; stock retained", error);
+                    return 0;
+                }
             }
         }
+        @Override public void updateGesture(long id, int action, float x, float y, long time) {
+            authenticateQuickstep();
+            GestureInput.validate(x, y, time, SystemClock.uptimeMillis());
+            Session session = active;
+            if (session == null || session.id != id) return;
+            synchronized (session) {
+                if (!session.inputOrder.accept(action, time)) return;
+                session.pendingInput = new InputSample(action, x, y, time);
+                if (!session.inputQueued) {
+                    session.inputQueued = true;
+                    main.post(session::drainInput);
+                }
+            }
+        }
+        @Override public void overviewInput(long id, int action, float x, float y, long down, long time) {
+            authenticateQuickstep();
+            GestureInput.validate(x, y, time, SystemClock.uptimeMillis());
+            if (down < 1 || down > time || time - down > 15000 || action < 0 || action > 3)
+                throw new IllegalArgumentException("Invalid overview input");
+            main.post(() -> {
+                Session session = active;
+                if (session != null && session.id == id && session.published && !session.done.get() &&
+                    session.destination == Protocol.GESTURE_RECENTS)
+                    client.overviewInput(id, action, x, y, down, time);
+            });
+        }
+    };
+    private void authenticateQuickstep() {
+        int uid = Binder.getCallingUid();
+        try {
+            int resource = context.getResources().getIdentifier("config_recentsComponentName", "string", "android");
+            ComponentName stock = resource == 0 ? null : ComponentName.unflattenFromString(context.getString(resource));
+            var pm = context.getPackageManager();
+            var installed = pm.getApplicationInfo(Protocol.QUICKSTEP_PACKAGE, 0);
+            if (stock == null || !Protocol.QUICKSTEP_PACKAGE.equals(stock.getPackageName()) ||
+                uid != installed.uid ||
+                (installed.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 ||
+                pm.checkPermission("android.permission.MONITOR_INPUT", Protocol.QUICKSTEP_PACKAGE) !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Configured privileged system Quickstep required");
+        } catch (android.content.pm.PackageManager.NameNotFoundException error) {
+            throw new SecurityException("Quickstep missing", error);
+        }
     }
+    boolean available() { return access.ready(); }
     private boolean eligible() {
         if (!available() || !client.canRecents()) {
             Log.i("IoncherHook", "Gesture retained by stock: adapter/client not ready");
@@ -158,66 +160,36 @@ final class InteractiveRecents {
             return true;
         } catch (Throwable unknown) { Log.w("IoncherHook", "Gesture task contract unavailable", unknown); return false; }
     }
-    private void input(MotionEvent event) throws Exception {
-        if (event.getPointerCount() != 1) {
-            candidate = false; if (active != null) active.finish(false); return;
-        }
-        float y = event.getY();
-        int height = context.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds().height();
-        float density = context.getResources().getDisplayMetrics().density;
-        switch (event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN -> {
-                if (active != null) return;
-                candidate = y >= height - 28 * density && eligible();
-                if (candidate) Log.i("IoncherHook", "Ioncher bottom-edge gesture candidate");
-                downY = y; downTime = event.getEventTime();
-                lastMove = downTime; previousY = y; velocity = 0;
-            }
-            case MotionEvent.ACTION_MOVE -> {
-                if (!candidate) return;
-                long dt = event.getEventTime() - lastMove;
-                if (dt > 0) velocity = (previousY - y) * 1000f / dt;
-                if (Math.abs(previousY - y) > 2 * density) lastMove = event.getEventTime();
-                previousY = y;
-                // Quickstep already requested Shell preparation on DOWN. Its request
-                // is adopted above; never race it with another transition from MOVE.
-                if (active != null) active.progress((downY - y) / (height * .55f));
-            }
-            case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                candidate = false;
-                if (active == null) return;
-                float p = Math.max(0, Math.min(1, (downY - y) / (height * .55f)));
-                boolean cancelled = event.getActionMasked() == MotionEvent.ACTION_CANCEL || p < .10f;
-                boolean held = event.getEventTime() - downTime > 320 &&
-                    (event.getEventTime() - lastMove > 100 || Math.abs(velocity) < 500 * density);
-                active.destination = cancelled ? Protocol.GESTURE_CANCEL :
-                    held ? Protocol.GESTURE_RECENTS : Protocol.GESTURE_HOME;
-                active.progress(p);
-            }
-        }
-    }
-    void clientDied() { main.post(() -> { candidate = false; if (active != null) active.finish(false); }); }
+    void clientDied() { main.post(() -> { if (active != null) active.finish(false); }); }
+    private record InputSample(int action, float x, float y, long time) {}
     private final class Session {
         final long id;
         final AtomicBoolean done = new AtomicBoolean();
         final AtomicBoolean controllerFinished = new AtomicBoolean();
-        final AtomicBoolean stockNotified = new AtomicBoolean();
-        Object stockRunner;
-        Method stockCancelled;
-        Object emptySnapshots;
+        IBinder lifetime;
+        IBinder.DeathRecipient inputDeath;
+        GestureInput inputOrder;
+        InputSample pendingInput;
+        boolean inputQueued;
         private record Owned(SurfaceControl app, SurfaceControl parent, SurfaceControl wrapper) {}
         final List<Owned> surfaces = new ArrayList<>();
         Object controller;
         Class<?> controllerType;
         Method finish;
+        Method focus;
+        boolean focusRequested;
         float progress;
         int destination = Protocol.GESTURE_DRAG;
         boolean published;
-        final Runnable timeout = () -> finish(false);
+        String endReason = "pending";
+        final Runnable timeout = () -> { endReason = "watchdog"; finish(false); };
         final IRecentsSession commands = new IRecentsSession.Stub() {
             @Override public void finish(long sessionId, boolean home) {
                 client.authenticateLauncher();
-                if (sessionId == id) main.post(() -> Session.this.finish(home));
+                if (sessionId == id) main.post(() -> {
+                    endReason = "client-finish";
+                    Session.this.finish(home);
+                });
             }
             @Override public void launchTask(long sessionId, int taskId) {
                 client.authenticateLauncher();
@@ -239,6 +211,23 @@ final class InteractiveRecents {
         final List<Integer> taskIds = new ArrayList<>();
         final Binder runner = new Binder();
         Session(long id) { this.id = id; }
+        void drainInput() {
+            InputSample sample;
+            synchronized (this) {
+                sample = pendingInput;
+                pendingInput = null;
+                inputQueued = false;
+            }
+            if (active != this || done.get() || sample == null) return;
+            gesture.move(sample.x(), sample.y(), sample.time());
+            if (sample.action() == MotionEvent.ACTION_UP || sample.action() == MotionEvent.ACTION_CANCEL) {
+                destination = gesture.end(sample.x(), sample.y(), sample.time(),
+                    sample.action() == MotionEvent.ACTION_CANCEL);
+                endReason = sample.action() == MotionEvent.ACTION_CANCEL ? "input-cancel" : "finger-up";
+                Log.i("IoncherHook", "Quickstep release; destination=" + destination);
+            }
+            progress(gesture.progress());
+        }
         Object prepareRunner() throws ReflectiveOperationException {
                 Class<?> listener = Class.forName("android.view.IRecentsAnimationRunner");
                 Object proxy = Proxy.newProxyInstance(listener.getClassLoader(), new Class<?>[]{listener},
@@ -262,27 +251,6 @@ final class InteractiveRecents {
                 runner.attachInterface((android.os.IInterface) proxy, descriptor);
                 return proxy;
         }
-        void prepareStockCancellation(Object original) throws ReflectiveOperationException {
-            Class<?> listener = Class.forName("android.view.IRecentsAnimationRunner");
-            Method cancelled = java.util.Arrays.stream(listener.getMethods())
-                .filter(m -> m.getName().equals("onAnimationCanceled") && m.getParameterCount() == 2 &&
-                    m.getParameterTypes()[0] == int[].class && m.getParameterTypes()[1].isArray() &&
-                    m.getParameterTypes()[1].getComponentType().getName().equals("android.window.TaskSnapshot"))
-                .findFirst().orElseThrow(() -> new NoSuchMethodException("Recents cancellation"));
-            if (!listener.isInstance(original)) throw new IllegalArgumentException("Unexpected stock runner");
-            emptySnapshots = java.lang.reflect.Array.newInstance(cancelled.getParameterTypes()[1].getComponentType(), 0);
-            stockRunner = original;
-            stockCancelled = cancelled;
-        }
-        void notifyStockCancelled() {
-            if (stockRunner == null || !stockNotified.compareAndSet(false, true)) return;
-            client.worker(() -> {
-                try { stockCancelled.invoke(stockRunner, new int[0], emptySnapshots); }
-                catch (ReflectiveOperationException | RuntimeException error) {
-                    Log.w("IoncherHook", "Stock recents cancellation delivery failed", error);
-                }
-            });
-        }
         PendingIntent homeIntent() {
             Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .setComponent(new ComponentName(Protocol.LAUNCHER_PACKAGE, "dev.ioncher.launcher.HomeActivity"))
@@ -290,16 +258,8 @@ final class InteractiveRecents {
             return PendingIntent.getActivity(context, 0x494F, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         }
-        // Kept for isolated Shell contract tests. Production only adapts the stock request.
         void start() {
             Log.i("IoncherHook", "Requesting interactive Shell recents transition");
-            try {
-                prepareRunner();
-            } catch (Throwable error) {
-                Log.w("IoncherHook", "Recents listener unavailable", error);
-                finish(false); return;
-            }
-            main.postDelayed(timeout, 1500);
             access.start(homeIntent(), runner, error -> {
                 Log.w("IoncherHook", "Shell recents start failed; stock retained", error);
                 main.post(() -> finish(false));
@@ -310,6 +270,7 @@ final class InteractiveRecents {
                 controllerType = Class.forName("android.view.IRecentsAnimationController");
                 controller = control;
                 finish = controllerType.getMethod("finish", boolean.class, boolean.class);
+                focus = controllerType.getMethod("setInputConsumerEnabled", boolean.class);
                 if (done.get()) { finishController(false); return; }
                 Map<?, ?> leashMap = (Map<?, ?>) privateField(controller, "mLeashMap");
                 List<Bundle> tasks = new ArrayList<>();
@@ -319,7 +280,13 @@ final class InteractiveRecents {
                     Object window = field(app, "windowConfiguration");
                     int type = (Integer) window.getClass().getMethod("getActivityType").invoke(window);
                     int mode = (Integer) window.getClass().getMethod("getWindowingMode").invoke(window);
-                    if (type == 2) continue; // Keep HOME visible beneath transformed app surfaces.
+                    if (type == 2) {
+                        // Opening HOME targets start transparent in Shell's temporary leash.
+                        try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
+                            tx.setAlpha(leash, 1f).setVisibility(leash, true).apply();
+                        }
+                        continue;
+                    }
                     if (mode != 1 || type != 1) throw new IllegalStateException("Non-fullscreen target");
                     ActivityManager.RunningTaskInfo info = (ActivityManager.RunningTaskInfo) field(app, "taskInfo");
                     if (info == null || info.baseActivity == null ||
@@ -357,9 +324,6 @@ final class InteractiveRecents {
                 main.post(() -> {
                     if (done.get()) return;
                     try {
-                        notifyStockCancelled();
-                        // A short tap can end before Shell has prepared a surface.
-                        if (candidate) pilfer.invoke(monitor);
                         published = true;
                         main.removeCallbacks(timeout);
                         main.postDelayed(timeout, 15000); // Covers a stuck drag/overview/client.
@@ -378,10 +342,24 @@ final class InteractiveRecents {
         }
         void progress(float value) {
             progress = Math.max(0, Math.min(1, value));
-            if (published && !done.get()) client.recentsProgress(id, progress, destination);
+            if (published && !done.get()) {
+                if (destination == Protocol.GESTURE_RECENTS && !focusRequested) {
+                    focusRequested = true;
+                    access.executor.execute(() -> {
+                        if (done.get()) return;
+                        try { focus.invoke(controller, true); }
+                        catch (ReflectiveOperationException | RuntimeException error) {
+                            Log.w("IoncherHook", "Overview focus unavailable; returning to app", error);
+                            main.post(() -> finish(false));
+                        }
+                    });
+                }
+                client.recentsProgress(id, progress, destination);
+            }
         }
         void cancelled() {
             if (!done.compareAndSet(false, true)) return;
+            endReason = "shell-cancel";
             access.executor.execute(() -> { restore(); main.post(() -> cleanup(true)); });
         }
         void finish(boolean home) {
@@ -417,11 +395,11 @@ final class InteractiveRecents {
         }
         void cleanup(boolean cancelled) {
             main.removeCallbacks(timeout);
-            notifyStockCancelled();
+            if (lifetime != null && inputDeath != null) lifetime.unlinkToDeath(inputDeath, 0);
             if (active == this) active = null;
-            candidate = false;
             if (published) client.recentsEnded(id, cancelled);
-            Log.i("IoncherHook", "Interactive recents completed; cancelled=" + cancelled);
+            Log.i("IoncherHook", "Interactive recents completed; cancelled=" + cancelled +
+                ", reason=" + endReason);
         }
     }
     private static Object field(Object object, String name) throws Exception {

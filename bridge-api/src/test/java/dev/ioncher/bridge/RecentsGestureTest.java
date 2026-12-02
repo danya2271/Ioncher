@@ -1,0 +1,58 @@
+package dev.ioncher.bridge;
+
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class RecentsGestureTest {
+    private RecentsGesture begin() {
+        var gesture = new RecentsGesture();
+        gesture.begin(500, 2390, 1000, 2400, 20);
+        return gesture;
+    }
+    @Test public void preparingWindowDoesNotClaimATap() {
+        var gesture = begin();
+        assertFalse(gesture.shouldCapture());
+        gesture.move(501, 2385, 1016);
+        assertFalse(gesture.shouldCapture());
+        assertEquals(Protocol.GESTURE_CANCEL, gesture.end(501, 2385, 1080, false));
+    }
+    @Test public void upwardFlingGoesHome() {
+        var gesture = begin();
+        gesture.move(500, 2220, 1040);
+        assertTrue(gesture.shouldCapture());
+        assertEquals(Protocol.GESTURE_HOME, gesture.end(500, 1960, 1100, false));
+    }
+    @Test public void pauseOpensOverviewAndLongMovingSwipeDoesNot() {
+        var gesture = begin();
+        gesture.move(500, 1850, 1300);
+        assertEquals(Protocol.GESTURE_RECENTS, gesture.end(500, 1850, 1500, false));
+        gesture = begin();
+        gesture.move(500, 2200, 1200);
+        gesture.move(500, 2000, 1400);
+        assertEquals(Protocol.GESTURE_HOME, gesture.end(500, 1800, 1600, false));
+    }
+    @Test public void returningFingerToBottomCancels() {
+        var gesture = begin();
+        gesture.move(500, 1700, 1200);
+        gesture.move(500, 2100, 1320);
+        assertEquals(Protocol.GESTURE_CANCEL, gesture.end(500, 2380, 1400, false));
+    }
+    @Test public void horizontalAndCancelledStreamsNeverCommitHome() {
+        var gesture = begin();
+        gesture.move(50, 2340, 1200);
+        assertFalse(gesture.shouldCapture());
+        assertEquals(Protocol.GESTURE_CANCEL, gesture.end(50, 2340, 1250, false));
+        gesture = begin();
+        gesture.move(500, 1750, 1200);
+        assertEquals(Protocol.GESTURE_CANCEL, gesture.end(500, 1750, 1250, true));
+    }
+    @Test public void progressIsBoundedAndReversible() {
+        var gesture = begin();
+        gesture.move(500, 1600, 1200);
+        float progress = gesture.progress();
+        gesture.move(500, 2000, 1300);
+        assertTrue(gesture.progress() < progress);
+        gesture.move(500, -10000, 1400);
+        assertEquals(1f, gesture.progress(), 0);
+    }
+}

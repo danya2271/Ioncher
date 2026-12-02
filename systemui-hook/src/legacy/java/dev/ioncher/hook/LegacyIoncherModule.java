@@ -30,7 +30,8 @@ public final class LegacyIoncherModule implements IXposedHookLoadPackage {
 
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam param) {
         // Do not attach to secondary processes or packages added outside the recommended scope.
-        if (!dev.ioncher.bridge.Protocol.SYSTEM_UI_PACKAGE.equals(param.packageName) ||
+        if ((!dev.ioncher.bridge.Protocol.SYSTEM_UI_PACKAGE.equals(param.packageName) &&
+             !dev.ioncher.bridge.Protocol.QUICKSTEP_PACKAGE.equals(param.packageName)) ||
             !param.packageName.equals(param.processName) || param.appInfo == null) return;
         try {
             hooks.install(param.packageName, param.appInfo.className, param.classLoader);

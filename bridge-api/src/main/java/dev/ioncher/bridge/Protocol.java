@@ -1,7 +1,7 @@
 package dev.ioncher.bridge;
 
 public final class Protocol {
-    public static final int VERSION = 2;
+    public static final int VERSION = 4;
     public static final int CAP_OBSERVE = 1;
     // Client capability only; the hook attach continues to advertise observation.
     public static final int CAP_OWN_TRANSITION = 1 << 1;
@@ -12,6 +12,8 @@ public final class Protocol {
     public static final int GESTURE_CANCEL = 3;
     public static final String LAUNCHER_PACKAGE = "dev.ioncher.launcher";
     public static final String SYSTEM_UI_PACKAGE = "com.android.systemui";
+    public static final String QUICKSTEP_PACKAGE = "com.android.launcher3";
+    public static final String INPUT_SERVICE_CLASS = "dev.ioncher.launcher.bridge.QuickstepRelayService";
     public static final String SERVICE_CLASS = "dev.ioncher.launcher.bridge.SystemUiBridgeService";
     private Protocol() {}
 

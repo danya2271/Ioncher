@@ -38,6 +38,7 @@ import dev.ioncher.launcher.model.AppRepository
 import dev.ioncher.launcher.model.WorkspaceStore
 import dev.ioncher.launcher.motion.NativeSpring
 import dev.ioncher.launcher.motion.HomeSurfaceAnimator
+import dev.ioncher.bridge.Protocol
 import dev.ioncher.launcher.ui.DrawerGestureLayout
 import dev.ioncher.launcher.ui.AppIconView
 import dev.ioncher.launcher.ui.SymbolView
@@ -639,38 +640,27 @@ class HomeActivity : Activity() {
             store.hidden.clear(); saveWorkspace()
         }
         val system = group("СИСТЕМА И АНИМАЦИИ")
-        val interactive = getSharedPreferences("workspace", MODE_PRIVATE).getBoolean("interactive_recents", false)
-        row(system, "Системные жесты и Recents", if (interactive) "Включено" else "Выключено",
+        val interactive = getSharedPreferences("workspace", MODE_PRIVATE)
+            .getBoolean("interactive_recents_v4", false)
+        row(system, "Системные жесты и недавние", if (interactive) "Ioncher · эксперимент" else "Штатные Android",
             "spark", BLUE) {
             AlertDialog.Builder(this).setTitle("Системные жесты")
-                .setMessage("Свайп от нижнего края управляет окном приложения. " +
-                    "Свайп с удержанием открывает карточки недавних. Нужны подключённый мост LSPosed, " +
-                    "Ioncher как HOME и жестовая навигация Android. Совместимость с вашей прошивкой требует проверки.")
+                .setMessage("Свайп вверх — домой, пауза — недавние, движение назад — возврат в приложение. " +
+                    "Требуются мост LSPosed со scope SystemUI + com.android.launcher3 и жестовая навигация. " +
+                    "Пока поддерживается только вертикальный жест из полноэкранного приложения. " +
+                    "Режим проходит проверку на устройствах.")
                 .setPositiveButton(if (interactive) "Выключить" else "Включить") { _, _ ->
                     getSharedPreferences("workspace", MODE_PRIVATE).edit()
-                        .putBoolean("interactive_recents", !interactive).apply()
+                        .putBoolean("interactive_recents_v4", !interactive).apply()
                 }.setNegativeButton("Отмена", null).show()
         }
         row(system, "Мост SystemUI", "Состояние подключения", "info", BLUE) {
             AlertDialog.Builder(this).setTitle("SystemUI")
                     .setMessage("${BridgeState.status}\nПереходов: ${BridgeState.transitions}\n\n" +
                         "API ${android.os.Build.VERSION.SDK_INT}\n" +
-                        "Системные жесты: ${if (interactive) "запрошены" else "выключены"}\n" +
-                        "Настройка требует готового адаптера WMShell на вашей прошивке.")
+                        "Системные жесты: ${if (interactive) "Ioncher запрошен" else "штатные Android"}.\n" +
+                        "Протокол моста: ${Protocol.VERSION}.")
                     .setPositiveButton("OK", null).show()
-        }
-        val experimental = getSharedPreferences("workspace", MODE_PRIVATE).getBoolean("experimental_home", false)
-        row(system, "Анимация HOME", if (experimental) "Эксперимент · включено" else "Эксперимент · выключено",
-            "spark", 0xFFFF2D55.toInt()) {
-                    val prefs = getSharedPreferences("workspace", MODE_PRIVATE)
-                    val enabled = prefs.getBoolean("experimental_home", false)
-                    AlertDialog.Builder(this).setTitle("HOME · эксперимент")
-                        .setMessage("${if (enabled) "Включено" else "Выключено"}. Анимация одиночного окна " +
-                            "к иконке после возврата HOME. Нужен LSPosed. На реальном устройстве не проверено; " +
-                            "движение за пальцем и Recents ещё не реализованы.")
-                        .setPositiveButton(if (enabled) "Выключить" else "Включить") { _, _ ->
-                            prefs.edit().putBoolean("experimental_home", !enabled).apply()
-                        }.setNegativeButton("Отмена", null).show()
         }
         val version = packageManager.getPackageInfo(packageName, 0).versionName
         content.addView(label("Ioncher  $version\nСделано для вашего Android", 12f, SECONDARY).apply {

@@ -8,8 +8,8 @@ android {
         applicationId = "dev.ioncher.hook"
         minSdk = 34
         targetSdk = 37
-        versionCode = 5
-        versionName = "0.1.4-dev"
+        versionCode = 7
+        versionName = "0.1.5-dev"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     compileOptions {

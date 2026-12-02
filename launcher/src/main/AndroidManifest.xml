@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <queries>
         <package android:name="com.android.systemui" />
+        <package android:name="com.android.launcher3" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -25,5 +26,7 @@
         </activity>
         <service android:name=".bridge.SystemUiBridgeService" android:exported="true"
             android:permission="android.permission.STATUS_BAR_SERVICE" />
+        <service android:name=".bridge.QuickstepRelayService" android:exported="true"
+            android:permission="android.permission.MONITOR_INPUT" />
     </application>
 </manifest>
