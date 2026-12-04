@@ -4,6 +4,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class MotionTimingTest {
+    @Test public void windowCurveStartsFromRestAndUsesItsWholeDuration() {
+        assertEquals(0f, MotionTiming.INSTANCE.window(0f), 0f);
+        assertEquals(1f, MotionTiming.INSTANCE.window(1f), 0f);
+        assertTrue(MotionTiming.INSTANCE.window(.01f) < .005f);
+        assertTrue(MotionTiming.INSTANCE.window(.2f) < .5f);
+        assertTrue(MotionTiming.INSTANCE.window(.8f) < .995f);
+        float last = 0f;
+        for (int i = 0; i <= 1000; i++) {
+            float p = MotionTiming.INSTANCE.window(i / 1000f);
+            assertTrue(p >= last && p <= 1f);
+            last = p;
+        }
+    }
     @Test public void emphasizedStartsQuicklyAndEndsWithoutAJump() {
         assertEquals(0f, MotionTiming.INSTANCE.emphasized(0f), 0f);
         assertEquals(1f, MotionTiming.INSTANCE.emphasized(1f), 0f);

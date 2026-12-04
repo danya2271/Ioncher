@@ -18,7 +18,7 @@ can transfer SurfaceControl capabilities, but does not bypass caller permission
 checks or all SELinux policy. Corner radius / background blur are not universally
 available public operations.
 
-## Current data path (0.1.7-dev, protocol 5)
+## Current data path (0.1.9-dev, protocol 6)
 
 1. The launcher is an ordinary HOME app and keeps working without root.
 2. The module loads only in SystemUI and configured Launcher3. There are no
@@ -49,18 +49,52 @@ one- or two-argument Shell completion callbacks. Recovery (client death, watchdo
 exactly-once gate) is installed before mutating surfaces. SystemUI places a disposable
 container under the transition root and sends only that wrapper to the authenticated
 launcher. The start transaction already places an opening wrapper over the icon,
-avoiding an initial fullscreen frame. A finite emphasized curve drives uniform scale, position, centered crop and alpha from
-icon to window or back. A dedicated HandlerThread owns Choreographer, the wrapper
-transaction and completion; slow ViewRoot work must not hold Shell ownership. UI depth
-and returning artwork updates are coalesced to main. Opening continues after onPause.
+avoiding an initial fullscreen frame. A finite Bézier curve starting from rest drives uniform scale, position, centered crop and alpha from
+icon to window or back. A dedicated launcher HandlerThread owns Choreographer and sends
+bounded frame geometry to SystemUI. The Shell executor applies window crop/position,
+HOME scale/opacity, buffered icon artwork, corners and available wallpaper transforms
+in a single transaction. Opening continues after onPause. LauncherApps start runs on a
+worker; no per-frame Window attribute relayout or redundant IME close runs on the UI looper.
+
+The terminal frame includes an authenticated IFrameCommit callback. Normal completion
+waits for SurfaceControl.Transaction's commit listener, not a timer or hidden HOME frame.
+Commit is submission by the compositor, not proof of physical display presentation.
+The returning icon is a session-local 192px transparent buffer above the app; a blocked
+HOME ViewRoot cannot drop it. The package artwork may differ for activity aliases/icon
+packs; app-specific alias artwork is not yet supplied by the launcher. It never persists
+or logs surface handles. After the commit Shell removes all temporary layers together.
 
 Corner, wallpaper-parent transforms and effect-layer blur use private reflection only
 inside the hook. Frame requests are coalesced on the Shell executor. Wallpaper parents
 and blur layers are disposable. Cleanup is prepended to Shell's final transaction so
 Android's final reparent/visibility wins; the adapter does not apply or close that
 Shell transaction. Consumed transitions restore before the callback can release surfaces
-and do not call Shell completion twice. The client has a 650 ms recovery timer and
+and do not call Shell completion twice. The client has a 750 ms recovery timer, a
+160 ms terminal commit fallback, and
 SystemUI a 900 ms watchdog; logs distinguish FINISHED, TIMEOUT and CLIENT_DIED.
+
+Recents freezes actual presented geometry and destination at finger-up. Layout changes
+cannot retarget an in-flight settle. Only the selected card expands on task selection;
+other live targets fade. Settled overview scrolling still repositions its live cards.
+Recents applies window geometry, corners, wallpaper/blur and returning artwork in one
+SystemUI transaction, with the same terminal commit callback and bounded fallback.
+The overview View hierarchy remains on the unscaled HOME surface so card input geometry
+and title positions agree with the surface coordinates.
+
+In 0.1.9 recents geometry and settlement use their own HandlerThread/Choreographer.
+Main snapshots card coordinates at publication and scroll/layout, then coalesces panel
+progress and workspace RenderEffect. It does no per-frame synchronous animation IPC.
+Early gesture samples survive asynchronous preparation. A generation guards both
+queued layout and cleanup against a replacement session. Finger travel anchors the
+window bottom to upward input displacement; resting releases use zero initial velocity.
+
+Launch backdrop blur is a sibling above HOME and below the app/icon, created regardless
+of wallpaper targets. For wallpaper targets supplied by Shell, disposable parents move
+in the window transaction. Otherwise WallpaperDepth resolves a process-owned window
+token on main once and coalesces platform zoom requests on the worker. This fallback
+is not atomic with app surface frames and can be restricted by the ROM/live wallpaper.
+No wallpaper offset is added by application depth. Icons in the dock are validated
+against display bounds rather than the application's inset content rectangle.
 
 ## Interactive recents prototype
 

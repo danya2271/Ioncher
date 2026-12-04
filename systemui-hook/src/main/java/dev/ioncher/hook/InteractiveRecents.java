@@ -103,7 +103,7 @@ final class InteractiveRecents {
                 session.pendingHorizontal = gesture.horizontal();
                 if (!session.inputQueued) {
                     session.inputQueued = true;
-                    main.post(session::drainInput);
+                    client.worker(session::drainInput);
                 }
             }
         }
@@ -183,8 +183,16 @@ final class InteractiveRecents {
         private record Owned(SurfaceControl app, SurfaceControl parent, SurfaceControl wrapper) {}
         private record Backdrop(Owned surface, Rect bounds) {}
         final List<Owned> surfaces = new ArrayList<>();
+        final List<Rect> taskBounds = new ArrayList<>();
         final List<Backdrop> wallpapers = new ArrayList<>();
-        private float frameDepth, frameRadius;
+        SurfaceControl blurLayer;
+        Owned homeSurface;
+        TransitionIcon returningIcon;
+        int iconTask = -1;
+        private record VisualFrame(int[] ids, android.graphics.RectF[] bounds, float[] alpha,
+                                   float[] radius, float depth, int destination,
+                                   dev.ioncher.bridge.IFrameCommit committed) {}
+        private VisualFrame pendingFrame;
         private boolean frameQueued;
         Object controller;
         Class<?> controllerType;
@@ -198,12 +206,21 @@ final class InteractiveRecents {
         String endReason = "pending";
         final Runnable timeout = () -> { endReason = "watchdog"; finish(false); };
         final IRecentsSession commands = new IRecentsSession.Stub() {
-            @Override public void frame(long sessionId, float progress, float cornerRadius) {
+            @Override public void frame(long sessionId, int[] ids, android.graphics.RectF[] bounds,
+                                        float[] alpha, float[] radius, float depth, int destination,
+                                        dev.ioncher.bridge.IFrameCommit committed) {
                 client.authenticateLauncher();
-                if (!Float.isFinite(progress) || progress < 0f || progress > 1f ||
-                    !Float.isFinite(cornerRadius) || cornerRadius < 0f || cornerRadius > 4096f)
+                if (ids == null || bounds == null || alpha == null || radius == null ||
+                    ids.length < 1 || ids.length > 32 || bounds.length != ids.length ||
+                    alpha.length != ids.length || radius.length != ids.length ||
+                    destination < Protocol.GESTURE_DRAG || destination > Protocol.GESTURE_CANCEL)
                     throw new IllegalArgumentException("Invalid recents frame");
-                if (sessionId == id) applyFrame(progress, cornerRadius);
+                java.util.HashSet<Integer> unique = new java.util.HashSet<>();
+                for (int i = 0; i < ids.length; i++) {
+                    if (!unique.add(ids[i])) throw new IllegalArgumentException("Duplicate task");
+                    SurfaceFrames.validate(bounds[i], alpha[i], depth, radius[i]);
+                }
+                if (sessionId == id) applyFrame(ids, bounds, alpha, radius, depth, destination, committed);
             }
             @Override public void finish(long sessionId, boolean home) {
                 client.authenticateLauncher();
@@ -217,13 +234,22 @@ final class InteractiveRecents {
                 if (sessionId != id) return;
                 main.post(() -> {
                     if (!taskIds.contains(taskId) || done.get()) return;
-                    Session.this.finish(true, () -> client.worker(() -> {
+                    endReason = "task-select";
+                    if (taskId == taskIds.get(0)) {
+                        Session.this.finish(false);
+                        return;
+                    }
+                    // Finish back to the pausing app first, then enqueue only the selected task.
+                    // Going HOME before startActivityFromRecents flashes the workspace and can
+                    // make two task leashes compete for focus.
+                    Session.this.finish(false, () -> client.worker(() -> {
                         try {
                             Class<?> atm = Class.forName("android.app.ActivityTaskManager");
                             Object service = atm.getMethod("getService").invoke(null);
                             Class.forName("android.app.IActivityTaskManager")
                                 .getMethod("startActivityFromRecents", int.class, Bundle.class)
-                                .invoke(service, taskId, new Bundle());
+                                .invoke(service, taskId,
+                                    android.app.ActivityOptions.makeCustomAnimation(context, 0, 0).toBundle());
                         } catch (Throwable error) { Log.w("IoncherHook", "Task resume failed", error); }
                     }));
                 });
@@ -242,34 +268,58 @@ final class InteractiveRecents {
             if (active != this || done.get()) return;
             progress(progress);
         }
-        synchronized void applyFrame(float progress, float cornerRadius) {
+        synchronized void applyFrame(int[] ids, android.graphics.RectF[] bounds, float[] alpha,
+                                     float[] radius, float depth, int destination,
+                                     dev.ioncher.bridge.IFrameCommit committed) {
             if (done.get()) return;
-            frameDepth = progress;
-            frameRadius = cornerRadius;
+            if (pendingFrame != null && pendingFrame.committed() != null) return;
+            android.graphics.RectF[] copy = new android.graphics.RectF[bounds.length];
+            for (int i = 0; i < bounds.length; i++) copy[i] = new android.graphics.RectF(bounds[i]);
+            pendingFrame = new VisualFrame(ids.clone(), copy, alpha.clone(), radius.clone(), depth,
+                destination, committed);
             if (frameQueued) return;
             frameQueued = true;
             access.executor.execute(() -> {
-                float depth, radius;
+                VisualFrame frame;
                 synchronized (this) {
-                    frameQueued = false; depth = frameDepth; radius = frameRadius;
+                    frameQueued = false; frame = pendingFrame; pendingFrame = null;
                 }
                 if (done.get()) return;
                 try {
-                    client.depth(wallpapers.isEmpty() ? depth : 0f);
+                    float d = frame.depth();
+                    client.depth(wallpapers.isEmpty() ? d : 0f);
                     Method corners = SurfaceControl.Transaction.class.getMethod(
                         "setCornerRadius", SurfaceControl.class, float.class);
                     try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
-                        for (Owned owned : surfaces) if (owned.wrapper().isValid()) {
-                            corners.invoke(tx, owned.wrapper(), radius);
+                        for (int i = 0; i < frame.ids().length; i++) {
+                            int index = taskIds.indexOf(frame.ids()[i]);
+                            if (index < 0 || index >= surfaces.size()) throw new IllegalArgumentException("Unknown task");
+                            Owned owned = surfaces.get(index);
+                            Rect source = taskBounds.get(index);
+                            if (owned.wrapper().isValid()) SurfaceFrames.apply(tx, owned.wrapper(), source,
+                                frame.bounds()[i], frame.alpha()[i], frame.radius()[i], source.left, source.top, corners);
+                            if (returningIcon != null && frame.ids()[i] == iconTask)
+                                returningIcon.frame(tx, frame.bounds()[i],
+                                    frame.destination() == Protocol.GESTURE_HOME ? 1f - frame.alpha()[i] : 0f,
+                                    source.left, source.top);
                         }
                         for (Backdrop backdrop : wallpapers) {
                             SurfaceControl wrapper = backdrop.surface().wrapper();
                             if (!wrapper.isValid()) continue;
-                            float scale = 1f + .045f * depth;
+                            float scale = 1f + .045f * d;
                             tx.setScale(wrapper, scale, scale).setPosition(wrapper,
-                                -backdrop.bounds().width() * .0225f * depth,
-                                -backdrop.bounds().height() * .0225f * depth);
+                                -backdrop.bounds().width() * .0225f * d,
+                                -backdrop.bounds().height() * .0225f * d);
                         }
+                        if (blurLayer != null && blurLayer.isValid())
+                            SurfaceControl.Transaction.class.getMethod("setBackgroundBlurRadius",
+                                SurfaceControl.class, int.class).invoke(tx, blurLayer,
+                                    Math.round(24 * context.getResources().getDisplayMetrics().density * d));
+                        if (frame.committed() != null) tx.addTransactionCommittedListener(access.executor, () -> {
+                            if (done.get()) return;
+                            try { frame.committed().committed(id); }
+                            catch (android.os.RemoteException error) { main.post(() -> finish(false)); }
+                        });
                         tx.apply();
                     }
                 } catch (ReflectiveOperationException | RuntimeException error) {
@@ -340,14 +390,40 @@ final class InteractiveRecents {
                     }
                 }
                 if (apps == null || apps.length > 32) throw new IllegalStateException("Unexpected targets");
-                for (Object app : apps) {
+                // Remote targets can contain opening and pausing windows in different orders.
+                // Keep the foremost pausing task first in both geometry and completion policy.
+                record Target(Object value, boolean closing, int order) {}
+                List<Target> ordered = new ArrayList<>();
+                for (Object app : apps) ordered.add(new Target(app, (Integer) field(app, "mode") == 1,
+                    (Integer) field(app, "prefixOrderIndex")));
+                ordered.sort(java.util.Comparator.comparing(Target::closing).reversed()
+                    .thenComparing(java.util.Comparator.comparingInt(Target::order).reversed()));
+                for (Target target : ordered) {
+                    Object app = target.value();
                     SurfaceControl leash = (SurfaceControl) field(app, "leash");
                     Object window = field(app, "windowConfiguration");
                     int type = (Integer) window.getClass().getMethod("getActivityType").invoke(window);
                     int mode = (Integer) window.getClass().getMethod("getWindowingMode").invoke(window);
                     if (type == 2) {
+                        SurfaceControl original = originalLeash(leashMap, leash);
+                        if (original == null || sameSurface(original, leash))
+                            throw new IllegalStateException("Unknown HOME leash");
+                        homeSurface = wrap(original, leash, "Ioncher recents home");
                         // Opening HOME targets start transparent in Shell's temporary leash.
                         try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
+                            if (blurLayer == null) {
+                                Class<?> builder = Class.forName("android.view.SurfaceControl$Builder");
+                                Object b = builder.getConstructor().newInstance();
+                                builder.getMethod("setName", String.class).invoke(b, "Ioncher recents blur");
+                                builder.getMethod("setParent", SurfaceControl.class).invoke(b, leash);
+                                builder.getMethod("setEffectLayer").invoke(b);
+                                blurLayer = (SurfaceControl) builder.getMethod("build").invoke(b);
+                                Rect display = context.getSystemService(WindowManager.class)
+                                    .getMaximumWindowMetrics().getBounds();
+                                tx.setLayer(blurLayer, -1).setCrop(blurLayer,
+                                    new Rect(0, 0, display.width(), display.height()))
+                                    .setAlpha(blurLayer, 1f).setVisibility(blurLayer, true);
+                            }
                             tx.setAlpha(leash, 1f).setVisibility(leash, true).apply();
                         }
                         continue;
@@ -363,12 +439,25 @@ final class InteractiveRecents {
                     if (taskLeash == null || !taskLeash.isValid()) throw new IllegalStateException("Unknown app leash");
                     Owned owned = wrap(taskLeash, leash, "Ioncher recents animation");
                     surfaces.add(owned);
+                    taskBounds.add(new Rect(bounds));
                     Bundle task = new Bundle();
                     task.putInt("taskId", (Integer) field(app, "taskId"));
                     taskIds.add(task.getInt("taskId"));
                     task.putString("package", info.baseActivity.getPackageName());
                     Rect icon = client.iconTarget(info.baseActivity.getPackageName());
-                    if (icon != null) task.putParcelable("icon", icon);
+                    if (icon != null) {
+                        task.putParcelable("icon", icon);
+                        if (returningIcon == null) {
+                            try {
+                                returningIcon = TransitionIcon.create(context, info.baseActivity.getPackageName(), leash);
+                                iconTask = task.getInt("taskId");
+                                try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
+                                    tx.setLayer(returningIcon.layer, 1).setAlpha(returningIcon.layer, 0f)
+                                        .setVisibility(returningIcon.layer, true).apply();
+                                }
+                            } catch (Exception unavailable) { Log.w("IoncherHook", "Recents icon unavailable", unavailable); }
+                        }
+                    }
                     task.putParcelable("bounds", new Rect(bounds));
                     task.putParcelable("local", new Rect(0, 0, local.width(), local.height()));
                     task.putParcelable("leash", owned.wrapper());
@@ -469,23 +558,33 @@ final class InteractiveRecents {
         void restore() { restore(false); }
         void restore(boolean toHome) {
             List<Owned> all = new ArrayList<>(surfaces);
+            if (homeSurface != null) all.add(homeSurface);
             for (Backdrop backdrop : wallpapers) all.add(backdrop.surface());
-            for (Owned owned : all) {
-                try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
+            try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
+                Method remove = SurfaceControl.Transaction.class.getMethod("remove", SurfaceControl.class);
+                for (Owned owned : all) {
                     if (owned.app().isValid() && owned.parent().isValid())
                         tx.reparent(owned.app(), owned.parent());
                     // Hide only Shell's disposable leash before unwrapping a closed app. Setting
                     // alpha on the original app would persist after Shell's cleanup/task resume.
                     if (toHome && surfaces.contains(owned) && owned.parent().isValid())
                         tx.setAlpha(owned.parent(), 0f);
-                    if (owned.wrapper().isValid()) SurfaceControl.Transaction.class
-                        .getMethod("remove", SurfaceControl.class).invoke(tx, owned.wrapper());
-                    tx.apply();
-                } catch (Throwable error) { Log.w("IoncherHook", "Recents layer restore failed", error); }
-                finally { owned.wrapper().release(); }
+                    if (owned.wrapper().isValid()) remove.invoke(tx, owned.wrapper());
+                }
+                if (blurLayer != null && blurLayer.isValid()) remove.invoke(tx, blurLayer);
+                if (returningIcon != null) returningIcon.remove(tx);
+                tx.apply();
+            } catch (ReflectiveOperationException | RuntimeException error) {
+                Log.w("IoncherHook", "Recents layer restore failed", error);
+            } finally {
+                for (Owned owned : all) owned.wrapper().release();
+                if (blurLayer != null) { blurLayer.release(); blurLayer = null; }
+                if (returningIcon != null) { returningIcon.layer.release(); returningIcon = null; }
+                homeSurface = null;
+                surfaces.clear();
+                taskBounds.clear();
+                wallpapers.clear();
             }
-            surfaces.clear();
-            wallpapers.clear();
         }
         void cleanup(boolean cancelled) {
             client.depth(0f);

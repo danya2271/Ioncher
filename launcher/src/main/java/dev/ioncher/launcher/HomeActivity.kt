@@ -49,7 +49,6 @@ import dev.ioncher.launcher.ui.WorkspacePager
 import dev.ioncher.launcher.ui.WorkspaceGrid
 import dev.ioncher.launcher.ui.RecentsPanel
 import dev.ioncher.launcher.motion.RecentsAnimation
-import dev.ioncher.launcher.ui.ReturningIconView
 import dev.ioncher.launcher.model.WorkspacePlacement
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -69,7 +68,6 @@ class HomeActivity : Activity() {
     private lateinit var dock: LinearLayout
     private lateinit var spring: NativeSpring
     private lateinit var recentsPanel: RecentsPanel
-    private lateinit var returningIcon: ReturningIconView
     private lateinit var dropMarker: View
     private lateinit var widgetHost: AppWidgetHost
     private val executor = Executors.newSingleThreadExecutor()
@@ -132,8 +130,6 @@ class HomeActivity : Activity() {
         recentsPanel = RecentsPanel(this)
         root.addView(recentsPanel, FrameLayout.LayoutParams(-1, -1))
         RecentsAnimation.host = recentsPanel
-        returningIcon = ReturningIconView(this)
-        root.addView(returningIcon, FrameLayout.LayoutParams(-1, -1))
         dropMarker = View(this).apply {
             background = rounded(0x38FFFFFF, 20)
             visibility = View.GONE
@@ -189,13 +185,6 @@ class HomeActivity : Activity() {
         RecentsAnimation.iconTarget = HomeSurfaceAnimator.target
         HomeSurfaceAnimator.environment = ::animateEnvironment
         RecentsAnimation.environment = ::animateEnvironment
-        val iconFrame: (String, Rect?, Float) -> Unit = { app, bounds, opacity ->
-            returningIcon.frame(app, apps.firstOrNull {
-                it.component.packageName == app && it.user == android.os.Process.myUserHandle()
-            }?.icon, bounds, opacity)
-        }
-        HomeSurfaceAnimator.iconFrame = iconFrame
-        RecentsAnimation.iconFrame = iconFrame
         main.post(publishTargets)
         reload()
     }
@@ -226,8 +215,6 @@ class HomeActivity : Activity() {
         HomeSurfaceAnimator.target = null
         HomeSurfaceAnimator.environment = null
         RecentsAnimation.environment = null
-        HomeSurfaceAnimator.iconFrame = null
-        RecentsAnimation.iconFrame = null
         main.removeCallbacks(publishTargets)
         launchGeneration++
         RecentsAnimation.host = null
@@ -245,7 +232,8 @@ class HomeActivity : Activity() {
         closeDrawer(immediate = true)
         // A return from an app must keep its icon on the same page throughout settlement.
         // Repeated HOME while already on the desktop may return to the first page.
-        if (HomeSurfaceAnimator.foreground && !intent.hasExtra("ioncher_recents_session") &&
+        if (HomeSurfaceAnimator.foreground && !HomeSurfaceAnimator.active && !RecentsAnimation.active &&
+            !intent.hasExtra("ioncher_recents_session") &&
             ::pager.isInitialized) pager.setPage(0)
     }
     private fun reload() {
@@ -257,6 +245,7 @@ class HomeActivity : Activity() {
                 if (isDestroyed || token != generation) return@post
                 loaded.onSuccess {
                     apps = it
+                    recentsPanel.labels(it.associate { app -> app.component.packageName to app.label })
                     store.initialize(it)
                     renderDesktop()
                     renderDrawer()
@@ -662,7 +651,7 @@ class HomeActivity : Activity() {
                 val bounds = iconViews[app.component.packageName]?.asReversed()
                     ?.firstNotNullOfOrNull(::visibleIcon)
                 if (bounds != null) app.component.flattenToString() to bounds else null
-            }.take(128).toList()
+            }.distinctBy { it.first.substringBefore('/') }.take(128).toList()
         stableIconBounds.clear()
         targets.forEach { (component, bounds) ->
             android.content.ComponentName.unflattenFromString(component)?.let {
@@ -700,19 +689,12 @@ class HomeActivity : Activity() {
                 android.graphics.RenderEffect.createBlurEffect(renderBlur.toFloat(),
                     renderBlur.toFloat(), android.graphics.Shader.TileMode.CLAMP) else null)
         }
-        // Public API; the compositor may disable wallpaper blur on this device.
-        val blur = if (getSystemService(WindowManager::class.java).isCrossWindowBlurEnabled)
-            ((dp(24) * visualDepth / 4f).toInt() * 4) else 0
-        val attributes = window.attributes
-        if (blur > 0) attributes.flags = attributes.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-        else attributes.flags = attributes.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
-        if (attributes.blurBehindRadius != blur) {
-            attributes.setBlurBehindRadius(blur)
-            window.attributes = attributes
-        }
+        // SystemUI's effect layer owns background blur in the same transaction as the app.
+        // Updating Window attributes here causes a relayout/Binder round trip every few frames.
     }
-    private fun launch(app: AppEntry, icon: View? = null, sourceBounds: Rect? = visibleIcon(icon)) {
-        val bounds = sourceBounds?.let(::Rect)
+    private fun launch(app: AppEntry, icon: View? = null, sourceBounds: Rect? = null) {
+        icon?.let { it.animate().cancel(); it.scaleX = 1f; it.scaleY = 1f }
+        val bounds = (sourceBounds ?: visibleIcon(icon))?.let(::Rect)
         closeDrawer()
         val bridge = BridgeState.systemUi
         val token = ++launchGeneration
@@ -723,7 +705,10 @@ class HomeActivity : Activity() {
                     ActivityOptions.makeScaleUpAnimation(root, it.left - xy[0], it.top - xy[1],
                         it.width(), it.height()).toBundle()
                 }
-                repository.launcherApps.startMainActivity(app.component, app.user, bounds, options)
+                executor.execute {
+                    try { repository.launcherApps.startMainActivity(app.component, app.user, bounds, options) }
+                    catch (_: RuntimeException) { main.post { toast("Приложение недоступно или профиль заблокирован") } }
+                }
             } catch (_: RuntimeException) { toast("Приложение недоступно или профиль заблокирован") }
         }
         if (bridge == null || bounds == null) { start(); return }
@@ -929,6 +914,7 @@ class HomeActivity : Activity() {
     }
     private fun closeDrawer(immediate: Boolean = false) {
         if (!::spring.isInitialized) return
+        if (!drawerOpen && drawer.visibility != View.VISIBLE && root.progress == 0f) return
         drawerOpen = false
         desktop.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         search.clearFocus()

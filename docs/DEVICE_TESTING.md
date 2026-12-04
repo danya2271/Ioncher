@@ -29,12 +29,16 @@ safe mode. If using the ZIP installer, disable/remove `ioncher` in KernelSU.
 That ZIP does not enable/disable the LSPosed scope for you. Do not uninstall the only
 HOME app; restore the old default HOME before removing Ioncher.
 
-«Системные жесты и недавние» controls protocol 5 (enabled by default in 0.1.6).
+«Системные жесты и недавние» controls protocol 6 (the existing setting is retained).
 Old experimental settings are ignored. Update both companion APKs and reboot; ordinary
 HOME must still work if either bridge or scope is missing.
 Validate finger-following frames, release-to-HOME, hold-to-overview, reverse/cancel,
 task selection, consumer replacement, Binder death and timeout with logs proving
 publication and exactly-once completion. A stock swipe reaching HOME is not evidence.
+Version 0.1.8 must report `Window endpoint committed` / `Recents endpoint committed`
+with `fallback=false` before finishing. Exercise the final icon frame, launch/return,
+overview -> HOME, overview -> selected task, cancellation and rapid retargeting.
+Confirm SurfaceFlinger has no Ioncher transition icon/HOME/recents wrappers afterward.
 Version 0.1.6 should log `Vertical Quickstep stream admitted after direction lock`, then
 `Interactive recents published` and `Quickstep release`; completion should report
 `reason=client-finish`, not watchdog. Check InputDispatcher shows only the stock

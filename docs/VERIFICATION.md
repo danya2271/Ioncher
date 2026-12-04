@@ -1,5 +1,32 @@
 # Verification — 2026-12-04
 
+## Version 0.1.9-dev backdrop/recents revision (protocol 6, versionCode 11)
+
+* User feedback rejected 0.1.8 visual behavior. The working changes from that revision
+  are included and corrected; its successful completion logs were not visual QA.
+* Fixed missing launch blur when wallpaper is not a separate transition target,
+  removed platform zoom frame calls, main-thread recents geometry/IPC and label lookup,
+  abrupt resting-release speed, nearly stationary finger tracking, and return admission
+  rejecting dock icons outside an application's inset bounds.
+* `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests` passed: native CTest,
+  **20 bridge + 17 launcher JVM tests**, **26 launcher + 9 hook instrumentation tests**,
+  11 tooling tests, launcher and both API82/API101 builds, lint and packaging/signature,
+  alignment and SHA-256 checks. Warnings for private API/DexKit remain.
+* New tests exercise a return icon below app bounds, a separate recents frame clock
+  that continues for at least six frames and finishes while main is blocked 650ms,
+  stopped-start window timing and bottom-edge finger following. Existing tests check
+  card selection, ignoring layout retargeting and waiting for the terminal commit.
+* Real Android 14 WMShell harness completed launch/return around 455/446ms and scripted
+  HOME, CANCEL, overview -> HOME and overview -> app with fallback=false. Focus was
+  correct after each; SurfaceFlinger had no remaining animation layers.
+* Intermediate SurfaceFlinger samples now confirm launch blur 10..58px, HOME scale
+  1.00 -> .93, wallpaper scale 2.06 -> 1.89, and progressive app geometry. Gesture HOME
+  included 16 sampled positions, blur 0..39px, icon alpha .003/.390/.835 and the actual
+  192x192 buffered artwork under its container. Dumps are deliberately ignored in out/.
+* The platform-signed harness registers a test transition handler; it is not real
+  LSPosed injection or physical finger/120Hz/visual QA. Only the Android 14 emulator
+  is connected. Android 15–17 and OEM/live wallpaper behavior remain unverified.
+
 
 ## Version 0.1.7-dev motion/placement revision (protocol 5, versionCode 9)
 

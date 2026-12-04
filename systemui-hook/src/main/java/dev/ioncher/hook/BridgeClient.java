@@ -83,7 +83,7 @@ final class BridgeClient implements ServiceConnection {
         this.main = main;
         this.worker = worker;
         this.adapter = adapter;
-        this.wallpaperDepth = new WallpaperDepth(context, main);
+        this.wallpaperDepth = new WallpaperDepth(context, main, worker);
     }
     void start() {
         main.post(() -> {

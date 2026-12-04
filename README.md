@@ -53,15 +53,15 @@ For a modern API 101+ runtime, `dist/systemui-hook-modern.apk` is available sepa
 Both bridge variants share a package ID and signer: install only one at a time.
 Zygisk release numbers and Xposed API levels are separate; Zygisk alone is not an
 Xposed framework. The launcher also works without the bridge.
-Version **0.1.7-dev / protocol 5** requires updating both APKs together, then
+Version **0.1.9-dev / protocol 6** requires updating both APKs together, then
 rebooting to reload SystemUI and Launcher3. The legacy APK uses Xposed API 82;
 Zygisk 1.9.2 is a different version namespace from libxposed API 101.
 
 With an authenticated bridge and Ioncher selected as HOME, supported fullscreen
 launches use a short-lived icon-geometry ticket before LauncherApps starts the app.
 SystemUI owns the transition, a disposable animation layer and exactly-once completion.
-A dedicated animation looper drives the window with a finite emphasized Bézier curve
-(420 ms opening, 380 ms closing), without waiting on ViewRoot rendering. Alias/reused-task
+A dedicated animation looper drives the window with a finite Bézier curve starting
+at rest (420 ms opening/closing), without waiting on ViewRoot rendering. Alias/reused-task
 matching checks the launched package and user. Unknown transitions stay with Shell.
 
 «Системные жесты и недавние» uses the new `interactive_recents_v5` setting, enabled
@@ -91,12 +91,15 @@ Long-press empty space, the search pill or the dock for settings.
 Widgets occupy a separate scrollable page; icon pages do not scroll vertically.
 A translucent four-icon dock, light app library, folder previews and grouped
 settings follow iOS-inspired spacing. Only page position changes Android wallpaper offsets; app launch never pans the wallpaper.
-Window/gesture progress drives workspace depth and RenderEffect blur. The adapter
-animates disposable wallpaper parents and window corners; public blur-behind is used
-when Android reports compositor support. Some wallpapers ignore offsets and some
+Window frames, HOME depth, corners, wallpaper parents, blur and buffered return artwork
+are applied by SystemUI. Launch blur covers HOME even if Shell supplies no wallpaper
+target. Without a disposable wallpaper target, SystemUI requests platform wallpaper
+zoom on a worker using its own window token. Recents surface motion uses a separate
+Choreographer looper; the panel samples layout/input on main. One compositor commit
+ends the window animation; an occluded launcher ViewRoot cannot delay it. Some wallpapers ignore offsets and some
 devices disable compositor blur; no replacement wallpaper is generated.
 
 Window return crossfades live content into the real app artwork. Recents uses a common
 aspect-preserving card geometry before/after layout, cached icon destinations from
-SystemUI, and velocity-aware settlement after release. Finger-controlled travel is
+SystemUI, fixed release destinations and velocity-aware settlement after release. Finger-controlled travel is
 separate from the finite settlement curve. Physical Vivo/OnePlus/iOS parity is not claimed.

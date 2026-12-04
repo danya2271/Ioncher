@@ -53,11 +53,17 @@ class SurfaceTrack(private val source: MotionRect) {
     /** Finger travel remains responsive beyond the overview size; no hard .65 endpoint. */
     fun dragFollowing(card: MotionRect, progress: Float, horizontal: Float): MotionRect {
         val travel = progress.coerceIn(0f, 1f)
-        // Direct finger-controlled travel, with smooth resistance near the final card.
-        val amount = travel / (.62f + .38f * travel)
-        val frame = SurfaceGeometry.between(source, card, amount)
+        // GestureInput normalizes upward travel by .55 of the display height. Follow
+        // that displacement instead of shrinking toward an almost stationary center.
+        // A release into overview settles to `card`; it is not the finger's destination.
+        val scale = 1f - .65f * travel
+        val width = source.width * scale
+        val height = source.height * scale
+        val bottom = source.bottom - source.height * .55f * travel
+        val centerX = (source.left + source.right) / 2f
         val x = horizontal.coerceIn(-1f, 1f) * source.height * .35f
-        current = MotionRect(frame.left + x, frame.top, frame.right + x, frame.bottom)
+        current = MotionRect(centerX - width / 2 + x, bottom - height,
+            centerX + width / 2 + x, bottom)
         return current
     }
     fun beginSettlement() { start = current }

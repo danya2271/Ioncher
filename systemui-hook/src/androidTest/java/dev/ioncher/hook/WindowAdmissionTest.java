@@ -65,4 +65,17 @@ public class WindowAdmissionTest {
         controller.clearTargets();
         assertTrue(((Map<?, ?>) field.get(controller)).isEmpty());
     }
+    @Test public void frameRejectsNanInfinityAndOversizedCoordinates() {
+        var bounds = new android.graphics.RectF(10, 20, 110, 220);
+        SurfaceFrames.validate(bounds, 1, .5f, 24);
+        assertThrows(IllegalArgumentException.class, () ->
+            SurfaceFrames.validate(new android.graphics.RectF(Float.NaN, 0, 100, 100), 1, 0, 0));
+        assertThrows(IllegalArgumentException.class, () ->
+            SurfaceFrames.validate(new android.graphics.RectF(0, 0, Float.POSITIVE_INFINITY, 100), 1, 0, 0));
+        assertThrows(IllegalArgumentException.class, () ->
+            SurfaceFrames.validate(new android.graphics.RectF(-40000, 0, 100, 100), 1, 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> SurfaceFrames.validate(bounds, 2, 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> SurfaceFrames.validate(bounds, 1, Float.NaN, 0));
+        assertThrows(IllegalArgumentException.class, () -> SurfaceFrames.validate(bounds, 1, 0, 5000));
+    }
 }

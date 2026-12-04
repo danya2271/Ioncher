@@ -109,7 +109,8 @@ final class SystemUiHooks {
                         // Observation cannot affect stock animation, including its exceptions.
                     }
                 });
-                Log.i("IoncherHook", "Window adapter installed; recents requires protocol 5 client opt-in");
+                Log.i("IoncherHook", "Window adapter installed; recents requires protocol " +
+                    Protocol.VERSION + " client opt-in");
             } catch (Throwable error) {
                 Log.e("IoncherHook", "Discovery failed; stock transitions retained", error);
             }

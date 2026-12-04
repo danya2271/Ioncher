@@ -29,8 +29,8 @@ class SystemUiBridgeService : Service() {
     private var session: ISystemUiSession? = null
     private var death: IBinder.DeathRecipient? = null
     private var lastSequence = 0L
-    private val animator = HomeSurfaceAnimator()
-    private val recents = RecentsAnimation()
+    private val animator = HomeSurfaceAnimator(::authenticate)
+    private val recents = RecentsAnimation(::authenticate)
     private val animationBinder = object : ILauncherAnimation.Stub() {
         override fun overviewInput(id: Long, action: Int, x: Float, y: Float, down: Long, time: Long) {
             authenticate()
@@ -51,7 +51,9 @@ class SystemUiBridgeService : Service() {
                 val app = Protocol.bounded(packageName, 256)
                 require(source.width() in 1..16384 && source.height() in 1..16384)
                 require(source.left in -16384..16384 && source.top in -16384..16384)
-                require(icon == null || (!icon.isEmpty && source.contains(icon)))
+                require(icon == null || (!icon.isEmpty && icon.left >= 0 && icon.top >= 0 &&
+                    icon.right <= 16384 && icon.bottom <= 16384 &&
+                    icon.width() <= 2048 && icon.height() <= 2048))
                 if ((clientCapabilities() and Protocol.CAP_OWN_TRANSITION) == 0) {
                     surface.release()
                     completion.finish(id)
@@ -178,7 +180,7 @@ class SystemUiBridgeService : Service() {
     override fun onDestroy() {
         synchronized(lock) { clearSession() }
         animator.destroy()
-        recents.close()
+        recents.destroy()
         BridgeState.status = "Сервис моста остановлен"
         super.onDestroy()
     }

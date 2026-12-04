@@ -59,6 +59,19 @@ public class SurfaceGeometryTest {
         assertRect(c, track.settle(source, 0f, false));
         assertRect(source, track.settle(source, 1f, false));
     }
+    @Test public void dragBottomFollowsFingerRatherThanAStationaryOverviewCenter() {
+        var track = new SurfaceTrack(source);
+        var first = track.dragFollowing(card, .2f, 0f);
+        var next = track.dragFollowing(card, .4f, 0f);
+        assertEquals(source.getHeight() * .55f * .2f,
+            first.getBottom() - next.getBottom(), .002f);
+        assertTrue(next.getTop() > source.getTop());
+        assertEquals(source.getWidth() / source.getHeight(),
+            next.getWidth() / next.getHeight(), .0001f);
+        track.beginSettlement();
+        assertRect(next, track.settle(card, 0f, false));
+        assertRect(card, track.settle(card, 1f, false));
+    }
     @Test public void openingAndClosingShareTheSameScreenSpaceGeometry() {
         for (int i = 0; i <= 100; i++) {
             float p = i / 100f;

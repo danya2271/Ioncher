@@ -16,6 +16,7 @@ import dev.ioncher.launcher.motion.RecentsAnimation
 import dev.ioncher.launcher.motion.MotionRect
 import dev.ioncher.launcher.motion.MotionTiming
 import dev.ioncher.launcher.motion.OverviewGeometry
+import java.util.concurrent.ConcurrentHashMap
 
 /** Card bounds are available immediately, including before the first layout pass. */
 class RecentsPanel(context: Context) : FrameLayout(context), RecentsAnimation.Host {
@@ -29,6 +30,7 @@ class RecentsPanel(context: Context) : FrameLayout(context), RecentsAnimation.Ho
     private val cards = LinearLayout(context)
     private var geometryChanged: (() -> Unit)? = null
     private var homeAction: (() -> Unit)? = null
+    private val labels = ConcurrentHashMap<String, CharSequence>()
     init {
         setBackgroundColor(0x73000000)
         visibility = GONE
@@ -76,8 +78,7 @@ class RecentsPanel(context: Context) : FrameLayout(context), RecentsAnimation.Ho
             val app = task.getString("package").orEmpty()
             val column = FrameLayout(context)
             val title = TextView(context).apply {
-                text = runCatching { context.packageManager.getApplicationLabel(
-                    context.packageManager.getApplicationInfo(app, 0)) }.getOrDefault(app)
+                text = labels[app] ?: app
                 textSize = 16f; setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER_VERTICAL; maxLines = 1
             }
@@ -102,6 +103,7 @@ class RecentsPanel(context: Context) : FrameLayout(context), RecentsAnimation.Ho
         scroll.scrollTo(0, 0)
         arrangeCards()
     }
+    fun labels(entries: Map<String, CharSequence>) { labels.putAll(entries) }
     override fun cardBounds(taskId: Int): Rect? {
         val index = slots.indexOfFirst { it.id == taskId }
         if (index < 0) return null

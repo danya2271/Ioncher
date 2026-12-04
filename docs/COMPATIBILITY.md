@@ -1,10 +1,10 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-04. Version 0.1.7-dev: minimum SDK 34, target/compile SDK 37.
+Updated: 2026-12-04. Version 0.1.9-dev: minimum SDK 34, target/compile SDK 37.
 
 | Target | Build target | Physical device | System swipe-to-home |
 |---|---|---|---|
-| Android 14 / API 34 | minimum supported | NE2213 older monitor failed; 0.1.7 emulator tests | icon window transitions and scripted recents relay tested; physical LSPosed gesture unverified |
+| Android 14 / API 34 | minimum supported | NE2213 older monitor failed; 0.1.9 emulator tests | intermediate surface/blur/zoom and scripted recents relay tested; physical LSPosed gesture unverified |
 | Android 15 / API 35 | supported SDK range | not tested | relay implemented; runtime unverified |
 | Android 16 / API 36 | supported SDK range | earlier revision emulator tested; no physical device | relay implemented; current runtime unverified |
 | Android 17 / API 37 | compile target | not tested | relay implemented; runtime unverified |
@@ -28,14 +28,17 @@ certificate: AOSP Launcher3 uses its own system certificate. OEM recents package
 other Quickstep layouts, landscape/secondary displays and trackpads are
 not supported by the new relay. Horizontal quick switch is left to stock after direction
 lock; both directions are covered by hook-fixture tests, not physical gesture QA. Unknown contracts leave stock handling enabled.
-Protocol 5 is incompatible with protocol 4; update both APKs and reload injected processes.
+Protocol 6 is incompatible with protocols 4/5; update both APKs and reload injected processes.
 The new `interactive_recents_v5` setting defaults on, can be disabled, and ignores older
 experiment flags. Ordinary HOME remains functional without the bridge. The default Shell
 adapter now owns eligible icon launch/return transitions with bounded tickets, selected-HOME
 validation, death/timeout recovery and merge/consume cleanup. It excludes unsupported flags,
 keyguard, multiwindow/rotation and cross-user launches. Android 15–17 runtime is unverified.
-Wallpaper parallax, workspace RenderEffect, disposable wallpaper zoom and compositor blur
-are implemented. Visual quality, live wallpaper behavior, OEM blur availability and physical
+Wallpaper parallax, compositor HOME depth, disposable wallpaper zoom and compositor blur
+are implemented. ROMs which supply no distinct disposable wallpaper target receive platform
+wallpaper zoom from a SystemUI-owned window token on its worker. This fallback is
+asynchronous and may be restricted/ignored by a ROM or live wallpaper.
+Visual quality, live wallpaper behavior, OEM blur availability and physical
 frame times remain unverified; an emulator's blur-support property is not pixel validation.
 Physical Android 14 testing of 0.1.4 and the initial 0.1.5 monitor-based attempt
 FAILED: InputDispatcher showed `[Gesture Monitor] swipe-up` cancelling Ioncher's
@@ -82,7 +85,43 @@ Never treat an Android version number as a sufficient compatibility fingerprint.
 Hook discovery cache must include ROM build and APK identity and validate signatures
 again on each process start. No ambiguous DexKit candidates are accepted.
 
-## 0.1.7 motion and placement revision
+## 0.1.9 backdrop and recents corrections
+
+User testing rejected the 0.1.8 result: launch wallpaper/blur disappeared and return/overview
+remained rough. Completion callbacks in that revision did not prove visual quality.
+The 0.1.9 launch blur layer is unconditional and sits above HOME; platform zoom is restored
+when Shell omits wallpaper targets. Recents surface motion has a separate frame looper,
+cached UI geometry, coalesced panel updates, and no PackageManager query on gesture start.
+Finger tracking follows upward displacement. Stopped releases start from rest, window
+launch/return uses the full 420ms curve, and icon artwork starts its crossfade earlier.
+Return admission accepts a dock icon outside an inset application content rectangle.
+
+Android 14 emulator compositor samples show launch blur increasing from 10 to 58px,
+HOME scales 1.00 -> .93 and wallpaper scales 2.06 -> 1.89. Scripted HOME returned through
+16 distinct sampled app positions; blur changed 0..39px and icon opacity included
+.003/.390/.835, with the 192x192 icon buffer present. HOME/CANCEL/overview HOME/selected
+app completed with fallback=false and no remaining Ioncher layers. These dumps confirm
+intermediate state, not physical frame pacing or pixel quality. No phone is connected.
+Android 15–17, physical LSPosed gesture arbitration, live wallpaper/OEM blur and thermal
+120Hz behavior remain unverified. Full task history/dismissal remains outstanding.
+
+## Earlier 0.1.8 synchronized transition revision
+
+SystemUI applies window transforms, HOME depth, corners, wallpaper parents, blur and
+buffered return artwork in one transaction. Finishing waits for its commit callback.
+A hidden HOME ViewRoot no longer gates completion or supplies the moving icon. The
+160ms fallback preserves recovery; logs distinguish fallback=true from normal completion.
+Return targets preserve the actual launch icon within the current published workspace;
+press-scale is reset before measuring. Recents destinations freeze on release and only
+the selected task expands when leaving overview.
+
+Android 14 x86_64 real-WMShell harness: opening ~455ms and closing ~413ms completed with
+fallback=false, as did scripted HOME, CANCEL, overview -> HOME. The test handler registers
+directly with Shell; this is not physical LSPosed input/visual QA. Android 15–17, alias
+icon artwork, ROMs lacking buffer-layer contracts, live wallpapers and blur quality remain
+unverified. Package artwork is used for the moving icon; activity-specific icons may differ.
+
+## Earlier 0.1.7 motion and placement revision
 
 App launches no longer add depth to wallpaper X/Y offsets. Wallpaper zoom is requested
 from a window owned by SystemUI's own WindowSession, with private access confined to
