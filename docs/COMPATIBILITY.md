@@ -10,6 +10,15 @@ Updated: 2026-12-04. Version 0.1.9-dev: minimum SDK 34, target/compile SDK 37.
 | Android 17 / API 37 | compile target | not tested | relay implemented; runtime unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | not tested | no OEM bypass |
 
+The native `ioncher` library contains deterministic C++ motion/geometry functions and
+analytic springs. It does **not** hook the Android compositor, take ownership of
+`SurfaceControl` handles, replace Quickstep/Overview, or move all animation rendering
+out of Kotlin/SystemUI. Native/JNI parity is host-tested and Android-instrumented on
+the Android 14 x86_64 emulator only (3 JNI device tests passed on 2026-12-04). Other
+Android releases, ABIs, OEM compositors and physical frame pacing remain unverified.
+JNI linkage failures fall back to Java; the device test explicitly fails if native
+code is unavailable.
+
 Two separate bridge APKs are built. The default `systemui-hook.apk` uses legacy
 Xposed API 82 callbacks and metadata, suitable at the API level for LSPosed 1.9.2.
 It contains no modern libxposed entry point/classes. The optional

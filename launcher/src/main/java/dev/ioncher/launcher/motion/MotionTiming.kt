@@ -1,5 +1,7 @@
 package dev.ioncher.launcher.motion
 
+import dev.ioncher.bridge.NativeMotion
+
 /** Time curves are only used after release. Finger tracking is never time-interpolated. */
 object MotionTiming {
     fun emphasized(time: Float): Float = bezier(time, .18f, .78f, .22f, 1f)
@@ -24,10 +26,7 @@ object MotionTiming {
 
     /** Cubic Hermite settlement: preserve release speed, stop at the destination, no overshoot. */
     fun settle(time: Float, initialSpeed: Float): Float {
-        val t = time.coerceIn(0f, 1f)
-        val speed = initialSpeed.coerceIn(0f, 3f)
-        return ((speed - 2f) * t * t * t + (3f - 2f * speed) * t * t + speed * t)
-            .coerceIn(0f, 1f)
+        return NativeMotion.settle(time, initialSpeed)
     }
 
     fun reveal(value: Float, start: Float, end: Float): Float {

@@ -1,7 +1,6 @@
 package dev.ioncher.launcher.motion
 
-import kotlin.math.max
-import kotlin.math.min
+import dev.ioncher.bridge.NativeMotion
 
 /** Screen-space geometry, deliberately independent of framework/surface handles. */
 data class MotionRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
@@ -15,7 +14,29 @@ data class SurfacePose(
 )
 
 object SurfaceGeometry {
+    private class FrameBuffers {
+        val input = FloatArray(8)
+        val rect = FloatArray(4)
+        val pose = FloatArray(7)
+        fun set(start: MotionRect, end: MotionRect) {
+            input[0] = start.left; input[1] = start.top
+            input[2] = start.right; input[3] = start.bottom
+            input[4] = end.left; input[5] = end.top
+            input[6] = end.right; input[7] = end.bottom
+        }
+    }
+    // UI and animation loopers must not share mutable JNI scratch buffers.
+    private val buffers = ThreadLocal.withInitial(::FrameBuffers)
+    private fun scratch() = buffers.get() ?: FrameBuffers().also(buffers::set)
+
     fun between(start: MotionRect, end: MotionRect, progress: Float, arc: Boolean = false): MotionRect {
+        if (!arc) {
+            val frameBuffers = scratch()
+            frameBuffers.set(start, end)
+            val values = frameBuffers.rect
+            NativeMotion.rect(frameBuffers.input, progress, false, 0f, values)
+            return MotionRect(values[0], values[1], values[2], values[3])
+        }
         val p = progress.coerceIn(0f, 1f)
         fun lerp(a: Float, b: Float) = a + (b - a) * p
         val width = lerp(start.width, end.width)
@@ -30,13 +51,18 @@ object SurfaceGeometry {
     /** Cover the destination by cropping, never by stretching text/artwork on one axis. */
     fun fit(sourceWidth: Float, sourceHeight: Float, frame: MotionRect): SurfacePose {
         require(sourceWidth > 0 && sourceHeight > 0 && frame.width > 0 && frame.height > 0)
-        val scale = max(frame.width / sourceWidth, frame.height / sourceHeight)
-        val width = min(sourceWidth, frame.width / scale)
-        val height = min(sourceHeight, frame.height / scale)
-        val left = (sourceWidth - width) / 2
-        val top = (sourceHeight - height) / 2
-        return SurfacePose(scale, frame.left - left * scale, frame.top - top * scale,
-            left, top, left + width, top + height)
+        val values = scratch().pose
+        NativeMotion.pose(sourceWidth, sourceHeight, frame.left, frame.top,
+            frame.right, frame.bottom, values)
+        return SurfacePose(values[0], values[1], values[2], values[3], values[4], values[5], values[6])
+    }
+
+    fun followFinger(source: MotionRect, card: MotionRect, progress: Float, horizontal: Float): MotionRect {
+        val frameBuffers = scratch()
+        frameBuffers.set(source, card)
+        val values = frameBuffers.rect
+        NativeMotion.rect(frameBuffers.input, progress, true, horizontal, values)
+        return MotionRect(values[0], values[1], values[2], values[3])
     }
 }
 
@@ -52,18 +78,7 @@ class SurfaceTrack(private val source: MotionRect) {
     }
     /** Finger travel remains responsive beyond the overview size; no hard .65 endpoint. */
     fun dragFollowing(card: MotionRect, progress: Float, horizontal: Float): MotionRect {
-        val travel = progress.coerceIn(0f, 1f)
-        // GestureInput normalizes upward travel by .55 of the display height. Follow
-        // that displacement instead of shrinking toward an almost stationary center.
-        // A release into overview settles to `card`; it is not the finger's destination.
-        val scale = 1f - .65f * travel
-        val width = source.width * scale
-        val height = source.height * scale
-        val bottom = source.bottom - source.height * .55f * travel
-        val centerX = (source.left + source.right) / 2f
-        val x = horizontal.coerceIn(-1f, 1f) * source.height * .35f
-        current = MotionRect(centerX - width / 2 + x, bottom - height,
-            centerX + width / 2 + x, bottom)
+        current = SurfaceGeometry.followFinger(source, card, progress, horizontal)
         return current
     }
     fun beginSettlement() { start = current }

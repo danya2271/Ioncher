@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.HandlerThread
 import android.view.SurfaceControl
 import dev.ioncher.bridge.IFrameCommit
+import dev.ioncher.bridge.NativeMotion
 import dev.ioncher.bridge.ITransitionFinish
 
 /** Worker frame clock; SystemUI atomically applies window and backdrop geometry. */
@@ -25,6 +26,10 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
         val id: Long, val leash: SurfaceControl, val source: Rect,
         val destination: Rect, val opening: Boolean, val finish: ITransitionFinish,
     ) {
+        private val input = floatArrayOf(source.left.toFloat(), source.top.toFloat(),
+            source.right.toFloat(), source.bottom.toFloat(), destination.left.toFloat(),
+            destination.top.toFloat(), destination.right.toFloat(), destination.bottom.toFloat())
+        private val nativeFrame = FloatArray(7)
         lateinit var motion: FrameMotion
         @Volatile var done = false
         var endpoint: FrameCompletion? = null
@@ -32,19 +37,17 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
         val commitTimeout = Runnable { endpoint?.timeout() }
         fun frame(value: Float) {
             if (done || endpoint != null) return
-            val p = value.coerceIn(0f, 1f)
-            val from = if (opening) destination else source
-            val to = if (opening) source else destination
-            val frame = SurfaceGeometry.between(from.motionRect(), to.motionRect(), p)
-            val depth = if (opening) p else 1f - p
-            val gate = if (value == 1f) FrameCompletion { timedOut ->
-                android.util.Log.i("IoncherBridge", "Window endpoint committed: id=$id, fallback=$timedOut")
-                end(true)
-            }.also { endpoint = it; animation.postDelayed(commitTimeout, 160) } else null
             try {
+                val p = value.coerceIn(0f, 1f)
+                NativeMotion.window(input, opening, p.toDouble(), nativeFrame)
+                val frame = MotionRect(nativeFrame[0], nativeFrame[1], nativeFrame[2], nativeFrame[3])
+                val alpha = nativeFrame[4]
+                val depth = nativeFrame[5]
+                val gate = if (value == 1f) FrameCompletion { timedOut ->
+                    android.util.Log.i("IoncherBridge", "Window endpoint committed: id=$id, fallback=$timedOut")
+                    end(true)
+                }.also { endpoint = it; animation.postDelayed(commitTimeout, 160) } else null
                 if (!leash.isValid) { end(true); return }
-                val alpha = if (opening) MotionTiming.reveal(p, 0f, .12f) else
-                    1f - MotionTiming.reveal(p, .65f, .97f)
                 val ack = gate?.let {
                     object : IFrameCommit.Stub() {
                         override fun committed(sessionId: Long) {
@@ -59,7 +62,7 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
                     }
                 }
                 finish.frame(id, RectF(frame.left, frame.top, frame.right, frame.bottom), alpha, depth,
-                    minOf(frame.width, frame.height) * .22f * (if (opening) 1f - p else p), ack)
+                    nativeFrame[6], ack)
                 // SystemUI owns the HOME transform and the returning icon as well.
             } catch (_: RuntimeException) { end(true) }
             catch (_: android.os.RemoteException) { end(true) }
@@ -110,7 +113,7 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
             next.motion = FrameMotion(next::frame)
             current = next
             animation.postDelayed(next.watchdog, 750)
-            next.motion.start(420, MotionTiming::window)
+            next.motion.start(420) { it }
         }
     }
     fun cancel(id: Long) { animation.post { current?.takeIf { it.id == id }?.end(false) } }

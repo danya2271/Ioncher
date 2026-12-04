@@ -1,0 +1,63 @@
+#include "ioncher/motion.hpp"
+#include <jni.h>
+#include <exception>
+
+namespace {
+void fail(JNIEnv* env, const char* message) {
+    env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"), message);
+}
+}
+extern "C" JNIEXPORT void JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativeWindow(JNIEnv* env, jclass, jfloatArray input,
+                                          jboolean opening, jdouble time, jfloatArray output) {
+    if (!input || !output || env->GetArrayLength(input) != 8 || env->GetArrayLength(output) != 7) {
+        fail(env, "Invalid window frame arrays"); return;
+    }
+    jfloat values[8];
+    env->GetFloatArrayRegion(input, 0, 8, values);
+    if (env->ExceptionCheck()) return;
+    try {
+        const auto frame = ioncher::window_frame({values[0], values[1], values[2], values[3]},
+            {values[4], values[5], values[6], values[7]}, opening, time);
+        const jfloat result[] = {static_cast<float>(frame.bounds.left), static_cast<float>(frame.bounds.top),
+            static_cast<float>(frame.bounds.right), static_cast<float>(frame.bounds.bottom),
+            static_cast<float>(frame.alpha), static_cast<float>(frame.depth), static_cast<float>(frame.radius)};
+        env->SetFloatArrayRegion(output, 0, 7, result);
+    } catch (const std::exception& error) { fail(env, error.what()); }
+}
+extern "C" JNIEXPORT void JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativePose(JNIEnv* env, jclass, jfloat width, jfloat height,
+                                         jfloat left, jfloat top, jfloat right, jfloat bottom,
+                                         jfloatArray output) {
+    if (!output || env->GetArrayLength(output) != 7) { fail(env, "Invalid pose array"); return; }
+    try {
+        const auto pose = ioncher::cover(width, height, {left, top, right, bottom});
+        const jfloat result[] = {static_cast<float>(pose.scale), static_cast<float>(pose.x),
+            static_cast<float>(pose.y), static_cast<float>(pose.crop_left), static_cast<float>(pose.crop_top),
+            static_cast<float>(pose.crop_right), static_cast<float>(pose.crop_bottom)};
+        env->SetFloatArrayRegion(output, 0, 7, result);
+    } catch (const std::exception& error) { fail(env, error.what()); }
+}
+extern "C" JNIEXPORT void JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativeRect(JNIEnv* env, jclass, jfloatArray input, jfloat progress,
+                                        jboolean finger, jfloat horizontal, jfloatArray output) {
+    if (!input || !output || env->GetArrayLength(input) != 8 || env->GetArrayLength(output) != 4) {
+        fail(env, "Invalid rectangle arrays"); return;
+    }
+    jfloat values[8];
+    env->GetFloatArrayRegion(input, 0, 8, values);
+    if (env->ExceptionCheck()) return;
+    try {
+        const ioncher::Rect from{values[0], values[1], values[2], values[3]};
+        const auto frame = finger ? ioncher::follow_finger(from, progress, horizontal) :
+            ioncher::between(from, {values[4], values[5], values[6], values[7]}, progress);
+        const jfloat result[] = {static_cast<float>(frame.left), static_cast<float>(frame.top),
+            static_cast<float>(frame.right), static_cast<float>(frame.bottom)};
+        env->SetFloatArrayRegion(output, 0, 4, result);
+    } catch (const std::exception& error) { fail(env, error.what()); }
+}
+extern "C" JNIEXPORT jfloat JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativeSettle(JNIEnv* env, jclass, jfloat time, jfloat speed) {
+    try { return static_cast<jfloat>(ioncher::settle_curve(time, speed)); }
+    catch (const std::exception& error) { fail(env, error.what()); return 0; }
+}

@@ -1,5 +1,22 @@
 # Verification — 2026-12-04
 
+## Native geometry/JNI integration follow-up
+
+* The C++ core now owns deterministic window-frame, crop-pose, finger-following and
+  settlement calculations; Kotlin/SystemUI still schedule and apply those frames.
+  Reusable thread-local scratch arrays avoid allocating geometry input/output arrays
+  on each recents frame. A missing JNI symbol disables the backend and uses Java math.
+* Added Android instrumentation that requires the `ioncher` JNI library to load,
+  compares native and Java window/pose/card/settlement results across sampled curves,
+  and verifies invalid input does not disable JNI. This closes the gap where ordinary
+  tests could silently exercise only the Java fallback.
+* `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests` passed after this change:
+  host CTest 2/2; 24 bridge and 17 launcher JVM tests; 29 launcher instrumentation
+  tests (including all 3 JNI tests); 9 hook instrumentation tests; 11 installer/tool
+  tests; launcher, bridge and legacy/modern hook builds; lint; KernelSU packaging,
+  signer/alignment verification and artifact hashes. Existing DexKit lint warning
+  remains; Android/Kotlin build completed successfully.
+
 ## Version 0.1.9-dev backdrop/recents revision (protocol 6, versionCode 11)
 
 * User feedback rejected 0.1.8 visual behavior. The working changes from that revision
