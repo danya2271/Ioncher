@@ -17,6 +17,8 @@ final class RecentsAccess {
     private Method asInterface;
     private Method transientLaunch, sourceInfo;
     private int recentsSource;
+    private PendingRecentsCancel pendingCancel;
+    private volatile boolean recoveryFailed;
 
     void install(HookRuntime hooks, ClassLoader loader) {
         try {
@@ -24,6 +26,8 @@ final class RecentsAccess {
             Class<?> handlerType = Class.forName("com.android.wm.shell.transition.Transitions$TransitionHandler", false, loader);
             Class<?> recentsType = Class.forName("com.android.wm.shell.recents.RecentsTransitionHandler", false, loader);
             runner = Class.forName("android.view.IRecentsAnimationRunner", false, loader);
+            pendingCancel = new PendingRecentsCancel(recentsType,
+                Class.forName(recentsType.getName() + "$RecentsController", false, loader), runner);
             asInterface = Class.forName("android.view.IRecentsAnimationRunner$Stub", false, loader)
                 .getMethod("asInterface", IBinder.class);
             start = recentsType.getMethod("startRecentsTransition", PendingIntent.class,
@@ -45,7 +49,7 @@ final class RecentsAccess {
     }
     boolean ready() {
         return handler != null && executor != null && start != null &&
-            transientLaunch != null && sourceInfo != null;
+            transientLaunch != null && sourceInfo != null && pendingCancel != null && !recoveryFailed;
     }
     void captureInitialized(android.app.Application context, ClassLoader loader) {
         if (ready()) return;
@@ -98,10 +102,23 @@ final class RecentsAccess {
             return (Executor) field.get(object);
         }
     }
-    void start(PendingIntent intent, IBinder listener, java.util.function.Consumer<Throwable> failed) {
+    /** Only called on the captured Shell executor, after the start request's queue entry. */
+    void cancelPending(IBinder listener) throws ReflectiveOperationException {
+        try { pendingCancel.cancel(handler, listener); }
+        catch (ReflectiveOperationException | RuntimeException error) {
+            recoveryFailed = true;
+            throw error;
+        }
+    }
+    void recoveryFailed() { recoveryFailed = true; }
+    void start(PendingIntent intent, IBinder listener, java.util.function.BooleanSupplier alive,
+               java.util.function.Consumer<Throwable> failed) {
         Executor shell = executor;
         if (!ready() || shell == null) { failed.accept(new IllegalStateException("No Shell recents")); return; }
         shell.execute(() -> {
+            // A Binder death/cancel can arrive before this queue entry executes.
+            // Never start a new Shell request after its session has relinquished admission.
+            if (!alive.getAsBoolean()) return;
             try {
                 android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic();
                 transientLaunch.invoke(options);

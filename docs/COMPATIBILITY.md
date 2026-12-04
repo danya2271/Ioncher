@@ -30,12 +30,20 @@ that passes the service permission/resolution checks, negotiates each Overview B
 contract and shell capability set, and waits for the old provider to dispose its input
 monitor before enabling a new one. Until that integration and its rollback path have
 passed device tests on each supported release, standalone-provider mode is unavailable.
+An Android-independent C++ handoff policy now models those acknowledgements, ownership,
+timeouts, stale generations and fail-closed rollback for host tests. It is not wired to
+Android service binding or an input monitor and does not change provider ownership.
+The Android 14 emulator's optimized SystemUI was also inspected: its recents controller
+uses the reason-first `cancel(String, boolean, boolean)` order, while the source-order
+contract is retained for other releases. A platform-signed isolated probe exercised the
+live handler's exact-runner cancellation and repeated-cancel behavior. Unknown layouts
+still disable this recovery path.
 
 The native `ioncher` library contains deterministic C++ motion/gesture math and analytic
 springs; native batched-frame/JNI parity is tested on the Android 14 x86_64 emulator.
 The hook APK is built with its own copy of the library so its Quickstep input policy can
 use native code in that process. The instrumented hook-APK JNI check and full workflow passed on Android 14
-x86_64 (32 launcher and 10 hook tests). JNI linkage failures fall back to Java. This does **not** implement an Ioncher Quickstep provider, hook the Android
+x86_64 (32 launcher and 19 hook tests). JNI linkage failures fall back to Java. This does **not** implement an Ioncher Quickstep provider, hook the Android
 compositor, transfer surface ownership to C++, or move View drawing/Binder/SurfaceControl
 transactions out of Android. Android 15–17, physical native-hook loading, OEM behavior,
 and physical frame pacing remain unverified. Gesture capture still depends on LSPosed

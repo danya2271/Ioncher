@@ -42,7 +42,7 @@ final class TransitionIcon {
             return new TransitionIcon(layer);
         } catch (Throwable failure) {
             try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
-                SurfaceControl.Transaction.class.getMethod("remove", SurfaceControl.class).invoke(tx, layer);
+                SurfaceControlMethods.transaction("remove", SurfaceControl.class).invoke(tx, layer);
                 tx.apply();
             } finally { layer.release(); }
             throw failure;
@@ -56,7 +56,7 @@ final class TransitionIcon {
             .setAlpha(layer, alpha).setVisibility(layer, true);
     }
     void remove(SurfaceControl.Transaction tx) throws ReflectiveOperationException {
-        if (layer.isValid()) SurfaceControl.Transaction.class.getMethod("remove", SurfaceControl.class)
+        if (layer.isValid()) SurfaceControlMethods.transaction("remove", SurfaceControl.class)
             .invoke(tx, layer);
     }
 }

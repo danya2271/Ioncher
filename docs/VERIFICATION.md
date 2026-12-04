@@ -1,5 +1,30 @@
 # Verification — 2026-12-05
 
+## Recents cancellation and handoff safety follow-up
+
+* Pending Shell recents cancellation now matches the controller to this session's exact
+  runner Binder; missing, ambiguous, unknown or oversized contracts fail closed. A
+  cancellation queued before Shell starts is checked again before the start request,
+  and late callbacks cannot invoke a second finish. Session cleanup is idempotent and
+  ordered behind Shell cleanup.
+* Added host C++ handoff-policy tests and Android contract tests. The native policy is
+  intentionally not connected to provider switching: no new input monitor is started,
+  no standalone Quickstep claim is advertised, and HOME/stock input stay unchanged.
+* The Android 14 emulator's optimized SystemUI contract was inspected from its DEX:
+  `RecentsController.cancel(String, boolean, boolean)` is accepted in addition to the
+  source-order form. Hidden `SurfaceControl.Transaction` lookup now uses declared-method
+  traversal for the API 34 runtime. Final validation: host CTest **4/4**, launcher
+  instrumentation **32/32**, hook instrumentation **19/19**, 27 bridge and 17 launcher
+  JVM tests, lint, packaging and artifact verification passed on `emulator-5580`
+  with `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+  A platform-signed isolated probe
+  also exercised the live API 34 WMShell handler: exact-runner cancellation, repeated
+  cancellation idempotence and surface-method lookup all passed; no window transition
+  or provider switch was left active.
+* These checks do not establish physical gesture smoothness, standalone Quickstep
+  support, Trebuchet parity or Android 15–17 runtime compatibility. The physical phone
+  was not updated or reconfigured during this follow-up.
+
 ## Native geometry/JNI integration follow-up
 
 * The C++ core now owns deterministic window-frame, crop-pose, finger-following and
