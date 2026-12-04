@@ -30,22 +30,11 @@ object SurfaceGeometry {
     private fun scratch() = buffers.get() ?: FrameBuffers().also(buffers::set)
 
     fun between(start: MotionRect, end: MotionRect, progress: Float, arc: Boolean = false): MotionRect {
-        if (!arc) {
-            val frameBuffers = scratch()
-            frameBuffers.set(start, end)
-            val values = frameBuffers.rect
-            NativeMotion.rect(frameBuffers.input, progress, false, 0f, values)
-            return MotionRect(values[0], values[1], values[2], values[3])
-        }
-        val p = progress.coerceIn(0f, 1f)
-        fun lerp(a: Float, b: Float) = a + (b - a) * p
-        val width = lerp(start.width, end.width)
-        val height = lerp(start.height, end.height)
-        val x = lerp((start.left + start.right) / 2, (end.left + end.right) / 2)
-        // A shallow arc, with exactly the same endpoints as straight interpolation.
-        val offset = if (arc) (end.top - start.top) * -.12f * 4f * p * (1f - p) else 0f
-        val y = lerp((start.top + start.bottom) / 2, (end.top + end.bottom) / 2) + offset
-        return MotionRect(x - width / 2, y - height / 2, x + width / 2, y + height / 2)
+        val frameBuffers = scratch()
+        frameBuffers.set(start, end)
+        val values = frameBuffers.rect
+        NativeMotion.between(frameBuffers.input, progress, arc, values)
+        return MotionRect(values[0], values[1], values[2], values[3])
     }
 
     /** Cover the destination by cropping, never by stretching text/artwork on one axis. */
@@ -64,26 +53,38 @@ object SurfaceGeometry {
         NativeMotion.rect(frameBuffers.input, progress, true, horizontal, values)
         return MotionRect(values[0], values[1], values[2], values[3])
     }
+
+    fun overview(viewport: MotionRect, source: MotionRect): MotionRect {
+        val frameBuffers = scratch()
+        frameBuffers.set(viewport, source)
+        NativeMotion.overview(frameBuffers.input, frameBuffers.rect)
+        val values = frameBuffers.rect
+        return MotionRect(values[0], values[1], values[2], values[3])
+    }
 }
 
 /** Keeps the last presented rectangle across finger-up and retargets. */
 class SurfaceTrack(private val source: MotionRect) {
-    var current = source
-        private set
+    private var currentLeft = source.left
+    private var currentTop = source.top
+    private var currentRight = source.right
+    private var currentBottom = source.bottom
+    val current: MotionRect get() = MotionRect(currentLeft, currentTop, currentRight, currentBottom)
     private var start = source
 
     fun drag(card: MotionRect, progress: Float): MotionRect {
-        current = SurfaceGeometry.between(source, card, progress)
-        return current
+        return SurfaceGeometry.between(source, card, progress).also(::record)
     }
     /** Finger travel remains responsive beyond the overview size; no hard .65 endpoint. */
     fun dragFollowing(card: MotionRect, progress: Float, horizontal: Float): MotionRect {
-        current = SurfaceGeometry.followFinger(source, card, progress, horizontal)
-        return current
+        return SurfaceGeometry.followFinger(source, card, progress, horizontal).also(::record)
     }
     fun beginSettlement() { start = current }
+    fun record(frame: MotionRect) = record(frame.left, frame.top, frame.right, frame.bottom)
+    fun record(left: Float, top: Float, right: Float, bottom: Float) {
+        currentLeft = left; currentTop = top; currentRight = right; currentBottom = bottom
+    }
     fun settle(end: MotionRect, progress: Float, arc: Boolean = false): MotionRect {
-        current = SurfaceGeometry.between(start, end, progress, arc)
-        return current
+        return SurfaceGeometry.between(start, end, progress, arc).also(::record)
     }
 }

@@ -86,7 +86,6 @@ class HomeActivity : Activity() {
     private var dragOriginPage = 0
     private var lastDragPageTime = 0L
     private var lastWallpaperPage = Float.NaN
-    private var workspaceBlur = -1
     @Volatile private var publishedSession: android.os.IBinder? = null
     private val publishTargets = object : Runnable {
         override fun run() {
@@ -682,15 +681,9 @@ class HomeActivity : Activity() {
         desktop.scaleX = 1f - visualDepth * .075f
         desktop.scaleY = desktop.scaleX
         if (!drawerOpen) desktop.alpha = 1f - visualDepth * .18f
-        val renderBlur = (dp(10) * visualDepth).toInt()
-        if (renderBlur != workspaceBlur) {
-            workspaceBlur = renderBlur
-            desktop.setRenderEffect(if (renderBlur > 0)
-                android.graphics.RenderEffect.createBlurEffect(renderBlur.toFloat(),
-                    renderBlur.toFloat(), android.graphics.Shader.TileMode.CLAMP) else null)
-        }
-        // SystemUI's effect layer owns background blur in the same transaction as the app.
-        // Updating Window attributes here causes a relayout/Binder round trip every few frames.
+        // SystemUI's compositor effect layer owns blur during app/recents transitions.
+        // Blurring this workspace's large View tree again invalidates and rerasterizes it
+        // on nearly every gesture frame, increasing UI/GPU work without adding depth.
     }
     private fun launch(app: AppEntry, icon: View? = null, sourceBounds: Rect? = null) {
         icon?.let { it.animate().cancel(); it.scaleX = 1f; it.scaleY = 1f }
@@ -870,7 +863,12 @@ class HomeActivity : Activity() {
         val system = group("СИСТЕМА И АНИМАЦИИ")
         val interactive = getSharedPreferences("workspace", MODE_PRIVATE)
             .getBoolean("interactive_recents_v5", true)
-        row(system, "Системные жесты и недавние", if (interactive) "Ioncher · эксперимент" else "Штатные Android",
+        val gestureStatus = when {
+            !interactive -> "Штатные Android"
+            BridgeState.quickstepConnected() -> "Ioncher · Quickstep подключён"
+            else -> "Quickstep не подключён · жесты штатные"
+        }
+        row(system, "Системные жесты и недавние", gestureStatus,
             "spark", BLUE) {
             AlertDialog.Builder(this).setTitle("Системные жесты")
                 .setMessage("Свайп вверх — домой, пауза — недавние, движение назад — возврат в приложение. " +
@@ -884,7 +882,8 @@ class HomeActivity : Activity() {
         }
         row(system, "Мост SystemUI", "Состояние подключения", "info", BLUE) {
             AlertDialog.Builder(this).setTitle("SystemUI")
-                    .setMessage("${BridgeState.status}\nПереходов: ${BridgeState.transitions}\n\n" +
+                    .setMessage("${BridgeState.status}\nПереходов: ${BridgeState.transitions}\n" +
+                        "Quickstep: ${if (BridgeState.quickstepConnected()) "подключён" else "не подключён"}\n\n" +
                         "API ${android.os.Build.VERSION.SDK_INT}\n" +
                         "Системные жесты: ${if (interactive) "Ioncher запрошен" else "штатные Android"}.\n" +
                         "Протокол моста: ${Protocol.VERSION}.")

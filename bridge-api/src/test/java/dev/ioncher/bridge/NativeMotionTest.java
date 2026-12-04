@@ -50,4 +50,57 @@ public class NativeMotionTest {
             new float[8], .5f, false, 0, new float[4]));
         assertThrows(IllegalArgumentException.class, () -> NativeMotion.settle(.5f, Float.POSITIVE_INFINITY));
     }
+
+    @Test public void batchHomeAndTaskSelectionKeepExactGeometryAndDepthEndpoints() {
+        float[] geometry = {
+            0, 80, 1080, 1820, 130, 280, 950, 1680, 50, 1850, 150, 1950,
+            0, 80, 1080, 1820, 1210, 280, 2030, 1680, 0, 80, 1080, 1820
+        };
+        float[] frame = new float[14];
+        NativeMotion.recentsFrame(geometry, 2, 1, Protocol.GESTURE_HOME, 0, 0, .53f, .41f, frame);
+        assertArrayEquals(new float[]{50, 1850, 150, 1950},
+            new float[]{frame[0], frame[1], frame[2], frame[3]}, 0);
+        assertEquals(0, frame[4], 0); assertEquals(0, frame[12], 0); assertEquals(0, frame[13], 0);
+        // Only the selected task is allowed to expand to its source rectangle.
+        System.arraycopy(geometry, 0, geometry, 8, 4);
+        for (int i = 0; i <= 120; i++) {
+            NativeMotion.recentsFrame(geometry, 2, i / 120f, Protocol.GESTURE_CANCEL,
+                0, .1f, 1, 1, frame);
+            assertEquals(1210, frame[6], 0);
+            assertEquals(280, frame[7], 0);
+            assertEquals(2030, frame[8], 0);
+            assertEquals(1680, frame[9], 0);
+        }
+        assertArrayEquals(new float[]{0, 80, 1080, 1820},
+            new float[]{frame[0], frame[1], frame[2], frame[3]}, 0);
+        assertEquals(0, frame[10], 0); assertEquals(1, frame[4], 0);
+        assertEquals(0, frame[12], 0); assertEquals(0, frame[13], 0);
+    }
+
+    @Test public void batchRejectsEntireInvalidInputBeforeWritingOutput() {
+        float[] g = {0, 80, 1080, 1820, 130, 280, 950, 1680, 50, 1850, 150, 1950};
+        float[] frame = new float[8];
+        java.util.Arrays.fill(frame, 37);
+        float[] expected = frame.clone();
+        assertThrows(IllegalArgumentException.class, () ->
+            NativeMotion.recentsFrame(g, 1, .5f, 4, 0, 0, 0, 0, frame));
+        assertThrows(IllegalArgumentException.class, () ->
+            NativeMotion.recentsFrame(g, 1, .5f, 1, 1, 0, 0, 0, frame));
+        g[11] = Float.NaN;
+        assertThrows(IllegalArgumentException.class, () ->
+            NativeMotion.recentsFrame(g, 1, .5f, 1, 0, 0, 0, 0, frame));
+        assertArrayEquals(expected, frame, 0);
+    }
+
+    @Test public void poisonedOrStaleGestureStateCannotCommitHome() {
+        double[] state = new double[15];
+        NativeMotion.gestureBegin(state, 500, 2390, 1000, 2400, 20);
+        NativeMotion.gestureMove(state, 500, 1800, 1200);
+        assertEquals(Protocol.GESTURE_CANCEL, NativeMotion.gestureEnd(state, 500, 1800, 1100, false));
+        state[8] = Double.NaN;
+        assertThrows(IllegalArgumentException.class, () ->
+            NativeMotion.gestureMove(state, 500, 1700, 1300));
+        assertThrows(IllegalArgumentException.class, () ->
+            NativeMotion.gestureBegin(state, 500, 2390, 1000, Float.POSITIVE_INFINITY, 20));
+    }
 }

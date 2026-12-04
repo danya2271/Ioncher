@@ -4,6 +4,7 @@ plugins {
 android {
     namespace = "dev.ioncher.hook"
     compileSdk = 37
+    ndkVersion = "27.3.13750724"
     defaultConfig {
         applicationId = "dev.ioncher.hook"
         minSdk = 34
@@ -12,6 +13,12 @@ android {
         versionName = "0.1.9-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("../native/CMakeLists.txt")
+            version = "4.1.2"
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

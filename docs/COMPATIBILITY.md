@@ -10,14 +10,15 @@ Updated: 2026-12-04. Version 0.1.9-dev: minimum SDK 34, target/compile SDK 37.
 | Android 17 / API 37 | compile target | not tested | relay implemented; runtime unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | not tested | no OEM bypass |
 
-The native `ioncher` library contains deterministic C++ motion/geometry functions and
-analytic springs. It does **not** hook the Android compositor, take ownership of
-`SurfaceControl` handles, replace Quickstep/Overview, or move all animation rendering
-out of Kotlin/SystemUI. Native/JNI parity is host-tested and Android-instrumented on
-the Android 14 x86_64 emulator only (3 JNI device tests passed on 2026-12-04). Other
-Android releases, ABIs, OEM compositors and physical frame pacing remain unverified.
-JNI linkage failures fall back to Java; the device test explicitly fails if native
-code is unavailable.
+The native `ioncher` library contains deterministic C++ motion/gesture math and analytic
+springs; native batched-frame/JNI parity is tested on the Android 14 x86_64 emulator.
+The hook APK is built with its own copy of the library so its Quickstep input policy can
+use native code in that process. The instrumented hook-APK JNI check and full workflow passed on Android 14
+x86_64 (32 launcher and 10 hook tests). JNI linkage failures fall back to Java. This does **not** implement an Ioncher Quickstep provider, hook the Android
+compositor, transfer surface ownership to C++, or move View drawing/Binder/SurfaceControl
+transactions out of Android. Android 15–17, physical native-hook loading, OEM behavior,
+and physical frame pacing remain unverified. Gesture capture still depends on LSPosed
+injection into the configured Quickstep package and that provider's input monitor.
 
 Two separate bridge APKs are built. The default `systemui-hook.apk` uses legacy
 Xposed API 82 callbacks and metadata, suitable at the API level for LSPosed 1.9.2.

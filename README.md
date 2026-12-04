@@ -7,10 +7,11 @@ LSPosed SystemUI adapter. **Early development, not a finished Quickstep replacem
 
 * `launcher`: Kotlin HOME app, LauncherApps, native Android widget hosting,
   accessible platform icons, Android wallpaper and Choreographer-driven motion.
-* `native`: host-testable C++ springs plus deterministic window/card geometry behind
-  JNI. It computes frame values only; it does not own Android surfaces, input gestures,
-  SystemUI, Shell transitions or Overview. Kotlin/SystemUI remain responsible for
-  scheduling, rendering and transition completion.
+* `native`: host-testable C++ springs, gesture-decision state and batched
+  window/recents frame geometry behind JNI. It consumes samples supplied by the
+  selected navigation provider; it does not capture system input, register as
+  Quickstep, own Android surfaces or complete Shell transitions. Kotlin/Java
+  adapters keep Android lifecycle and Binder responsibilities.
 * `bridge-api`: versioned AIDL boundary. SystemUI owns transition completion.
 * `systemui-hook`: separate legacy Xposed API 82 (including LSPosed 1.9.2) and
   modern libxposed API 101 builds, DexKit discovery, SystemUI + configured
@@ -102,13 +103,15 @@ Choreographer looper; the panel samples layout/input on main. One compositor com
 ends the window animation; an occluded launcher ViewRoot cannot delay it. Some wallpapers ignore offsets and some
 devices disable compositor blur; no replacement wallpaper is generated.
 
-The optional JNI motion core calculates opening/closing frames, aspect-preserving
-surface-cover poses, finger-following card bounds and finite settlement curves.
-Host CTest covers the pure C++ calculations; Android instrumentation asserts that JNI
-actually loaded and compares JNI results against the Java fallback. If the native
-library or an entry point is unavailable, bounded geometry calculations fall back to
-Java. This does not make animations independent of the Android compositor or grant a
-HOME app SystemUI/Quickstep ownership.
+The JNI core calculates opening/closing frames, batched recents bounds/alpha/radius,
+aspect-preserving cover poses, finger-following cards, easing and gesture decisions.
+The SystemUI/Quickstep hook APK and launcher package each include the native library.
+Host CTest and Android instrumentation compare native results against Java fallback;
+linkage failure falls back to bounded Java calculations. This reduces Kotlin math and
+per-frame temporary geometry objects, but does not move View drawing, Binder,
+SurfaceControl transactions or compositor work to C++, and does not register Ioncher
+as the OS Quickstep provider. Gesture ownership still depends on the configured
+Quickstep provider; a standalone provider is not implemented.
 
 Window return crossfades live content into the real app artwork. Recents uses a common
 aspect-preserving card geometry before/after layout, cached icon destinations from

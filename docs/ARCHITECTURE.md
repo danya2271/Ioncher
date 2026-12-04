@@ -35,6 +35,25 @@ available public operations.
 6. Gesture input waits for direction lock. Horizontal/diagonal input remains stock;
    admitted upward input uses the existing Quickstep monitor and one Shell session.
 
+## Native motion boundary
+
+The host C++ core calculates validated gesture-policy state, Bézier/reveal/settlement
+curves, aspect-preserving geometry and each recents frame for up to 32 tasks in one JNI
+call. Kotlin supplies preallocated input/output buffers and retains Choreographer,
+View/Panel updates, task metadata and Binder lifecycle. The legacy and modern hook APKs
+also compile/package the same native library because the Quickstep hook runs in a
+different process from HOME. Device tests explicitly require and compare JNI there and
+in HOME. This is a math/data-path migration, not a native renderer: no View, SurfaceControl
+transaction, SystemUI executor, transition ownership or completion path is moved into
+the C++ library.
+
+The platform's configured Quickstep service still creates the system input consumer and
+monitor. Ioncher only hooks its input consumer after LSPosed scope is enabled for
+`com.android.launcher3`; selecting Ioncher as HOME is not sufficient. Therefore the
+current path is not independent of Trebuchet. Registering Ioncher as the OS Quickstep
+provider requires a separate Android-version/OEM adapter for OverviewProxyService,
+privileged service binding and Shell lifecycle. It is not implemented by this JNI work.
+
 ## Window transitions
 
 The default-handler adapter is now installed. It only owns primary-display fullscreen
@@ -83,7 +102,7 @@ and title positions agree with the surface coordinates.
 
 In 0.1.9 recents geometry and settlement use their own HandlerThread/Choreographer.
 Main snapshots card coordinates at publication and scroll/layout, then coalesces panel
-progress and workspace RenderEffect. It does no per-frame synchronous animation IPC.
+progress; compositor blur is not duplicated by a workspace RenderEffect. It does no per-frame synchronous animation IPC.
 Early gesture samples survive asynchronous preparation. A generation guards both
 queued layout and cleanup against a replacement session. Finger travel anchors the
 window bottom to upward input displacement; resting releases use zero initial velocity.

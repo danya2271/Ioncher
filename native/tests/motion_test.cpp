@@ -4,6 +4,8 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <array>
+#include <algorithm>
 
 static void check(bool condition, const char* message) {
     if (!condition) { std::cerr << message << '\n'; std::exit(1); }
@@ -64,5 +66,60 @@ int main() {
     }
     try { (void)ioncher::cover(0, 100, icon); check(false, "Empty source accepted"); }
     catch (const std::invalid_argument&) {}
+    const auto card = ioncher::overview_card({0, 0, 1080, 2412}, source);
+    check(std::abs(card.width() / card.height() - source.width() / source.height()) < 1e-8,
+          "Overview card distorted source aspect");
+    check(card.left > 0 && card.right < 1080, "Overview card escaped viewport");
+    const auto curved = ioncher::between(source, icon, .5, true);
+    const auto straight = ioncher::between(source, icon, .5);
+    check(curved.left == straight.left && curved.top != straight.top, "Arc missing or moved sideways");
+    check(ioncher::between(source, icon, 1, true).bottom == icon.bottom, "Arc missed endpoint");
+    using D = ioncher::Destination;
+    std::array<float, 24> geometry{
+        0, 80, 1080, 1820, 130, 280, 950, 1680, 50, 1850, 150, 1950,
+        0, 80, 1080, 1820, 1210, 280, 2030, 1680, 0, 80, 1080, 1820
+    };
+    std::array<float, 14> output{};
+    for (const double hz : {60., 90., 120.}) {
+        const int frames = static_cast<int>(hz * .42);
+        for (const auto d : {D::drag, D::home, D::overview, D::cancel}) {
+            for (int i = 0; i <= frames; ++i) {
+                const double p = static_cast<double>(i) / frames;
+                ioncher::recents_frame(geometry, p, d, 0, .1, .53, .41, output);
+                for (const float value : output) check(std::isfinite(value), "Non-finite batch channel");
+                check(output[4] >= 0 && output[4] <= 1 && output[10] >= 0 && output[10] <= 1 &&
+                    output[12] >= 0 && output[12] <= 1 && output[13] >= 0 && output[13] <= 1,
+                    "Batch channels out of range");
+                if (d == D::cancel)
+                    check(output[6] == geometry[16] && output[7] == geometry[17] &&
+                          output[8] == geometry[18] && output[9] == geometry[19],
+                          "Unselected card expanded during task selection");
+            }
+        }
+    }
+    ioncher::recents_frame(geometry, 1, D::home, 0, 0, .53, .41, output);
+    check(output[0] == 50 && output[1] == 1850 && output[2] == 150 && output[3] == 1950 &&
+        output[4] == 0 && output[12] == 0 && output[13] == 0, "Batch HOME missed icon/depth endpoint");
+    ioncher::recents_frame(geometry, .53, D::drag, 0, .1, 0, 0, output);
+    const auto finger_before_release = output;
+    // Freeze the presented frame before changing destination.
+    for (std::size_t i = 0; i < 2; ++i)
+        std::copy_n(output.begin() + i * 6, 4, geometry.begin() + i * 12 + 4);
+    ioncher::recents_frame(geometry, 0, D::home, 0, .1, .53, .53, output);
+    for (std::size_t i = 0; i < 2; ++i)
+        for (std::size_t j = 0; j < 4; ++j)
+            check(output[i * 6 + j] == finger_before_release[i * 6 + j],
+                  "Finger-up jumped to a different frame");
+    const auto unmodified = output;
+    geometry[23] = std::numeric_limits<float>::quiet_NaN();
+    try {
+        ioncher::recents_frame(geometry, .5, D::home, 0, 0, .5, .5, output);
+        check(false, "Invalid batch accepted");
+    } catch (const std::invalid_argument&) {}
+    check(output == unmodified, "Invalid batch partially wrote output");
+    try {
+        ioncher::recents_frame(std::span<const float>{}, .5, D::home, 0, 0, .5, .5, output);
+        check(false, "Empty batch accepted");
+    } catch (const std::invalid_argument&) {}
     std::cout << "Motion: frame-rate independence, exact endpoints, crop, finger travel, invalid inputs OK\n";
 }

@@ -17,6 +17,30 @@
   signer/alignment verification and artifact hashes. Existing DexKit lint warning
   remains; Android/Kotlin build completed successfully.
 
+## Native gesture and batched-recents follow-up
+
+* Added C++ gesture-policy state, timing/reveal and overview geometry, plus one batched
+  JNI frame calculation for up to 32 tasks. Surface bounds/alpha/radius/depth no longer
+  require a collection of per-task Kotlin math objects. Each APK process gets its own
+  `libioncher.so`; this does not make the launcher an OS Quickstep provider.
+* Host CTest: **3/3 passed**. Launcher Android 14 x86_64 emulator instrumentation:
+  **32/32 passed**, including JNI parity for 1/2/32 task batches, gesture-state parity,
+  fallback continuity and timing/geometry entry points. The same full suite run on the
+  connected NE2213 was not valid as device evidence: 7 existing tests depending on
+  emulator SurfaceView/UIAutomator setup failed (missing test SurfaceControl, occluded
+  workspace layout, drag UI); JNI tests themselves passed. Do not count that phone run
+  as a clean regression run.
+* Fixed a backend mismatch at the final task-selection frame: the Java fallback
+  moved unselected cards to their destination at progress=1 while C++ kept them frozen.
+  Host/JVM regressions now deliberately supply distinct unselected destinations.
+* `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests` completed successfully:
+  host CTest **3/3**, launcher instrumentation **32/32**, hook instrumentation **10/10**
+  (including the hook APK native gesture backend), JVM tests, ARM64/x86_64 launcher
+  and legacy/modern hook builds, lint, 11 tooling tests, KernelSU packaging, APK
+  signer/alignment validation and all artifact hashes. Android 15–17 are not
+  runtime-tested. Existing Quickstep still supplies gesture ownership; no standalone
+  provider or LSPosed scope switch has been performed on the physical phone.
+
 ## Version 0.1.9-dev backdrop/recents revision (protocol 6, versionCode 11)
 
 * User feedback rejected 0.1.8 visual behavior. The working changes from that revision

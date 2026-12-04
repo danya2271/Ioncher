@@ -1,6 +1,7 @@
 #include "ioncher/motion.hpp"
 #include <jni.h>
 #include <exception>
+#include <array>
 
 namespace {
 void fail(JNIEnv* env, const char* message) {
@@ -60,4 +61,67 @@ extern "C" JNIEXPORT jfloat JNICALL
 Java_dev_ioncher_bridge_NativeMotion_nativeSettle(JNIEnv* env, jclass, jfloat time, jfloat speed) {
     try { return static_cast<jfloat>(ioncher::settle_curve(time, speed)); }
     catch (const std::exception& error) { fail(env, error.what()); return 0; }
+}
+extern "C" JNIEXPORT jfloat JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativeBezier(JNIEnv* env, jclass, jfloat time,
+                                                jfloat x1, jfloat y1, jfloat x2, jfloat y2) {
+    try { return static_cast<jfloat>(ioncher::bezier_curve(time, x1, y1, x2, y2)); }
+    catch (const std::exception& error) { fail(env, error.what()); return 0; }
+}
+extern "C" JNIEXPORT jfloat JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativeReveal(JNIEnv* env, jclass, jfloat value, jfloat start, jfloat end) {
+    try { return static_cast<jfloat>(ioncher::reveal_curve(value, start, end)); }
+    catch (const std::exception& error) { fail(env, error.what()); return 0; }
+}
+extern "C" JNIEXPORT void JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativeBetween(JNIEnv* env, jclass, jfloatArray input,
+                                                 jfloat progress, jboolean arc, jfloatArray output) {
+    if (!input || !output || env->GetArrayLength(input) != 8 || env->GetArrayLength(output) != 4) {
+        fail(env, "Invalid interpolation arrays"); return;
+    }
+    jfloat values[8];
+    env->GetFloatArrayRegion(input, 0, 8, values);
+    if (env->ExceptionCheck()) return;
+    try {
+        const auto frame = ioncher::between({values[0], values[1], values[2], values[3]},
+            {values[4], values[5], values[6], values[7]}, progress, arc);
+        const jfloat result[] = {static_cast<float>(frame.left), static_cast<float>(frame.top),
+            static_cast<float>(frame.right), static_cast<float>(frame.bottom)};
+        env->SetFloatArrayRegion(output, 0, 4, result);
+    } catch (const std::exception& error) { fail(env, error.what()); }
+}
+extern "C" JNIEXPORT void JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativeOverview(JNIEnv* env, jclass, jfloatArray input, jfloatArray output) {
+    if (!input || !output || env->GetArrayLength(input) != 8 || env->GetArrayLength(output) != 4) {
+        fail(env, "Invalid overview arrays"); return;
+    }
+    jfloat values[8];
+    env->GetFloatArrayRegion(input, 0, 8, values);
+    if (env->ExceptionCheck()) return;
+    try {
+        const auto frame = ioncher::overview_card({values[0], values[1], values[2], values[3]},
+            {values[4], values[5], values[6], values[7]});
+        const jfloat result[] = {static_cast<float>(frame.left), static_cast<float>(frame.top),
+            static_cast<float>(frame.right), static_cast<float>(frame.bottom)};
+        env->SetFloatArrayRegion(output, 0, 4, result);
+    } catch (const std::exception& error) { fail(env, error.what()); }
+}
+extern "C" JNIEXPORT void JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativeRecentsFrame(JNIEnv* env, jclass, jfloatArray input,
+        jint count, jfloat progress, jint destination, jint selected, jfloat horizontal,
+        jfloat start_depth, jfloat start_panel, jfloatArray output) {
+    if (!input || !output || count < 1 || count > 32 ||
+        env->GetArrayLength(input) != count * 12 || env->GetArrayLength(output) != count * 6 + 2) {
+        fail(env, "Invalid recents batch arrays"); return;
+    }
+    std::array<jfloat, 32 * 12> values{};
+    std::array<jfloat, 32 * 6 + 2> result{};
+    env->GetFloatArrayRegion(input, 0, count * 12, values.data());
+    if (env->ExceptionCheck()) return;
+    try {
+        ioncher::recents_frame(std::span<const float>(values.data(), count * 12), progress,
+            static_cast<ioncher::Destination>(destination), selected, horizontal, start_depth, start_panel,
+            std::span<float>(result.data(), count * 6 + 2));
+        env->SetFloatArrayRegion(output, 0, count * 6 + 2, result.data());
+    } catch (const std::exception& error) { fail(env, error.what()); }
 }

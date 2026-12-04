@@ -43,6 +43,8 @@ class InstallerCompatibilityTest(unittest.TestCase):
                     result, skip_mount = self.install(sdk, abi)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertIn(f"SDK {sdk}, ABI {abi}", result.stdout)
+                    self.assertIn("scope com.android.systemui AND com.android.launcher3", result.stdout)
+                    self.assertNotIn("scope ONLY", result.stdout)
                     self.assertTrue(skip_mount)
 
     def test_unsupported_sdk_reports_actual_value(self):

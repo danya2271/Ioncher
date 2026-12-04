@@ -18,9 +18,13 @@ import android.os.Bundle
 
 object BridgeState {
     @Volatile var input: IQuickstepInput? = null
+    @Volatile var quickstepLastSeenUptime = 0L
     @Volatile var systemUi: ISystemUiSession? = null
     @Volatile var status = "SystemUI не подключён"
     @Volatile var transitions = 0L
+
+    fun quickstepConnected(now: Long = android.os.SystemClock.uptimeMillis()): Boolean =
+        input?.asBinder()?.isBinderAlive == true && now - quickstepLastSeenUptime in 0..1500
 }
 
 /** STATUS_BAR_SERVICE restricts binding; verify platform-signed SystemUI on every call. */
@@ -105,7 +109,8 @@ class SystemUiBridgeService : Service() {
             .getBoolean("interactive_recents_v5", true)
         return Protocol.CAP_OBSERVE or
             (if (HomeSurfaceAnimator.target != null) Protocol.CAP_OWN_TRANSITION else 0) or
-            (if (enabled && RecentsAnimation.host != null) Protocol.CAP_INTERACTIVE_RECENTS else 0)
+            (if (enabled && RecentsAnimation.host != null && BridgeState.quickstepConnected())
+                Protocol.CAP_INTERACTIVE_RECENTS else 0)
     }
 
     private fun authenticate() {

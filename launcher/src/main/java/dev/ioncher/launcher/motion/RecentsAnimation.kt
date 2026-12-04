@@ -10,6 +10,7 @@ import android.view.Choreographer
 import android.view.SurfaceControl
 import dev.ioncher.bridge.IFrameCommit
 import dev.ioncher.bridge.IRecentsSession
+import dev.ioncher.bridge.NativeMotion
 import dev.ioncher.bridge.Protocol
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicLong
@@ -41,6 +42,12 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
     private var id = 0L
     private var session: IRecentsSession? = null
     private var tasks = emptyList<Task>()
+    private var taskIds = IntArray(0)
+    private var frameGeometry = FloatArray(0)
+    private var frameOutput = FloatArray(0)
+    private var frameBounds = emptyArray<RectF>()
+    private var frameAlphas = FloatArray(0)
+    private var frameRadii = FloatArray(0)
     private var cards = emptyMap<Int, MotionRect>()
     private val geometry = mutableMapOf<Int, SurfaceTrack>()
     private val settleTargets = mutableMapOf<Int, MotionRect>()
@@ -146,11 +153,19 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                 id = sessionId
                 session = commands
                 tasks = prepared
+                taskIds = IntArray(tasks.size) { tasks[it].id }
+                frameGeometry = FloatArray(tasks.size * 12)
+                frameOutput = FloatArray(tasks.size * 6 + 2)
+                frameBounds = Array(tasks.size) { RectF() }
+                frameAlphas = FloatArray(tasks.size)
+                frameRadii = FloatArray(tasks.size)
                 cards = initialCards
                 destination = Protocol.GESTURE_DRAG
                 renderedProgress = 0f; settlementProgress = 0f; panelProgress = 0f
+                settleDepth = 0f; panelStart = 0f
                 horizontal = 0f; selectedTask = null
                 tasks.forEach { geometry[it.id] = SurfaceTrack(it.bounds.motionRect()) }
+                packGeometry(true)
                 motion = FrameMotion(::frame)
                 active = true
                 frame(0f)
@@ -162,7 +177,11 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                     if (generation != token || session == null || endpoint != null) return@post
                     cards = updated
                     if (destination == Protocol.GESTURE_DRAG) frame(renderedProgress)
-                    else if (destination == Protocol.GESTURE_RECENTS && settlementProgress == 1f) frame(1f)
+                    else if (destination == Protocol.GESTURE_RECENTS && settlementProgress == 1f) {
+                        settleTargets.putAll(updated)
+                        packGeometry(false)
+                        frame(1f)
+                    }
                 }
             }
         }
@@ -201,6 +220,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                 else -> cards.getValue(task.id)
             }
         }
+        packGeometry(false)
         val end = if (target == Protocol.GESTURE_CANCEL) 0f else 1f
         val remaining = kotlin.math.abs(end - settleDepth).coerceAtLeast(.15f)
         val duration = if (target == Protocol.GESTURE_HOME) 420L else 360L
@@ -213,32 +233,25 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         if (endpoint != null || session == null) return
         val p = raw.coerceIn(0f, 1f)
         settlementProgress = p
-        val dragging = destination == Protocol.GESTURE_DRAG
-        val end = if (destination == Protocol.GESTURE_RECENTS) 1f else 0f
-        renderedProgress = if (dragging) p else settleDepth + (end - settleDepth) * p
-        panelProgress = if (dragging) p else panelStart + (end - panelStart) * p
-        publishPanel(panelProgress)
         try {
-            val bounds = ArrayList<RectF>(tasks.size)
-            val alphas = ArrayList<Float>(tasks.size)
-            val radii = ArrayList<Float>(tasks.size)
-            val selected = selectedTask ?: tasks.firstOrNull()?.id
-            for (task in tasks) {
+            val selectedIndex = taskIds.indexOf(selectedTask ?: taskIds.firstOrNull() ?: -1)
+                .coerceAtLeast(0)
+            NativeMotion.recentsFrame(frameGeometry, tasks.size, p, destination, selectedIndex,
+                horizontal, settleDepth, panelStart, frameOutput)
+            renderedProgress = frameOutput[tasks.size * 6].coerceIn(0f, 1f)
+            panelProgress = frameOutput[tasks.size * 6 + 1]
+            publishPanel(panelProgress)
+            for (i in tasks.indices) {
+                val task = tasks[i]
                 if (!task.leash.isValid) { closeCurrent(true); return }
                 val track = geometry.getValue(task.id)
-                val card = cards.getValue(task.id)
-                val rect = if (dragging) track.dragFollowing(card, p, horizontal) else {
-                    val goal = if (destination == Protocol.GESTURE_RECENTS && p == 1f) card else settleTargets.getValue(task.id)
-                    track.settle(goal, p)
-                }
-                bounds += RectF(rect.left, rect.top, rect.right, rect.bottom)
-                alphas += when {
-                    destination == Protocol.GESTURE_HOME -> 1f - MotionTiming.reveal(p, .65f, .97f)
-                    destination == Protocol.GESTURE_CANCEL && task.id != selected -> 1f - p
-                    else -> 1f
-                }
-                radii += (minOf(rect.width, rect.height) * if (destination == Protocol.GESTURE_HOME)
-                    (.045f + .175f * p) else .045f * renderedProgress.coerceIn(0f, 1f)).coerceIn(0f, 4096f)
+                val o = i * 6
+                val left = frameOutput[o]; val top = frameOutput[o + 1]
+                val right = frameOutput[o + 2]; val bottom = frameOutput[o + 3]
+                track.record(left, top, right, bottom)
+                frameBounds[i].set(left, top, right, bottom)
+                frameAlphas[i] = frameOutput[o + 4]
+                frameRadii[i] = frameOutput[o + 5]
             }
             val sessionId = id
             val token = generation
@@ -262,10 +275,26 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                     }
                 }
             }
-            session?.frame(id, tasks.map { it.id }.toIntArray(), bounds.toTypedArray(), alphas.toFloatArray(),
-                radii.toFloatArray(), renderedProgress.coerceIn(0f, 1f), destination, ack)
+            session?.frame(id, taskIds, frameBounds, frameAlphas, frameRadii,
+                renderedProgress, destination, ack)
         } catch (_: RuntimeException) { closeCurrent(true) }
         catch (_: android.os.RemoteException) { closeCurrent(true) }
+    }
+    private fun packGeometry(dragging: Boolean) {
+        tasks.forEachIndexed { index, task ->
+            val offset = index * 12
+            val source = task.bounds
+            frameGeometry[offset] = source.left.toFloat()
+            frameGeometry[offset + 1] = source.top.toFloat()
+            frameGeometry[offset + 2] = source.right.toFloat()
+            frameGeometry[offset + 3] = source.bottom.toFloat()
+            val start = geometry.getValue(task.id).current
+            val end = if (dragging) cards.getValue(task.id) else settleTargets.getValue(task.id)
+            frameGeometry[offset + 4] = start.left; frameGeometry[offset + 5] = start.top
+            frameGeometry[offset + 6] = start.right; frameGeometry[offset + 7] = start.bottom
+            frameGeometry[offset + 8] = end.left; frameGeometry[offset + 9] = end.top
+            frameGeometry[offset + 10] = end.right; frameGeometry[offset + 11] = end.bottom
+        }
     }
     fun ended(sessionId: Long) { animation.post { if (id == sessionId) closeCurrent(false) } }
     fun overviewInput(sessionId: Long, action: Int, x: Float, y: Float, down: Long, time: Long) {
@@ -296,6 +325,8 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         choreographer.removeFrameCallback(gestureFrame)
         motion?.close(); motion = null
         tasks.forEach { it.leash.release() }; tasks = emptyList()
+        taskIds = IntArray(0); frameGeometry = FloatArray(0); frameOutput = FloatArray(0)
+        frameBounds = emptyArray(); frameAlphas = FloatArray(0); frameRadii = FloatArray(0)
         geometry.clear(); settleTargets.clear(); cards = emptyMap()
         main.post {
             if (token == uiGeneration.get()) {

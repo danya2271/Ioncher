@@ -18,5 +18,6 @@ set_perm "$MODPATH/action.sh" 0 0 0755
 touch "$MODPATH/skip_mount"
 ui_print "APKs will install after boot; existing signature mismatch will be reported."
 ui_print "Select Ioncher as HOME manually. Enable the legacy bridge in LSPosed (API 82+)."
-ui_print "LSPosed 1.9.2 uses the legacy APK; scope ONLY com.android.systemui."
+ui_print "LSPosed 1.9.2 uses the legacy APK; scope com.android.systemui AND com.android.launcher3."
+ui_print "This revision still uses the configured Quickstep input service; it is not a standalone provider."
 ui_print "This ZIP does not install LSPosed or a Zygisk runtime."

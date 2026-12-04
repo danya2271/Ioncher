@@ -30,7 +30,9 @@ class QuickstepRelayService : Service() {
         override fun getProtocolVersion(): Int { authenticate(); return Protocol.VERSION }
         override fun getInputSession(): IQuickstepInput? {
             authenticate()
-            return BridgeState.input?.takeIf { it.asBinder().isBinderAlive }
+            val input = BridgeState.input?.takeIf { it.asBinder().isBinderAlive } ?: return null
+            BridgeState.quickstepLastSeenUptime = android.os.SystemClock.uptimeMillis()
+            return input
         }
     }
     override fun onBind(intent: Intent): IBinder = binder
