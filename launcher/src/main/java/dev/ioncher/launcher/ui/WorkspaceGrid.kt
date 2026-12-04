@@ -3,6 +3,7 @@ package dev.ioncher.launcher.ui
 import android.content.Context
 import android.view.View
 import android.view.ViewGroup
+import android.graphics.Rect
 
 /** A fixed page, measured from the viewport. Cells never scroll or extend below the dock. */
 class WorkspaceGrid(context: Context, val columns: Int, val rows: Int) : ViewGroup(context) {
@@ -38,4 +39,21 @@ class WorkspaceGrid(context: Context, val columns: Int, val rows: Int) : ViewGro
         }
     }
     override fun generateDefaultLayoutParams() = LayoutParams(-1, -1)
+    fun cellAt(x: Float, y: Float): Int {
+        val w = (width - paddingLeft - paddingRight).coerceAtLeast(1)
+        val h = (height - paddingTop - paddingBottom).coerceAtLeast(1)
+        var column = (((x - paddingLeft) / w) * columns).toInt().coerceIn(0, columns - 1)
+        if (layoutDirection == View.LAYOUT_DIRECTION_RTL) column = columns - 1 - column
+        val row = (((y - paddingTop) / h) * rows).toInt().coerceIn(0, rows - 1)
+        return row * columns + column
+    }
+    fun cellBounds(index: Int): Rect {
+        val column = if (layoutDirection == View.LAYOUT_DIRECTION_RTL)
+            columns - 1 - index % columns else index % columns
+        val row = index / columns
+        val w = width - paddingLeft - paddingRight
+        val h = height - paddingTop - paddingBottom
+        return Rect(paddingLeft + column * w / columns, paddingTop + row * h / rows,
+            paddingLeft + (column + 1) * w / columns, paddingTop + (row + 1) * h / rows)
+    }
 }

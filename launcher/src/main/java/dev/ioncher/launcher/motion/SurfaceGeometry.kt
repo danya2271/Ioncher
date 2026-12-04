@@ -50,6 +50,16 @@ class SurfaceTrack(private val source: MotionRect) {
         current = SurfaceGeometry.between(source, card, progress)
         return current
     }
+    /** Finger travel remains responsive beyond the overview size; no hard .65 endpoint. */
+    fun dragFollowing(card: MotionRect, progress: Float, horizontal: Float): MotionRect {
+        val travel = progress.coerceIn(0f, 1f)
+        // Direct finger-controlled travel, with smooth resistance near the final card.
+        val amount = travel / (.62f + .38f * travel)
+        val frame = SurfaceGeometry.between(source, card, amount)
+        val x = horizontal.coerceIn(-1f, 1f) * source.height * .35f
+        current = MotionRect(frame.left + x, frame.top, frame.right + x, frame.bottom)
+        return current
+    }
     fun beginSettlement() { start = current }
     fun settle(end: MotionRect, progress: Float, arc: Boolean = false): MotionRect {
         current = SurfaceGeometry.between(start, end, progress, arc)

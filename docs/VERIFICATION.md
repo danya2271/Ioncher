@@ -1,4 +1,41 @@
-# Verification — 2026-12-02
+# Verification — 2026-12-04
+
+
+## Version 0.1.7-dev motion/placement revision (protocol 5, versionCode 9)
+
+* The previous unfinished 0.1.6 work is included: authenticated launch tickets, the
+  installed default-handler window adapter, direction-locked Quickstep relay and both
+  API82/API101 flavors. Protocol 5 deliberately rejects older companion APKs.
+* Found/fixed causes behind the reported behavior: launch depth changed wallpaper X/Y;
+  hidden HOME View visibility lost recents icon destinations; card geometry changed
+  between publication and first layout; window animation ran on the ViewRoot main
+  queue and timed out during cold launch; library long press opened only a menu.
+* Host JVM tests cover Bézier/Hermite monotonic curves and endpoint speeds, shared
+  overview geometry, release continuity/uniform crop, and sparse workspace placement.
+* `./build.sh --device-tests` passed on Android 14 x86_64: native CTest,
+  **20 bridge + 12 launcher JVM tests**, **22 launcher instrumentation tests** and
+  **8 hook instrumentation tests**, 11 installer/tool tests, legacy/modern builds,
+  lint, APK signers/alignment and KernelSU hashes. The cancellation drag test confirms
+  an out-of-grid drop changes no workspace data. Lint retains private-API/DexKit warnings.
+* Android 14 x86_64: the long-press/drop instrumentation injects actual touch events,
+  drops a library app into a selected row/column, checks no duplicate and reloads the
+  saved position after Activity recreation. Card pre/post-layout bounds and finite
+  motion completion also passed individually. A worker-clock regression blocks the UI
+  looper to ensure window frames are not starved.
+* A platform-test-signed instrumentation handler ran the real Android 14 WMShell
+  transition controller and authenticated launcher IPC. Before the worker fix, app
+  open ended with TIMEOUT and logs showed ~50 missed UI frames. After the fix, opening
+  completed in ~440 ms and return in ~400 ms, both reason=FINISHED.
+* Scripted real-Launcher3-UID HOME, CANCEL and RECENTS -> HOME sessions completed through
+  reason=client-finish. CANCEL returned actual window focus to Settings. No Ioncher
+  animation wrapper layers remained afterward. Harness sources and test signing keys
+  stay under ignored out/; they are not included in distribution artifacts.
+* These Shell harnesses register a temporary handler; they do not exercise actual Xposed
+  injection. Fixture tests invoke recorded callbacks rather than actual ART hooks. No
+  physical-device animation quality, frame-time or Trebuchet/Vivo/OnePlus/iOS parity is
+  claimed. The physical phone is absent from ADB during this revision.
+* build.sh --device-tests installs with -r, checks JUnit plus instrumentation success,
+  and never uninstalls the HOME app. Full reports are saved under out/device-tests/.
 
 ## Version 0.1.5-dev input relay (protocol 4, versionCode 7)
 
@@ -120,10 +157,11 @@ A real-finger drag -> live surface publication -> HOME/overview/cancel cycle has
 phone; the replacement Quickstep relay is only exercised through scripted real-UID
 IPC and Shell harnesses. Actual Xposed hook invocation, pilfer and input-receiver
 routing, repeated interruption and consumer cleanup need physical device testing.
-The recents prototype lacks full task history, dismissal and horizontal quick switch.
+The recents prototype lacks full task history and dismissal; horizontal quick switch
+is left to the stock deferred consumer and still needs physical gesture validation.
 It currently retains live sessions for at most 15 seconds, then cancels back to the
-app; leaving overview open indefinitely is not supported. Reversible custom app-open
-animations, PiP/split/keyguard stress, rotation, client death during real ownership,
+app; leaving overview open indefinitely is not supported. Custom app-open/return callbacks were exercised in the Shell harness;
+PiP/split/keyguard stress, rotation and client death during real Xposed ownership,
 ARM frame-time measurements and modern libxposed loading remain outstanding. Do not
 claim iOS-equivalent animations, universal gestures or Trebuchet parity from these checks.
 

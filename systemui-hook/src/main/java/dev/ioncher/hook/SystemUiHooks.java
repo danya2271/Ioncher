@@ -52,9 +52,11 @@ final class SystemUiHooks {
         BridgeClient client = new BridgeClient(context, main, worker, "API " + Build.VERSION.SDK_INT);
         recents.captureInitialized(context, loader);
         InteractiveRecents interactive = new InteractiveRecents(context, main, client, recents);
+        HomeTransitionController windows = new HomeTransitionController(context, main, client);
+        client.windowController(windows);
         client.inputSession(interactive.input);
         client.recentsAvailable(interactive::available);
-        client.onClientDeath(interactive::clientDied);
+        client.onClientDeath(() -> { interactive.clientDied(); windows.clientDied(); });
         client.start();
         worker.post(() -> {
             try {
@@ -67,6 +69,36 @@ final class SystemUiHooks {
                 Class<?> infoType = start.getParameterTypes()[1];
                 Method getType = infoType.getMethod("getType");
                 Method getChanges = infoType.getMethod("getChanges");
+                Class<?> handlerType = Class.forName(
+                    "com.android.wm.shell.transition.Transitions$TransitionHandler", false, loader);
+                Class<?> callbackType = start.getParameterTypes()[start.getParameterCount() - 1];
+                // Resolve both lifecycle contracts BEFORE any start hook can claim ownership.
+                Method consumed = handlerType.getMethod("onTransitionConsumed", android.os.IBinder.class,
+                    boolean.class, android.view.SurfaceControl.Transaction.class);
+                Method merge = java.util.Arrays.stream(handlerType.getMethods())
+                    .filter(m -> m.getName().equals("mergeAnimation") &&
+                        m.getParameterCount() >= 5 &&
+                        m.getParameterTypes()[m.getParameterCount() - 2] == android.os.IBinder.class &&
+                        m.getParameterTypes()[m.getParameterCount() - 1] == callbackType)
+                    .findFirst().orElseThrow();
+                // Default interface methods may be inherited or overridden by the actual handler.
+                for (Class<?> owner : starts.stream().map(Method::getDeclaringClass).distinct().toList()) {
+                    Method ownConsumed = owner.getMethod(consumed.getName(), consumed.getParameterTypes());
+                    Method ownMerge = owner.getMethod(merge.getName(), merge.getParameterTypes());
+                    runtime.before(ownConsumed, (receiver, args) -> {
+                        windows.consumed((android.os.IBinder) args[0],
+                            (android.view.SurfaceControl.Transaction) args[2]);
+                        return HookRuntime.Decision.PROCEED;
+                    });
+                    runtime.before(ownMerge, (receiver, args) -> {
+                        windows.merged((android.os.IBinder) args[args.length - 2]);
+                        return HookRuntime.Decision.PROCEED;
+                    });
+                }
+                for (Method candidate : starts) runtime.before(candidate, (receiver, args) ->
+                    windows.tryStart(receiver, args) ? HookRuntime.Decision.returned(true) :
+                        HookRuntime.Decision.PROCEED);
+                windows.ready();
                 for (Method candidate : starts) runtime.afterSuccess(candidate, (receiver, args) -> {
                     try {
                         Object info = args[1];
@@ -77,7 +109,7 @@ final class SystemUiHooks {
                         // Observation cannot affect stock animation, including its exceptions.
                     }
                 });
-                Log.i("IoncherHook", "Observation installed; recents requires protocol 4 client opt-in");
+                Log.i("IoncherHook", "Window adapter installed; recents requires protocol 5 client opt-in");
             } catch (Throwable error) {
                 Log.e("IoncherHook", "Discovery failed; stock transitions retained", error);
             }

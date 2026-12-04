@@ -55,4 +55,16 @@ public class RecentsGestureTest {
         gesture.move(500, -10000, 1400);
         assertEquals(1f, gesture.progress(), 0);
     }
+    @Test public void releaseVelocityAndHorizontalOffsetRemainBoundedAndPauseDecaysVelocity() {
+        var gesture = begin();
+        gesture.move(600, 1800, 1100);
+        assertTrue(gesture.velocity() > 0);
+        assertEquals(100f / 2400, gesture.horizontal(), .0001f);
+        gesture.end(600, 1800, 1600, false);
+        assertEquals(0f, gesture.velocity(), .001f);
+        gesture = begin();
+        gesture.move(-10000, -10000, 1001);
+        assertTrue(Math.abs(gesture.velocity()) <= 8);
+        assertEquals(-1f, gesture.horizontal(), 0);
+    }
 }

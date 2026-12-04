@@ -2,11 +2,14 @@ package dev.ioncher.hook;
 
 import android.app.ActivityManager;
 import android.app.KeyguardManager;
+import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.SystemClock;
 import android.view.SurfaceControl;
 import android.animation.ValueAnimator;
 import android.util.Log;
@@ -16,11 +19,13 @@ import dev.ioncher.bridge.Protocol;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** Experimental two-task HOME transitions only. Everything else fails open. */
+/** Selected-HOME fullscreen transitions only. Unknown contracts remain with WMShell. */
 final class HomeTransitionController {
     private final Context context;
     private final Handler main;
@@ -28,195 +33,376 @@ final class HomeTransitionController {
     private final ConcurrentHashMap<IBinder, Owned> active = new ConcurrentHashMap<>();
     private final AtomicLong ids = new AtomicLong();
     private volatile boolean lifecycleHooksReady;
-    private record Candidate(SurfaceControl leash, SurfaceControl root, Rect bounds,
-                             Point offset, String app) {}
+    private Map<String, Rect> targets = Map.of();
+    private Ticket ticket;
+    private record Ticket(ComponentName component, int userId, Rect icon, long time) {}
+    private record Wallpaper(SurfaceControl leash, Point offset, int layer) {}
+    private record Candidate(SurfaceControl leash, SurfaceControl home, SurfaceControl root, Rect bounds,
+                             Point offset, String app, Rect icon, boolean opening,
+                             List<Wallpaper> wallpapers) {}
 
     HomeTransitionController(Context context, Handler main, BridgeClient client) {
-        this.context = context;
-        this.main = main;
-        this.client = client;
+        this.context = context; this.main = main; this.client = client;
     }
     void ready() { lifecycleHooksReady = true; }
+    private boolean selectedHome() {
+        var home = context.getPackageManager().resolveActivity(
+            new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0);
+        return home != null && Protocol.LAUNCHER_PACKAGE.equals(home.activityInfo.packageName);
+    }
+    private static void validateIcon(Rect icon) {
+        if (icon == null || icon.width() < 1 || icon.height() < 1 || icon.width() > 2048 ||
+            icon.height() > 2048 || icon.left < 0 || icon.top < 0 || icon.right > 16384 || icon.bottom > 16384)
+            throw new IllegalArgumentException("Invalid icon bounds");
+    }
+    synchronized boolean prepareLaunch(String component, android.os.UserHandle user, Rect icon, long time) {
+        Protocol.bounded(component, 512);
+        ComponentName name = ComponentName.unflattenFromString(component);
+        validateIcon(icon);
+        long now = SystemClock.uptimeMillis();
+        if (name == null || user == null || time < 1 || time > now || now - time > 1000)
+            throw new IllegalArgumentException("Invalid launch ticket");
+        // This adapter deliberately excludes cross-user task transitions.
+        if (!lifecycleHooksReady || !client.canAnimate() || !selectedHome() ||
+            !user.equals(android.os.Process.myUserHandle())) return false;
+        try {
+            // Resolve launcher aliases before matching task identities.
+            android.content.pm.ActivityInfo activity = context.getPackageManager().getActivityInfo(name, 0);
+            if (activity.targetActivity != null)
+                name = new ComponentName(activity.packageName, activity.targetActivity);
+            int userId = (Integer) android.os.UserHandle.class.getMethod("getIdentifier").invoke(user);
+            ticket = new Ticket(name, userId, new Rect(icon), time);
+        } catch (ReflectiveOperationException | android.content.pm.PackageManager.NameNotFoundException unavailable) {
+            return false;
+        }
+        return true;
+    }
+    synchronized void setHomeTargets(String[] components, Rect[] icons) {
+        if (components == null || icons == null || components.length != icons.length || components.length > 128)
+            throw new IllegalArgumentException("Invalid HOME targets");
+        Map<String, Rect> next = new HashMap<>();
+        for (int i = 0; i < components.length; i++) {
+            ComponentName name = ComponentName.unflattenFromString(Protocol.bounded(components[i], 512));
+            if (name == null) throw new IllegalArgumentException("Invalid component");
+            validateIcon(icons[i]);
+            next.put(name.getPackageName(), new Rect(icons[i]));
+        }
+        targets = Map.copyOf(next);
+    }
+    synchronized void clearTargets() { ticket = null; targets = Map.of(); }
+    synchronized Rect iconTarget(String app) {
+        Rect icon = targets.get(app);
+        return icon == null ? null : new Rect(icon);
+    }
+    synchronized void cancelLaunch(long time) {
+        if (ticket != null && ticket.time() == time) ticket = null;
+    }
     private final class Owned {
         final IBinder token;
         final long id;
-        final SurfaceControl leash;
-        final SurfaceControl root;
-        final SurfaceControl animationLeash;
-        final Method remove;
-        final Point offset;
-        final Rect bounds;
+        final Candidate candidate;
+        final SurfaceControl wrapper;
+        final Method remove, corners, blur;
         final Object callback;
         final Method finish;
+        final SurfaceControl.Transaction finishTransaction;
         final TransitionLease lease;
         final Runnable timeout;
+        final Executor shell;
+        private record Backdrop(SurfaceControl leash, SurfaceControl wrapper, Point offset) {}
+        final java.util.ArrayList<Backdrop> backdrops = new java.util.ArrayList<>();
+        SurfaceControl blurLayer;
         volatile boolean consumed;
-        Owned(IBinder token, long id, Candidate candidate, SurfaceControl animationLeash,
-              Method remove, Object callback, Method finish, Executor shell) {
-            this.token = token; this.id = id; this.leash = candidate.leash();
-            this.root = candidate.root(); this.animationLeash = animationLeash; this.remove = remove;
-            this.offset = candidate.offset(); this.bounds = candidate.bounds();
-            this.callback = callback; this.finish = finish;
-            lease = new TransitionLease(shell, reason -> complete());
+        boolean restored;
+        private float pendingDepth, pendingRadius;
+        private boolean frameQueued;
+        Owned(IBinder token, long id, Candidate candidate, SurfaceControl wrapper,
+              Method remove, Object callback, Method finish, SurfaceControl.Transaction finishTx,
+              Executor shell) throws ReflectiveOperationException {
+            this.token = token; this.id = id; this.candidate = candidate; this.wrapper = wrapper;
+            this.remove = remove; this.callback = callback; this.finish = finish;
+            this.finishTransaction = finishTx; this.shell = shell;
+            corners = SurfaceControl.Transaction.class.getMethod("setCornerRadius", SurfaceControl.class, float.class);
+            blur = SurfaceControl.Transaction.class.getMethod("setBackgroundBlurRadius", SurfaceControl.class, int.class);
+            lease = new TransitionLease(shell, this::complete);
             timeout = () -> lease.finish(TransitionLease.Reason.TIMEOUT);
         }
-        void complete() {
+        synchronized void frame(float depth, float radius) {
+            if (lease.isDone()) return;
+            pendingDepth = depth; pendingRadius = radius;
+            if (frameQueued) return;
+            frameQueued = true;
+            shell.execute(() -> {
+                float d, r;
+                synchronized (this) { frameQueued = false; d = pendingDepth; r = pendingRadius; }
+                if (lease.isDone()) return;
+                client.depth(backdrops.isEmpty() ? d : 0f);
+                try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
+                    if (wrapper.isValid()) corners.invoke(tx, wrapper, r);
+                    // Animate disposable parents, leaving original wallpaper geometry untouched.
+                    for (Backdrop backdrop : backdrops) if (backdrop.wrapper().isValid()) {
+                        float scale = 1f + .045f * d;
+                        tx.setScale(backdrop.wrapper(), scale, scale)
+                            .setPosition(backdrop.wrapper(),
+                                backdrop.offset().x - candidate.bounds().width() * .0225f * d,
+                                backdrop.offset().y - candidate.bounds().height() * .0225f * d);
+                    }
+                    if (blurLayer != null && blurLayer.isValid())
+                        blur.invoke(tx, blurLayer, Math.round(24 * d));
+                    tx.apply();
+                } catch (ReflectiveOperationException | RuntimeException error) {
+                    lease.finish(TransitionLease.Reason.CANCELLED);
+                }
+            });
+        }
+        void reset(SurfaceControl.Transaction tx) throws ReflectiveOperationException {
+            if (candidate.leash().isValid() && candidate.root().isValid())
+                tx.reparent(candidate.leash(), candidate.root())
+                    .setPosition(candidate.leash(), candidate.offset().x, candidate.offset().y);
+            if (wrapper.isValid()) remove.invoke(tx, wrapper);
+            for (Backdrop backdrop : backdrops) {
+                if (backdrop.leash().isValid() && candidate.root().isValid())
+                    tx.reparent(backdrop.leash(), candidate.root())
+                        .setPosition(backdrop.leash(), backdrop.offset().x, backdrop.offset().y);
+                if (backdrop.wrapper().isValid()) remove.invoke(tx, backdrop.wrapper());
+            }
+            if (blurLayer != null && blurLayer.isValid()) remove.invoke(tx, blurLayer);
+        }
+        void restoreInto(SurfaceControl.Transaction target) throws ReflectiveOperationException {
+            if (restored) return;
+            try (SurfaceControl.Transaction cleanup = new SurfaceControl.Transaction()) {
+                reset(cleanup);
+                if (target == null) cleanup.apply();
+                else {
+                    // Merge consumes operations, without applying/closing Shell's transaction.
+                    // Preserve Android's final parent/position after our temporary reset.
+                    cleanup.merge(target);
+                    target.merge(cleanup);
+                }
+            }
+            restored = true;
+        }
+        void complete(TransitionLease.Reason reason) {
             active.remove(token, this);
             main.removeCallbacks(timeout);
             client.cancel(id);
-            try (SurfaceControl.Transaction reset = new SurfaceControl.Transaction()) {
-                if (leash.isValid() && root.isValid()) reset.reparent(leash, root)
-                    .setPosition(leash, offset.x, offset.y);
-                if (animationLeash.isValid()) remove.invoke(reset, animationLeash);
-                reset.apply();
+            client.depth(0f);
+            try {
+                if (!restored) restoreInto(consumed ? null : finishTransaction);
             } catch (ReflectiveOperationException | RuntimeException error) {
                 Log.w("IoncherHook", "Surface restore failed; finishing transition", error);
             } finally {
-                animationLeash.release();
-                // WMShell applies its finishTransaction. Never apply or close that transaction here.
+                Log.i("IoncherHook", "Window transition completed; opening=" + candidate.opening() +
+                    ", reason=" + reason);
                 if (!consumed) {
-                    try { finish.invoke(callback, new Object[]{null}); }
-                    catch (ReflectiveOperationException error) {
-                        Log.e("IoncherHook", "Shell completion failed", error);
-                    }
+                    try { finish.invoke(callback, new Object[finish.getParameterCount()]); }
+                    catch (ReflectiveOperationException error) { Log.e("IoncherHook", "Shell completion failed", error); }
                 }
+                wrapper.release();
+                for (Backdrop backdrop : backdrops) backdrop.wrapper().release();
+                if (blurLayer != null) blurLayer.release();
             }
         }
     }
     boolean tryStart(Object handler, Object[] args) {
         if (!lifecycleHooksReady || !active.isEmpty() || !client.canAnimate() ||
             !ValueAnimator.areAnimatorsEnabled()) return false;
-        KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
-        if (keyguard == null || keyguard.isKeyguardLocked()) return false;
         Owned owned = null;
         SurfaceControl wrapper = null;
         boolean claimed = false;
         try {
-            Object info = args[1];
-            if (info == null) return false;
-            Candidate candidate = candidate(info);
+            KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
+            if (keyguard == null || keyguard.isKeyguardLocked() || !selectedHome()) return false;
+            Candidate candidate = candidate(args[1]);
             if (candidate == null || active.containsKey((IBinder) args[0])) return false;
             Executor shell = (Executor) field(handler, "mMainExecutor");
             Class<?> finishType = Class.forName(
-                "com.android.wm.shell.transition.Transitions$TransitionFinishCallback",
-                false, handler.getClass().getClassLoader());
+                "com.android.wm.shell.transition.Transitions$TransitionFinishCallback", false,
+                handler.getClass().getClassLoader());
             Method finish = java.util.Arrays.stream(finishType.getMethods())
-                .filter(m -> m.getName().equals("onTransitionFinished") && m.getParameterCount() == 1)
+                .filter(m -> m.getName().equals("onTransitionFinished") &&
+                    (m.getParameterCount() == 1 || m.getParameterCount() == 2) &&
+                    java.util.Arrays.stream(m.getParameterTypes()).noneMatch(Class::isPrimitive))
                 .findFirst().orElseThrow();
             Object callback = args[args.length - 1];
             if (!finishType.isInstance(callback)) return false;
             SurfaceControl.Transaction start = (SurfaceControl.Transaction) args[args.length - 3];
-            // Validate private cleanup API before creating a layer or claiming a transition.
+            SurfaceControl.Transaction finishTx = (SurfaceControl.Transaction) args[args.length - 2];
             Method remove = SurfaceControl.Transaction.class.getMethod("remove", SurfaceControl.class);
             Class<?> builderType = Class.forName("android.view.SurfaceControl$Builder");
             Object builder = builderType.getConstructor().newInstance();
-            builderType.getMethod("setName", String.class).invoke(builder, "Ioncher HOME animation");
+            builderType.getMethod("setName", String.class).invoke(builder, "Ioncher window animation");
             builderType.getMethod("setParent", SurfaceControl.class).invoke(builder, candidate.root());
             builderType.getMethod("setContainerLayer").invoke(builder);
             wrapper = (SurfaceControl) builderType.getMethod("build").invoke(builder);
+            // Always enqueue completion, even if called on Shell's main looper during admission.
             Executor deferredShell = command -> {
                 if (!main.post(() -> shell.execute(command)))
                     throw new java.util.concurrent.RejectedExecutionException("Main looper unavailable");
             };
             owned = new Owned((IBinder) args[0], ids.incrementAndGet(), candidate, wrapper,
-                remove, callback, finish, deferredShell);
+                remove, callback, finish, finishTx, deferredShell);
             Owned session = owned;
             ITransitionFinish completion = new ITransitionFinish.Stub() {
+                @Override public void frame(long id, float depth, float radius) {
+                    client.authenticateLauncher();
+                    if (!Float.isFinite(depth) || depth < 0 || depth > 1 ||
+                        !Float.isFinite(radius) || radius < 0 || radius > 16384)
+                        throw new IllegalArgumentException("Invalid frame");
+                    if (id == session.id) session.frame(depth, radius);
+                }
                 @Override public void finish(long id) {
                     client.authenticateLauncher();
                     if (id == session.id) session.lease.finish(TransitionLease.Reason.FINISHED);
                 }
             };
-            // Install all recovery paths before mutating a surface or publishing it.
-            if (active.putIfAbsent(owned.token, owned) != null) {
-                discard(wrapper, remove);
-                return false;
-            }
-            if (!main.postDelayed(owned.timeout, 800)) {
-                active.remove(owned.token, owned);
-                discard(wrapper, remove);
-                return false;
+            if (active.putIfAbsent(owned.token, owned) != null) { discard(wrapper, remove); return false; }
+            if (!main.postDelayed(owned.timeout, 900)) {
+                active.remove(owned.token, owned); discard(wrapper, remove); return false;
             }
             claimed = true;
             start.reparent(candidate.leash(), wrapper).setPosition(candidate.leash(), 0, 0)
+                .setAlpha(candidate.leash(), 1f).setVisibility(candidate.leash(), true)
+                .setAlpha(candidate.home(), 1f).setVisibility(candidate.home(), true)
+                .setScale(candidate.leash(), 1f, 1f)
                 .setPosition(wrapper, candidate.bounds().left, candidate.bounds().top)
-                .setLayer(wrapper, 10).setVisibility(wrapper, true);
+                .setLayer(wrapper, 100).setVisibility(wrapper, true);
+            for (Wallpaper wallpaper : candidate.wallpapers()) {
+                SurfaceControl backdrop = buildLayer(candidate.root(), "Ioncher wallpaper motion", false);
+                owned.backdrops.add(new Owned.Backdrop(wallpaper.leash(), backdrop, wallpaper.offset()));
+                start.reparent(wallpaper.leash(), backdrop).setPosition(wallpaper.leash(), 0, 0)
+                    .setPosition(backdrop, wallpaper.offset().x, wallpaper.offset().y)
+                    .setLayer(backdrop, wallpaper.layer()).setVisibility(backdrop, true);
+            }
+            if (!owned.backdrops.isEmpty()) {
+                owned.blurLayer = buildLayer(candidate.root(), "Ioncher wallpaper blur", true);
+                start.setLayer(owned.blurLayer, 0)
+                    .setCrop(owned.blurLayer, candidate.bounds()).setAlpha(owned.blurLayer, 1f)
+                    .setVisibility(owned.blurLayer, true);
+            }
+            if (candidate.opening()) {
+                Rect bounds = candidate.bounds(), icon = candidate.icon();
+                float scale = Math.max((float) icon.width() / bounds.width(), (float) icon.height() / bounds.height());
+                int w = Math.round(icon.width() / scale), h = Math.round(icon.height() / scale);
+                int x = (bounds.width() - w) / 2, y = (bounds.height() - h) / 2;
+                start.setScale(wrapper, scale, scale)
+                    .setCrop(wrapper, new Rect(x, y, x + w, y + h))
+                    .setPosition(wrapper, icon.left - x * scale, icon.top - y * scale);
+                owned.corners.invoke(start, wrapper, Math.min(w, h) * .22f);
+            }
             start.apply();
-            if (!client.animate(owned.id, wrapper, candidate.bounds(), candidate.app(),
-                completion, () -> !session.lease.isDone()))
+            if (!client.animate(owned.id, wrapper, candidate.bounds(), candidate.icon(), candidate.app(),
+                candidate.opening(), completion, () -> !session.lease.isDone()))
                 owned.lease.finish(TransitionLease.Reason.CLIENT_DIED);
+            Log.i("IoncherHook", "Window transition owned; opening=" + candidate.opening());
             return true;
         } catch (Throwable error) {
-            Log.w("IoncherHook", "Experimental HOME adapter failed", error);
-            if (claimed && owned != null) {
-                owned.lease.finish(TransitionLease.Reason.CANCELLED);
-                return true;
-            }
+            Log.w("IoncherHook", "Window adapter unavailable; stock retained unless already claimed", error);
+            if (claimed && owned != null) { owned.lease.finish(TransitionLease.Reason.CANCELLED); return true; }
             if (wrapper != null) {
-                try {
-                    discard(wrapper, SurfaceControl.Transaction.class.getMethod("remove", SurfaceControl.class));
-                } catch (ReflectiveOperationException cleanup) { wrapper.release(); }
+                try { discard(wrapper, SurfaceControl.Transaction.class.getMethod("remove", SurfaceControl.class)); }
+                catch (ReflectiveOperationException cleanup) { wrapper.release(); }
             }
             return false;
         }
     }
-    void clientDied() {
-        for (Owned session : active.values()) session.lease.finish(TransitionLease.Reason.CLIENT_DIED);
-    }
-    void merged(IBinder target) {
-        Owned session = active.get(target);
-        if (session != null) session.lease.finish(TransitionLease.Reason.CANCELLED);
-    }
-    void consumed(IBinder token) {
-        Owned session = active.get(token);
-        if (session != null) {
-            session.consumed = true;
-            session.lease.finish(TransitionLease.Reason.CONSUMED);
+    void clientDied() { for (Owned s : active.values()) s.lease.finish(TransitionLease.Reason.CLIENT_DIED); }
+    void merged(IBinder target) { Owned s = active.get(target); if (s != null) s.lease.finish(TransitionLease.Reason.CANCELLED); }
+    void consumed(IBinder token, SurfaceControl.Transaction finish) {
+        Owned s = active.get(token);
+        if (s != null) {
+            s.consumed = true;
+            // Called on Shell's executor before the original callback can release info surfaces.
+            try { s.restoreInto(finish); }
+            catch (ReflectiveOperationException | RuntimeException error) {
+                Log.w("IoncherHook", "Consumed transition restore failed", error);
+            }
+            s.lease.finish(TransitionLease.Reason.CONSUMED);
         }
     }
-    private Candidate candidate(Object info) throws Exception {
+    private synchronized Candidate candidate(Object info) throws Exception {
+        if (info == null) return null;
         int type = (Integer) call(info, "getType");
-        if ((type != 2 && type != 3 && type != 4) || (Integer) call(info, "getFlags") != 0 ||
+        if (type < 1 || type > 4 || (Integer) call(info, "getFlags") != 0 ||
             (Integer) call(info, "getRootCount") != 1) return null;
         List<?> changes = (List<?>) call(info, "getChanges");
-        if (changes.size() != 2) return null;
+        if (changes.size() < 2 || changes.size() > 64) return null;
         Object root = info.getClass().getMethod("getRoot", int.class).invoke(info, 0);
         if ((Integer) call(root, "getDisplayId") != 0) return null;
         Point rootOffset = (Point) call(root, "getOffset");
         if (rootOffset.x != 0 || rootOffset.y != 0) return null;
         Object home = null, app = null;
+        List<Wallpaper> wallpapers = new java.util.ArrayList<>();
+        Method independent = info.getClass().getMethod("isIndependent", changes.get(0).getClass(), info.getClass());
         for (Object change : changes) {
-            if (call(change, "getParent") != null) return null;
-            // Allow only wallpaper-show / fills-task metadata. Reject all unknown feature flags.
             int flags = (Integer) call(change, "getFlags");
-            if ((flags & ~(1 | (1 << 10) | (1 << 20))) != 0) return null;
             if (!call(change, "getStartRotation").equals(call(change, "getEndRotation"))) return null;
+            if ((flags & 2) != 0) {
+                if (call(change, "getTaskInfo") != null || call(change, "getParent") != null) return null;
+                SurfaceControl wallpaper = (SurfaceControl) call(change, "getLeash");
+                Rect bounds = (Rect) call(change, "getStartAbsBounds");
+                int mode = (Integer) call(change, "getMode");
+                int index = changes.indexOf(change);
+                int layer = (mode == 1 || mode == 3) ? -1 - index : -changes.size() - 1 - index;
+                if (wallpaper.isValid()) wallpapers.add(new Wallpaper(wallpaper,
+                    new Point(bounds.left, bounds.top), layer));
+                continue;
+            }
+            if (!(Boolean) independent.invoke(null, change, info)) continue;
+            if (call(change, "getParent") != null) return null;
+            if ((flags & ~(1 | (1 << 10) | (1 << 20))) != 0) return null;
             ActivityManager.RunningTaskInfo task = (ActivityManager.RunningTaskInfo) call(change, "getTaskInfo");
-            if (task == null) return null;
-            Object configuration = task.getClass().getField("configuration").get(task);
-            Object window = configuration.getClass().getField("windowConfiguration").get(configuration);
+            if (task == null || task.baseActivity == null) return null;
+            Object window = field(field(task, "configuration"), "windowConfiguration");
             if ((Integer) call(window, "getWindowingMode") != 1) return null;
-            int mode = (Integer) call(change, "getMode");
-            if (task.baseActivity != null && task.baseActivity.getPackageName().equals(Protocol.LAUNCHER_PACKAGE)
-                && (mode == 1 || mode == 3)) {
+            int activityType = (Integer) call(window, "getActivityType");
+            if (activityType == 2 && Protocol.LAUNCHER_PACKAGE.equals(task.baseActivity.getPackageName())) {
                 if (home != null) return null;
                 home = change;
-            } else if ((mode == 2 || mode == 4) && task.baseActivity != null) {
-                if (app != null || (Integer) call(window, "getActivityType") != 1) return null;
+            } else if (activityType == 1) {
+                if (app != null) return null;
                 app = change;
             } else return null;
         }
         if (home == null || app == null) return null;
-        Rect bounds = new Rect((Rect) call(app, "getStartAbsBounds"));
-        Point offset = new Point((Point) call(app, "getEndRelOffset"));
-        if (bounds.width() < 1 || bounds.height() < 1 || bounds.width() > 16384 ||
-            bounds.height() > 16384 || offset.x != bounds.left || offset.y != bounds.top) return null;
-        SurfaceControl leash = (SurfaceControl) call(app, "getLeash");
-        if (!leash.isValid()) return null;
+        int appMode = (Integer) call(app, "getMode"), homeMode = (Integer) call(home, "getMode");
+        boolean opening = appMode == 1 || appMode == 3;
+        if (opening ? homeMode != 2 && homeMode != 4 :
+            (appMode != 2 && appMode != 4) || (homeMode != 1 && homeMode != 3)) return null;
+        Rect bounds = new Rect((Rect) call(app, opening ? "getEndAbsBounds" : "getStartAbsBounds"));
+        if (bounds.width() < 1 || bounds.height() < 1 || bounds.width() > 16384 || bounds.height() > 16384) return null;
         ActivityManager.RunningTaskInfo task = (ActivityManager.RunningTaskInfo) call(app, "getTaskInfo");
+        int owner = (Integer) android.os.UserHandle.class.getMethod("getIdentifier")
+            .invoke(android.os.Process.myUserHandle());
+        if ((Integer) field(task, "userId") != owner) return null;
+        ComponentName component = task.topActivity != null ? task.topActivity : task.baseActivity;
+        Rect icon;
+        if (opening) {
+            Ticket pending = ticket;
+            if (pending == null || SystemClock.uptimeMillis() - pending.time() > 1500 ||
+                // A reused task can report its root activity while the new activity is being
+                // collected. The authenticated, one-use ticket still binds package and user.
+                !pending.component().getPackageName().equals(component.getPackageName()) ||
+                pending.userId() != (Integer) field(task, "userId")) return null;
+            icon = pending.icon();
+            ticket = null;
+        } else icon = targets.get(component.getPackageName());
+        if (icon == null || !bounds.contains(icon)) return null;
+        SurfaceControl leash = (SurfaceControl) call(app, "getLeash");
         SurfaceControl rootLeash = (SurfaceControl) call(root, "getLeash");
-        if (!rootLeash.isValid()) return null;
-        return new Candidate(leash, rootLeash, bounds, offset, task.baseActivity.getPackageName());
+        if (!leash.isValid() || !rootLeash.isValid()) return null;
+        return new Candidate(leash, (SurfaceControl) call(home, "getLeash"), rootLeash,
+            bounds, new Point(bounds.left, bounds.top),
+            component.getPackageName(), new Rect(icon), opening, List.copyOf(wallpapers));
+    }
+    private static SurfaceControl buildLayer(SurfaceControl parent, String name, boolean effect)
+            throws ReflectiveOperationException {
+        Class<?> type = Class.forName("android.view.SurfaceControl$Builder");
+        Object builder = type.getConstructor().newInstance();
+        type.getMethod("setName", String.class).invoke(builder, name);
+        type.getMethod("setParent", SurfaceControl.class).invoke(builder, parent);
+        type.getMethod(effect ? "setEffectLayer" : "setContainerLayer").invoke(builder);
+        return (SurfaceControl) type.getMethod("build").invoke(builder);
     }
     private static void discard(SurfaceControl wrapper, Method remove) {
         try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
@@ -229,10 +415,9 @@ final class HomeTransitionController {
         return object.getClass().getMethod(method).invoke(object);
     }
     private static Object field(Object object, String name) throws Exception {
-        Class<?> type = object.getClass();
-        while (type != null) {
-            try { Field field = type.getDeclaredField(name); field.setAccessible(true); return field.get(object); }
-            catch (NoSuchFieldException absent) { type = type.getSuperclass(); }
+        for (Class<?> type = object.getClass(); type != null; type = type.getSuperclass()) {
+            try { Field f = type.getDeclaredField(name); f.setAccessible(true); return f.get(object); }
+            catch (NoSuchFieldException absent) { /* Try parent. */ }
         }
         throw new NoSuchFieldException(name);
     }

@@ -47,6 +47,31 @@ public class SurfaceGeometryTest {
                 pose.getCropBottom() - pose.getCropTop(), .002f);
         }
     }
+    @Test public void draggingBeyondOverviewThresholdKeepsMovingAndTracksHorizontalFinger() {
+        var track = new SurfaceTrack(source);
+        var a = track.dragFollowing(card, .65f, 0f);
+        var b = track.dragFollowing(card, .8f, 0f);
+        assertTrue("Surface stopped following finger above .65", b.getWidth() < a.getWidth());
+        var c = track.dragFollowing(card, .8f, .1f);
+        assertEquals(source.getHeight() * .035f, c.getLeft() - b.getLeft(), .002f);
+        assertEquals(b.getWidth(), c.getWidth(), .002f);
+        track.beginSettlement();
+        assertRect(c, track.settle(source, 0f, false));
+        assertRect(source, track.settle(source, 1f, false));
+    }
+    @Test public void openingAndClosingShareTheSameScreenSpaceGeometry() {
+        for (int i = 0; i <= 100; i++) {
+            float p = i / 100f;
+            MotionRect opening = SurfaceGeometry.INSTANCE.between(icon, source, p, false);
+            MotionRect closing = SurfaceGeometry.INSTANCE.between(source, icon, 1f - p, false);
+            assertRect(opening, closing);
+            SurfacePose pose = SurfaceGeometry.INSTANCE.fit(source.getWidth(), source.getHeight(), opening);
+            assertEquals(opening.getTop(), pose.getY() + pose.getCropTop() * pose.getScale(), .002f);
+        }
+        SurfacePose full = SurfaceGeometry.INSTANCE.fit(source.getWidth(), source.getHeight(), source);
+        assertEquals(1f, full.getScale(), 0f);
+        assertEquals(96f, full.getY(), 0f);
+    }
     private static void assertRect(MotionRect expected, MotionRect actual) {
         assertEquals(expected.getLeft(), actual.getLeft(), .001f);
         assertEquals(expected.getTop(), actual.getTop(), .001f);

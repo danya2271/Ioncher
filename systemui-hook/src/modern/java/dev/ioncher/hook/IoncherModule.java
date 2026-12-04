@@ -2,10 +2,18 @@ package dev.ioncher.hook;
 
 import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Method;
+import java.lang.reflect.Constructor;
 
 /** Entry point only packaged in the modern libxposed API 101 flavor. */
 public final class IoncherModule extends XposedModule {
     private final SystemUiHooks hooks = new SystemUiHooks(new HookRuntime() {
+        @Override public void beforeConstructor(Constructor<?> constructor, Before callback) {
+            hook(constructor).intercept(chain -> {
+                Object[] args = chain.getArgs().toArray();
+                callback.invoke(null, args);
+                return chain.proceed(args);
+            });
+        }
         @Override public void before(Method method, Before callback) {
             hook(method).intercept(chain -> {
                 Object[] args = chain.getArgs().toArray();

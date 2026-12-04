@@ -41,7 +41,32 @@ final class BridgeClient implements ServiceConnection {
     private boolean started;
     private IBinder.DeathRecipient death;
     private IQuickstepInput input;
+    private volatile HomeTransitionController windows;
+    private final WallpaperDepth wallpaperDepth;
+    void depth(float value) { wallpaperDepth.frame(value); }
+    void windowController(HomeTransitionController controller) { windows = controller; }
+    android.graphics.Rect iconTarget(String app) {
+        HomeTransitionController controller = windows;
+        return controller == null ? null : controller.iconTarget(app);
+    }
     private final ISystemUiSession session = new ISystemUiSession.Stub() {
+        @Override public boolean prepareLaunch(String component, android.os.UserHandle user,
+                                               android.graphics.Rect icon, long uptime) {
+            authenticateLauncher();
+            HomeTransitionController controller = windows;
+            return controller != null && controller.prepareLaunch(component, user, icon, uptime);
+        }
+        @Override public void setHomeTargets(String[] components, android.graphics.Rect[] icons) {
+            authenticateLauncher();
+            HomeTransitionController controller = windows;
+            if (controller != null) controller.setHomeTargets(components, icons);
+        }
+        @Override public void cancelLaunch(long uptime) {
+            authenticateLauncher();
+            if (uptime < 1) throw new IllegalArgumentException("Invalid launch time");
+            HomeTransitionController controller = windows;
+            if (controller != null) controller.cancelLaunch(uptime);
+        }
         @Override public void setObservationEnabled(boolean value) {
             int uid = android.os.Binder.getCallingUid();
             try {
@@ -58,6 +83,7 @@ final class BridgeClient implements ServiceConnection {
         this.main = main;
         this.worker = worker;
         this.adapter = adapter;
+        this.wallpaperDepth = new WallpaperDepth(context, main);
     }
     void start() {
         main.post(() -> {
@@ -126,11 +152,11 @@ final class BridgeClient implements ServiceConnection {
             } catch (RemoteException | RuntimeException error) { onDeath.run(); }
         });
     }
-    void recentsProgress(long id, float progress, int destination) {
+    void recentsProgress(long id, float progress, int destination, float velocity, float horizontal) {
         worker.post(() -> {
             try {
                 ILauncherAnimation target = animation;
-                if (target != null) target.gestureProgress(id, progress, destination);
+                if (target != null) target.gestureProgress(id, progress, destination, velocity, horizontal);
             } catch (RemoteException | RuntimeException error) { onDeath.run(); }
         });
     }
@@ -151,12 +177,13 @@ final class BridgeClient implements ServiceConnection {
         });
     }
     boolean animate(long id, android.view.SurfaceControl leash, android.graphics.Rect bounds,
-                    String app, ITransitionFinish completion, java.util.function.BooleanSupplier alive) {
+                    android.graphics.Rect icon, String app, boolean opening,
+                    ITransitionFinish completion, java.util.function.BooleanSupplier alive) {
         ILauncherAnimation target = animation;
         if (!canAnimate() || target == null) return false;
         // Parcel in the worker. At most one narrow HOME transition is allowed at a time.
         return worker.post(() -> {
-            try { if (alive.getAsBoolean()) target.animateHome(id, leash, bounds, app, completion); }
+            try { if (alive.getAsBoolean()) target.animateWindow(id, leash, bounds, icon, app, opening, completion); }
             catch (RemoteException | RuntimeException error) { onDeath.run(); }
         });
     }
@@ -239,6 +266,9 @@ final class BridgeClient implements ServiceConnection {
         if (old != null && death != null) old.asBinder().unlinkToDeath(death, 0);
         death = null;
         onDeath.run();
+        depth(0f);
+        HomeTransitionController controller = windows;
+        if (controller != null) controller.clearTargets();
     }
     @Override public void onServiceDisconnected(ComponentName name) { disconnect(); }
     @Override public void onNullBinding(ComponentName name) {

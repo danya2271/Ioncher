@@ -16,6 +16,7 @@ MODERN_APK = ROOT / "systemui-hook/build/outputs/apk/modern/debug/systemui-hook-
 OTHER_ARTIFACTS = {
     "systemui-hook-modern.apk": MODERN_APK,
     "launcher-androidTest.apk": ROOT / "launcher/build/outputs/apk/androidTest/debug/launcher-debug-androidTest.apk",
+    "systemui-hook-androidTest.apk": ROOT / "systemui-hook/build/outputs/apk/androidTest/legacy/debug/systemui-hook-legacy-debug-androidTest.apk",
     "bridge-api.aar": ROOT / "bridge-api/build/outputs/aar/bridge-api-debug.aar",
 }
 

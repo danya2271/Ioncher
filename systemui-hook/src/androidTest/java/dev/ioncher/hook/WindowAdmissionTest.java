@@ -1,0 +1,68 @@
+package dev.ioncher.hook;
+
+import android.graphics.Rect;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Process;
+import android.os.SystemClock;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.lang.reflect.Field;
+import java.util.Map;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import static org.junit.Assert.*;
+
+@RunWith(AndroidJUnit4.class)
+public class WindowAdmissionTest {
+    private HomeTransitionController controller() {
+        var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        var main = new Handler(Looper.getMainLooper());
+        return new HomeTransitionController(context, main,
+            new BridgeClient(context, main, main, "test (not connected)"));
+    }
+    @Test public void noClientOrLifecycleNeverClaimsOrMutatesArguments() {
+        var controller = controller();
+        Object[] args = {new Object(), new Object()};
+        Object[] original = args.clone();
+        assertFalse(controller.tryStart(null, args));
+        controller.ready();
+        assertFalse(controller.tryStart(null, args));
+        assertArrayEquals(original, args);
+        assertFalse(controller.prepareLaunch("dev.example/dev.example.Main",
+            Process.myUserHandle(), new Rect(10, 20, 110, 120), SystemClock.uptimeMillis()));
+    }
+    @Test public void launchRejectsMalformedStaleAndUnboundedInputs() {
+        var controller = controller();
+        long now = SystemClock.uptimeMillis();
+        assertThrows(IllegalArgumentException.class, () -> controller.prepareLaunch(
+            "invalid", Process.myUserHandle(), new Rect(10, 20, 110, 120), now));
+        assertThrows(IllegalArgumentException.class, () -> controller.prepareLaunch(
+            "dev.example/.Main", Process.myUserHandle(), new Rect(), now));
+        assertThrows(IllegalArgumentException.class, () -> controller.prepareLaunch(
+            "dev.example/.Main", Process.myUserHandle(), new Rect(-1, 0, 100, 100), now));
+        assertThrows(IllegalArgumentException.class, () -> controller.prepareLaunch(
+            "dev.example/.Main", Process.myUserHandle(), new Rect(0, 0, 100, 100), now - 2000));
+        assertThrows(IllegalArgumentException.class, () -> controller.prepareLaunch(
+            "dev.example/.Main", null, new Rect(0, 0, 100, 100), now));
+    }
+    @Test public void targetsAreBoundedCopiedAndReplacedAtomically() throws Exception {
+        var controller = controller();
+        Rect input = new Rect(10, 20, 110, 120);
+        controller.setHomeTargets(new String[]{"dev.example/.Main"}, new Rect[]{input});
+        input.offset(1000, 1000);
+        Field field = HomeTransitionController.class.getDeclaredField("targets");
+        field.setAccessible(true);
+        Map<?, ?> targets = (Map<?, ?>) field.get(controller);
+        assertEquals(new Rect(10, 20, 110, 120), targets.get("dev.example"));
+        assertThrows(IllegalArgumentException.class, () -> controller.setHomeTargets(
+            new String[]{"dev.example/.Main"}, new Rect[]{new Rect()}));
+        assertSame(targets, field.get(controller));
+        assertThrows(IllegalArgumentException.class, () ->
+            controller.setHomeTargets(new String[129], new Rect[129]));
+        assertThrows(IllegalArgumentException.class, () ->
+            controller.setHomeTargets(new String[0], new Rect[1]));
+        controller.clearTargets();
+        assertTrue(((Map<?, ?>) field.get(controller)).isEmpty());
+    }
+}

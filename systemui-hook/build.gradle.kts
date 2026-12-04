@@ -8,8 +8,9 @@ android {
         applicationId = "dev.ioncher.hook"
         minSdk = 34
         targetSdk = 37
-        versionCode = 7
-        versionName = "0.1.5-dev"
+        versionCode = 9
+        versionName = "0.1.7-dev"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     compileOptions {
@@ -28,4 +29,6 @@ dependencies {
     "legacyCompileOnly"("de.robv.android.xposed:api:82")
     "modernCompileOnly"("io.github.libxposed:api:101.0.1")
     implementation("org.luckypray:dexkit:2.3.1")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }

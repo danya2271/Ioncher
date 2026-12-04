@@ -2,7 +2,7 @@ package dev.ioncher.bridge;
 
 /** Single-pointer gesture policy. Coordinates are pixels, times are monotonic milliseconds. */
 public final class RecentsGesture {
-    private float startX, startY, previousY, displacement, velocity;
+    private float startX, startY, previousY, displacement, horizontal, velocity;
     private long previousTime, lastMotion;
     private float height, slop;
     private boolean down, dragging;
@@ -13,12 +13,13 @@ public final class RecentsGesture {
         startX = x; startY = previousY = y;
         previousTime = lastMotion = time;
         height = displayHeight; slop = touchSlop;
-        displacement = velocity = 0;
+        displacement = horizontal = velocity = 0;
         down = true; dragging = false;
     }
     public void move(float x, float y, long time) {
         if (!down || !Float.isFinite(x) || !Float.isFinite(y) || time < previousTime) return;
         displacement = startY - y;
+        horizontal = (x - startX) / height;
         long dt = time - previousTime;
         if (dt > 0) {
             float sample = (previousY - y) * 1000f / dt / height;
@@ -34,6 +35,9 @@ public final class RecentsGesture {
         return Math.max(0f, Math.min(1f, (displacement - slop) / (height * .55f)));
     }
     public boolean shouldCapture() { return down && dragging; }
+    /** Progress units/second; zero after a real pause, bounded across input stalls. */
+    public float velocity() { return Math.max(-8f, Math.min(8f, velocity / .55f)); }
+    public float horizontal() { return Math.max(-1f, Math.min(1f, horizontal)); }
     public int end(float x, float y, long time, boolean cancelled) {
         if (!down) return Protocol.GESTURE_CANCEL;
         move(x, y, time);

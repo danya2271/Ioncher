@@ -1,6 +1,7 @@
 package dev.ioncher.hook;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Constructor;
 
 /** Small boundary between legacy Xposed callbacks and the modern interceptor API. */
 interface HookRuntime {
@@ -15,5 +16,6 @@ interface HookRuntime {
         void invoke(Object receiver, Object[] args);
     }
     void before(Method method, Before callback);
+    void beforeConstructor(Constructor<?> constructor, Before callback);
     void afterSuccess(Method method, After callback);
 }

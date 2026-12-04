@@ -8,7 +8,7 @@ for arg in "$@"; do
     case "$arg" in
         --device-tests) device_tests=true ;;
         -h|--help)
-            printf 'Usage: ./build.sh [--device-tests]\n\nBuild both Xposed adapters, launcher, test APK, bridge AAR and KernelSU ZIP.\nRuns native/JVM tests, lint and packaging checks.\n--device-tests also runs launcher tests on the connected Android 14+ device.\nUse ANDROID_SERIAL when multiple devices are connected.\n'
+            printf 'Usage: ./build.sh [--device-tests]\n\nBuild both Xposed adapters, launcher, test APKs, bridge AAR and KernelSU ZIP.\nRuns native/JVM tests, lint and packaging checks.\n--device-tests installs with -r and runs launcher/hook tests without uninstalling HOME.\nUse ANDROID_SERIAL when multiple devices are connected.\n'
             exit 0 ;;
         *) printf 'Unknown argument: %s\nUse ./build.sh --help\n' "$arg" >&2; exit 2 ;;
     esac
@@ -71,14 +71,20 @@ printf '\n== %s ==\n' "$stage"
 tasks=(
     :launcher:assembleDebug :launcher:assembleDebugAndroidTest
     :systemui-hook:assembleLegacyDebug :systemui-hook:assembleModernDebug
+    :systemui-hook:assembleLegacyDebugAndroidTest
     :bridge-api:assembleDebug
     :launcher:testDebugUnitTest :bridge-api:testDebugUnitTest
     :systemui-hook:testLegacyDebugUnitTest :systemui-hook:testModernDebugUnitTest
     :launcher:lintDebug :bridge-api:lintDebug
     :systemui-hook:lintLegacyDebug :systemui-hook:lintModernDebug
 )
-if "$device_tests"; then tasks+=(:launcher:connectedDebugAndroidTest); fi
 ./gradlew "${tasks[@]}" --console=plain
+
+if "$device_tests"; then
+    stage='Android device tests (preserve installed HOME and workspace)'
+    printf '\n== %s ==\n' "$stage"
+    python3 tools/run_device_tests.py --adb "$sdk/platform-tools/adb"
+fi
 
 stage='KernelSU packaging and artifact verification'
 printf '\n== %s ==\n' "$stage"

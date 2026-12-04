@@ -3,6 +3,8 @@ package dev.ioncher.launcher
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
+import android.app.ActivityOptions
+import android.app.WallpaperManager
 import android.app.role.RoleManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
@@ -27,6 +29,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.MotionEvent
+import android.view.DragEvent
 import android.animation.ValueAnimator
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
@@ -46,6 +49,8 @@ import dev.ioncher.launcher.ui.WorkspacePager
 import dev.ioncher.launcher.ui.WorkspaceGrid
 import dev.ioncher.launcher.ui.RecentsPanel
 import dev.ioncher.launcher.motion.RecentsAnimation
+import dev.ioncher.launcher.ui.ReturningIconView
+import dev.ioncher.launcher.model.WorkspacePlacement
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -64,6 +69,8 @@ class HomeActivity : Activity() {
     private lateinit var dock: LinearLayout
     private lateinit var spring: NativeSpring
     private lateinit var recentsPanel: RecentsPanel
+    private lateinit var returningIcon: ReturningIconView
+    private lateinit var dropMarker: View
     private lateinit var widgetHost: AppWidgetHost
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -72,6 +79,26 @@ class HomeActivity : Activity() {
     private var drawerOpen = false
     private var pendingWidget = -1
     private val iconViews = LinkedHashMap<String, MutableList<View>>()
+    private var launchGeneration = 0
+    private var wallpaperPage = .5f
+    private var visualDepth = 0f
+    private val stableIconBounds = LinkedHashMap<String, Rect>()
+    private var draggedApp: AppEntry? = null
+    private var temporaryDragPage = false
+    private var dragOriginPage = 0
+    private var lastDragPageTime = 0L
+    private var lastWallpaperPage = Float.NaN
+    private var workspaceBlur = -1
+    @Volatile private var publishedSession: android.os.IBinder? = null
+    private val publishTargets = object : Runnable {
+        override fun run() {
+            if (isDestroyed) return
+            val bridge = BridgeState.systemUi
+            if (bridge != null && bridge.asBinder() != publishedSession &&
+                HomeSurfaceAnimator.foreground) publishHomeTargets()
+            main.postDelayed(this, 500)
+        }
+    }
     private val back = OnBackInvokedCallback {
         if (!::recentsPanel.isInitialized || !recentsPanel.closeOverview()) closeDrawer()
     }
@@ -105,6 +132,15 @@ class HomeActivity : Activity() {
         recentsPanel = RecentsPanel(this)
         root.addView(recentsPanel, FrameLayout.LayoutParams(-1, -1))
         RecentsAnimation.host = recentsPanel
+        returningIcon = ReturningIconView(this)
+        root.addView(returningIcon, FrameLayout.LayoutParams(-1, -1))
+        dropMarker = View(this).apply {
+            background = rounded(0x38FFFFFF, 20)
+            visibility = View.GONE
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        root.addView(dropMarker, FrameLayout.LayoutParams(dp(72), dp(88)))
+        root.setOnDragListener { _, event -> workspaceDrag(event) }
         setContentView(root)
         root.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
@@ -148,14 +184,19 @@ class HomeActivity : Activity() {
             OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
         renderDesktop()
         HomeSurfaceAnimator.target = { packageName ->
-            val view = iconViews[packageName]?.lastOrNull { it.isShown && it.getGlobalVisibleRect(Rect()) }
-            if (view != null && view.isShown && !drawerOpen) {
-                val xy = IntArray(2)
-                view.getLocationOnScreen(xy)
-                Rect(xy[0], xy[1], xy[0] + view.width, xy[1] + view.height)
-            } else null
+            stableIconBounds[packageName]?.let(::Rect)
         }
         RecentsAnimation.iconTarget = HomeSurfaceAnimator.target
+        HomeSurfaceAnimator.environment = ::animateEnvironment
+        RecentsAnimation.environment = ::animateEnvironment
+        val iconFrame: (String, Rect?, Float) -> Unit = { app, bounds, opacity ->
+            returningIcon.frame(app, apps.firstOrNull {
+                it.component.packageName == app && it.user == android.os.Process.myUserHandle()
+            }?.icon, bounds, opacity)
+        }
+        HomeSurfaceAnimator.iconFrame = iconFrame
+        RecentsAnimation.iconFrame = iconFrame
+        main.post(publishTargets)
         reload()
     }
     override fun onStart() {
@@ -165,6 +206,8 @@ class HomeActivity : Activity() {
     override fun onResume() {
         super.onResume()
         HomeSurfaceAnimator.foreground = true
+        if (!HomeSurfaceAnimator.active && !RecentsAnimation.active) animateEnvironment(0f)
+        root.post { publishHomeTargets() }
     }
     override fun onPause() {
         HomeSurfaceAnimator.foreground = false
@@ -181,6 +224,12 @@ class HomeActivity : Activity() {
         onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back)
         spring.close()
         HomeSurfaceAnimator.target = null
+        HomeSurfaceAnimator.environment = null
+        RecentsAnimation.environment = null
+        HomeSurfaceAnimator.iconFrame = null
+        RecentsAnimation.iconFrame = null
+        main.removeCallbacks(publishTargets)
+        launchGeneration++
         RecentsAnimation.host = null
         RecentsAnimation.iconTarget = null
         executor.shutdownNow()
@@ -194,7 +243,10 @@ class HomeActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         closeDrawer(immediate = true)
-        if (!intent.hasExtra("ioncher_recents_session") && ::pager.isInitialized) pager.setPage(0)
+        // A return from an app must keep its icon on the same page throughout settlement.
+        // Repeated HOME while already on the desktop may return to the first page.
+        if (HomeSurfaceAnimator.foreground && !intent.hasExtra("ioncher_recents_session") &&
+            ::pager.isInitialized) pager.setPage(0)
     }
     private fun reload() {
         if (isDestroyed) return
@@ -320,7 +372,8 @@ class HomeActivity : Activity() {
         pageNavigation.removeAllViews()
         dock.removeAllViews()
         val entries = store.home.filter { key ->
-            if (key.startsWith("folder:")) key in store.folders
+            if (key == WorkspacePlacement.EMPTY) true
+            else if (key.startsWith("folder:")) key in store.folders
             else key !in store.hidden && apps.any { it.key == key }
         }
         val widgets = widgetHost.appWidgetIds.any { it != pendingWidget }
@@ -342,7 +395,8 @@ class HomeActivity : Activity() {
                 setOnLongClickListener { settings(); true }
             }
             for (key in entries.drop(page * store.pageSize).take(store.pageSize)) {
-                if (key.startsWith("folder:")) grid.addView(folderTile(key))
+                if (key == WorkspacePlacement.EMPTY) grid.addView(Space(this))
+                else if (key.startsWith("folder:")) grid.addView(folderTile(key))
                 else apps.find { it.key == key }?.let { grid.addView(appTile(it, trackIcon = true)) }
             }
             pager.addView(grid, FrameLayout.LayoutParams(-1, -1))
@@ -368,6 +422,14 @@ class HomeActivity : Activity() {
                 dot.background = rounded(if (index == page) Color.WHITE else 0x66FFFFFF, 4)
                 (dot.parent as View).isSelected = index == page
             }
+            root.post { publishHomeTargets() }
+        }
+        pager.onPagePositionChanged = { position ->
+            wallpaperPage = if (pager.childCount > 1)
+                (position / (pager.childCount - 1)).coerceIn(0f, 1f) else .5f
+            updateWallpaper()
+            if (kotlin.math.abs(position - pager.currentPage) < .001f)
+                root.post { publishHomeTargets() }
         }
         pager.setPage(store.page, animate = false)
         store.dock.take(4).forEach { key ->
@@ -375,6 +437,7 @@ class HomeActivity : Activity() {
                 dock.addView(appTile(it, compact = true, trackIcon = true), LinearLayout.LayoutParams(0, dp(64), 1f))
             }
         }
+        root.post { publishHomeTargets() }
     }
     private fun renderDrawer() {
         if (!::drawerGrid.isInitialized) return
@@ -383,22 +446,23 @@ class HomeActivity : Activity() {
         val query = search.text.toString().trim()
         val matches = apps.filter { it.key !in store.hidden && it.label.contains(query, ignoreCase = true) }
         drawerEmpty.visibility = if (matches.isEmpty()) View.VISIBLE else View.GONE
-        matches.forEach { addTile(drawerGrid, appTile(it, onLight = true), store.columns) }
+        matches.forEach { addTile(drawerGrid, appTile(it, onLight = true, libraryDrag = true), store.columns) }
         completeGrid(drawerGrid)
     }
     private fun appTile(app: AppEntry, compact: Boolean = false, trackIcon: Boolean = false,
-                        onLight: Boolean = false): View {
+                        onLight: Boolean = false, libraryDrag: Boolean = false): View {
         val tile = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(2), dp(if (compact) 2 else 6), dp(2), dp(3))
             isFocusable = true
             contentDescription = app.label + if (app.work) ", рабочий профиль" else ""
-            setOnClickListener { launch(app) }
             setOnLongClickListener { appMenu(app); true }
             background = touchBackground(Color.TRANSPARENT, 18)
         }
         val icon = AppIconView(this, app.icon, app.work)
+        if (libraryDrag) tile.setOnLongClickListener { beginWorkspaceDrag(app, icon) }
+        tile.setOnClickListener { launch(app, icon) }
         if (trackIcon && app.user == android.os.Process.myUserHandle())
             iconViews.getOrPut(app.component.packageName) { mutableListOf() }.add(icon)
         val size = if (store.columns >= 6) 42 else if (store.columns == 5) 50 else 58
@@ -458,7 +522,11 @@ class HomeActivity : Activity() {
                 val grid = GridLayout(this@HomeActivity).apply { columnCount = 3 }
                 entries.forEach { app ->
                     val tile = appTile(app, onLight = true)
-                    tile.setOnClickListener { dialog.dismiss(); launch(app) }
+                    tile.setOnClickListener {
+                        val bounds = visibleIcon((tile as LinearLayout).getChildAt(0))
+                        dialog.dismiss()
+                        launch(app, sourceBounds = bounds)
+                    }
                     addTile(grid, tile, 3)
                 }
                 completeGrid(grid)
@@ -495,12 +563,187 @@ class HomeActivity : Activity() {
         while (grid.childCount % grid.columnCount != 0)
             addTile(grid, Space(this), grid.columnCount)
     }
-    private fun launch(app: AppEntry) {
-        closeDrawer()
-        try {
-            repository.launcherApps.startMainActivity(app.component, app.user, null, null)
+    private fun beginWorkspaceDrag(app: AppEntry, icon: View): Boolean {
+        icon.animate().cancel()
+        icon.scaleX = 1f; icon.scaleY = 1f
+        draggedApp = app
+        dragOriginPage = pager.currentPage
+        val started = icon.startDragAndDrop(android.content.ClipData.newPlainText("Приложение", app.key),
+            View.DragShadowBuilder(icon), app.key, 0)
+        if (!started) { draggedApp = null; return false }
+        icon.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        closeDrawer(immediate = true)
+        // An extra page allows dropping a new icon even when every existing page is full.
+        pager.addView(WorkspaceGrid(this, store.columns, store.rows).apply {
+            setPadding(dp(16), dp(4), dp(16), dp(8))
+        }, FrameLayout.LayoutParams(-1, -1))
+        temporaryDragPage = true
+        pager.setPage(dragOriginPage, animate = false)
+        return true
+    }
+    private fun dragCell(x: Float, y: Float): Pair<WorkspaceGrid, Int>? {
+        val grid = pager.getChildAt(pager.currentPage) as? WorkspaceGrid ?: return null
+        val rootOrigin = IntArray(2); root.getLocationOnScreen(rootOrigin)
+        val gridOrigin = IntArray(2); grid.getLocationOnScreen(gridOrigin)
+        val localX = x + rootOrigin[0] - gridOrigin[0]
+        val localY = y + rootOrigin[1] - gridOrigin[1]
+        if (localX < 0 || localY < 0 || localX >= grid.width || localY >= grid.height) return null
+        return grid to grid.cellAt(localX, localY)
+    }
+    private fun workspaceDrag(event: DragEvent): Boolean {
+        val app = draggedApp ?: return false
+        if (event.localState != app.key) return false
+        when (event.action) {
+            DragEvent.ACTION_DRAG_STARTED -> return true
+            DragEvent.ACTION_DRAG_LOCATION -> {
+                val now = android.os.SystemClock.uptimeMillis()
+                if (now - lastDragPageTime > 650) {
+                    val next = when {
+                        event.x < dp(28) -> pager.currentPage - 1
+                        event.x > root.width - dp(28) -> pager.currentPage + 1
+                        else -> pager.currentPage
+                    }.coerceIn(0, pager.childCount - 1)
+                    if (next != pager.currentPage) {
+                        lastDragPageTime = now
+                        pager.setPage(next)
+                    }
+                }
+                val cell = dragCell(event.x, event.y)
+                dropMarker.visibility = if (cell == null) View.GONE else View.VISIBLE
+                cell?.let { (grid, index) ->
+                    val bounds = grid.cellBounds(index)
+                    val origin = IntArray(2); grid.getLocationOnScreen(origin)
+                    val rootOrigin = IntArray(2); root.getLocationOnScreen(rootOrigin)
+                    dropMarker.layoutParams = FrameLayout.LayoutParams(bounds.width(), bounds.height())
+                    dropMarker.translationX = (origin[0] - rootOrigin[0] + bounds.left).toFloat()
+                    dropMarker.translationY = (origin[1] - rootOrigin[1] + bounds.top).toFloat()
+                }
+            }
+            DragEvent.ACTION_DROP -> {
+                val (_, cell) = dragCell(event.x, event.y) ?: return false
+                val widgetPages = if (widgetHost.appWidgetIds.any { it != pendingWidget }) 1 else 0
+                val page = (pager.currentPage - widgetPages).coerceAtLeast(0)
+                val visible = store.home.filter { key ->
+                    key == WorkspacePlacement.EMPTY ||
+                        (key.startsWith("folder:") && key in store.folders) ||
+                        (key !in store.hidden && apps.any { it.key == key })
+                }
+                store.home = WorkspacePlacement.place(visible, app.key, page * store.pageSize + cell)
+                    .toMutableList()
+                store.hidden.remove(app.key)
+                store.page = pager.currentPage
+                store.save()
+                return true
+            }
+            DragEvent.ACTION_DRAG_ENDED -> {
+                dropMarker.visibility = View.GONE
+                draggedApp = null
+                if (!event.result) store.page = dragOriginPage
+                if (temporaryDragPage) {
+                    temporaryDragPage = false
+                    renderDesktop()
+                    renderDrawer()
+                }
+            }
         }
-        catch (_: RuntimeException) { toast("Приложение недоступно или профиль заблокирован") }
+        return true
+    }
+    private fun visibleIcon(view: View?): Rect? = view?.let {
+        val bounds = Rect()
+        if (it.isShown && it.getGlobalVisibleRect(bounds) && !bounds.isEmpty) bounds else null
+    }
+    private fun publishHomeTargets() {
+        if (isDestroyed || !::root.isInitialized) return
+        if (!HomeSurfaceAnimator.foreground || visualDepth > .001f ||
+            HomeSurfaceAnimator.active || RecentsAnimation.active || draggedApp != null) return
+        if (drawerOpen) return
+        val targets = apps.asSequence().filter { it.user == android.os.Process.myUserHandle() }
+            .mapNotNull { app ->
+                val bounds = iconViews[app.component.packageName]?.asReversed()
+                    ?.firstNotNullOfOrNull(::visibleIcon)
+                if (bounds != null) app.component.flattenToString() to bounds else null
+            }.take(128).toList()
+        stableIconBounds.clear()
+        targets.forEach { (component, bounds) ->
+            android.content.ComponentName.unflattenFromString(component)?.let {
+                stableIconBounds[it.packageName] = Rect(bounds)
+            }
+        }
+        val bridge = BridgeState.systemUi ?: return
+        publishedSession = bridge.asBinder()
+        executor.execute {
+            runCatching { bridge.setHomeTargets(targets.map { it.first }.toTypedArray(),
+                targets.map { it.second }.toTypedArray()) }
+                .onFailure { publishedSession = null }
+        }
+    }
+    private fun updateWallpaper() {
+        val token = root.windowToken ?: return
+        if (wallpaperPage == lastWallpaperPage) return
+        runCatching {
+            val manager = getSystemService(WallpaperManager::class.java)
+            manager.setWallpaperOffsetSteps(if (pager.childCount > 1) 1f / (pager.childCount - 1) else 1f, 1f)
+            // Only paging changes offsets. App depth is a centered surface zoom in SystemUI.
+            manager.setWallpaperOffsets(token, wallpaperPage, .5f)
+            lastWallpaperPage = wallpaperPage
+        }
+    }
+    private fun animateEnvironment(depth: Float) {
+        visualDepth = depth.coerceIn(0f, 1f)
+        desktop.scaleX = 1f - visualDepth * .075f
+        desktop.scaleY = desktop.scaleX
+        if (!drawerOpen) desktop.alpha = 1f - visualDepth * .18f
+        val renderBlur = (dp(10) * visualDepth).toInt()
+        if (renderBlur != workspaceBlur) {
+            workspaceBlur = renderBlur
+            desktop.setRenderEffect(if (renderBlur > 0)
+                android.graphics.RenderEffect.createBlurEffect(renderBlur.toFloat(),
+                    renderBlur.toFloat(), android.graphics.Shader.TileMode.CLAMP) else null)
+        }
+        // Public API; the compositor may disable wallpaper blur on this device.
+        val blur = if (getSystemService(WindowManager::class.java).isCrossWindowBlurEnabled)
+            ((dp(24) * visualDepth / 4f).toInt() * 4) else 0
+        val attributes = window.attributes
+        if (blur > 0) attributes.flags = attributes.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        else attributes.flags = attributes.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+        if (attributes.blurBehindRadius != blur) {
+            attributes.setBlurBehindRadius(blur)
+            window.attributes = attributes
+        }
+    }
+    private fun launch(app: AppEntry, icon: View? = null, sourceBounds: Rect? = visibleIcon(icon)) {
+        val bounds = sourceBounds?.let(::Rect)
+        closeDrawer()
+        val bridge = BridgeState.systemUi
+        val token = ++launchGeneration
+        val start = {
+            if (!isDestroyed && token == launchGeneration) try {
+                val options = bounds?.let {
+                    val xy = IntArray(2); root.getLocationOnScreen(xy)
+                    ActivityOptions.makeScaleUpAnimation(root, it.left - xy[0], it.top - xy[1],
+                        it.width(), it.height()).toBundle()
+                }
+                repository.launcherApps.startMainActivity(app.component, app.user, bounds, options)
+            } catch (_: RuntimeException) { toast("Приложение недоступно или профиль заблокирован") }
+        }
+        if (bridge == null || bounds == null) { start(); return }
+        // Binder admission completes before launching. A deadline preserves ordinary HOME if
+        // SystemUI stops answering; never block the UI looper on privileged IPC.
+        val requestTime = android.os.SystemClock.uptimeMillis()
+        val launched = java.util.concurrent.atomic.AtomicBoolean()
+        val dispatch = Runnable { if (launched.compareAndSet(false, true)) start() }
+        val deadline = Runnable {
+            if (launched.compareAndSet(false, true)) {
+                start()
+                executor.execute { runCatching { bridge.cancelLaunch(requestTime) } }
+            }
+        }
+        main.postDelayed(deadline, 120)
+        executor.execute {
+            if (!launched.get()) runCatching { bridge.prepareLaunch(app.component.flattenToString(),
+                app.user, bounds, requestTime) }
+            main.post(dispatch)
+        }
     }
     private fun appMenu(app: AppEntry) {
         val shortcuts = runCatching {
@@ -641,7 +884,7 @@ class HomeActivity : Activity() {
         }
         val system = group("СИСТЕМА И АНИМАЦИИ")
         val interactive = getSharedPreferences("workspace", MODE_PRIVATE)
-            .getBoolean("interactive_recents_v4", false)
+            .getBoolean("interactive_recents_v5", true)
         row(system, "Системные жесты и недавние", if (interactive) "Ioncher · эксперимент" else "Штатные Android",
             "spark", BLUE) {
             AlertDialog.Builder(this).setTitle("Системные жесты")
@@ -651,7 +894,7 @@ class HomeActivity : Activity() {
                     "Режим проходит проверку на устройствах.")
                 .setPositiveButton(if (interactive) "Выключить" else "Включить") { _, _ ->
                     getSharedPreferences("workspace", MODE_PRIVATE).edit()
-                        .putBoolean("interactive_recents_v4", !interactive).apply()
+                        .putBoolean("interactive_recents_v5", !interactive).apply()
                 }.setNegativeButton("Отмена", null).show()
         }
         row(system, "Мост SystemUI", "Состояние подключения", "info", BLUE) {

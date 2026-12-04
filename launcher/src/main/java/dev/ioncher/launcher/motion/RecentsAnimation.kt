@@ -23,6 +23,9 @@ class RecentsAnimation : Closeable {
     companion object {
         @Volatile var host: Host? = null
         var iconTarget: ((String) -> Rect?)? = null
+        var environment: ((Float) -> Unit)? = null
+        var iconFrame: ((String, Rect?, Float) -> Unit)? = null
+        @Volatile var active = false
     }
     private data class Task(val id: Int, val app: String, val leash: SurfaceControl,
                             val bounds: Rect)
@@ -30,28 +33,38 @@ class RecentsAnimation : Closeable {
     private var id = 0L
     private var session: IRecentsSession? = null
     private val tasks = mutableListOf<Task>()
-    private var spring: NativeSpring? = null
+    private var motion: FrameMotion? = null
     private var transaction: SurfaceControl.Transaction? = null
     private var destination = Protocol.GESTURE_DRAG
     private var renderedProgress = 0f
     private var settlementProgress = 0f
     private var settlementStart = 0f
     private val geometry = mutableMapOf<Int, SurfaceTrack>()
+    private val homeTargets = mutableMapOf<Int, Rect>()
+    private var settleDepth = 0f
+    private var panelProgress = 0f
+    private var panelStart = 0f
+    private var selectedTask: Int? = null
     private var finishing = false
     private var inputDown = 0L
     private var inputTime = 0L
     private val choreographer = Choreographer.getInstance()
-    private var pendingGesture: Pair<Float, Int>? = null
+    private data class Gesture(val progress: Float, val destination: Int, val velocity: Float, val horizontal: Float)
+    private var pendingGesture: Gesture? = null
+    private var horizontal = 0f
     private var gestureFrameQueued = false
     private val gestureFrame = Choreographer.FrameCallback {
         gestureFrameQueued = false
         val next = pendingGesture
         pendingGesture = null
         if (next != null && session != null) {
-            if (next.second == Protocol.GESTURE_DRAG) {
-                destination = Protocol.GESTURE_DRAG
-                spring?.snap(next.first)
-            } else settle(next.second)
+            if (destination == Protocol.GESTURE_DRAG) {
+                horizontal = next.horizontal
+                // Present the final drag sample before starting settlement; terminal samples
+                // can replace the last MOVE in the same Choreographer frame.
+                frame(next.progress)
+            }
+            if (next.destination != Protocol.GESTURE_DRAG) settle(next.destination, next.velocity)
         }
     }
     fun start(sessionId: Long, input: Array<Bundle>, commands: IRecentsSession) {
@@ -59,10 +72,13 @@ class RecentsAnimation : Closeable {
             closeCurrent(true)
             id = sessionId
             session = commands
+            active = true
             destination = Protocol.GESTURE_DRAG
             renderedProgress = 0f
             settlementProgress = 0f
             finishing = false
+            horizontal = 0f
+            selectedTask = null
             for (task in input) {
                 val leash = task.getParcelable("leash", SurfaceControl::class.java) ?: continue
                 val bounds = task.getParcelable("bounds", Rect::class.java)
@@ -72,8 +88,19 @@ class RecentsAnimation : Closeable {
             }
             val ui = host
             if (ui == null || tasks.isEmpty()) { closeCurrent(true); return@post }
+            // Capture destinations before scaling/blurring the workspace. Re-measuring icons
+            // inside frame() would move the destination along with the animated desktop.
+            tasks.forEach { task ->
+                input.firstOrNull { it.getInt("taskId") == task.id }
+                    ?.getParcelable("icon", Rect::class.java)?.let { homeTargets[task.id] = Rect(it) }
+                    ?: iconTarget?.invoke(task.app)?.let { homeTargets[task.id] = Rect(it) }
+            }
             ui.show(input.toList(), { selected ->
-                runCatching { session?.launchTask(id, selected) }
+                // Animate the live selected window back to fullscreen before Shell commits focus.
+                if (tasks.any { it.id == selected }) {
+                    selectedTask = selected
+                    settle(Protocol.GESTURE_CANCEL)
+                }
             }, {
                 settle(Protocol.GESTURE_HOME)
             })
@@ -83,71 +110,102 @@ class RecentsAnimation : Closeable {
                     renderedProgress else settlementProgress)
             }
             transaction = SurfaceControl.Transaction()
-            spring = NativeSpring(::frame)
-            spring?.snap(0f)
+            motion = FrameMotion(::frame)
+            frame(0f)
         }
     }
-    fun progress(sessionId: Long, value: Float, target: Int) {
+    fun progress(sessionId: Long, value: Float, target: Int, velocity: Float, offsetX: Float) {
         main.post {
             if (sessionId != id || session == null) return@post
-            pendingGesture = value.coerceIn(0f, 1f) to target
+            pendingGesture = Gesture(value.coerceIn(0f, 1f), target, velocity, offsetX)
             if (!gestureFrameQueued) {
                 gestureFrameQueued = true
                 choreographer.postFrameCallback(gestureFrame)
             }
         }
     }
-    private fun settle(target: Int) {
+    private fun settle(target: Int, velocity: Float = 0f) {
         if (target == destination) return
         // Freeze the actual displayed geometry before changing the trajectory.
         // Reinterpreting drag progress as home progress jumps at finger-up.
         geometry.values.forEach { it.beginSettlement() }
         settlementStart = renderedProgress
+        settleDepth = renderedProgress
+        panelStart = panelProgress
         destination = target
-        spring?.snap(0f)
-        spring?.animateTo(1f)
+        val endProgress = if (target == Protocol.GESTURE_CANCEL) 0f else 1f
+        val remaining = kotlin.math.abs(endProgress - settlementStart).coerceAtLeast(.15f)
+        val directedVelocity = if (target == Protocol.GESTURE_CANCEL) -velocity else velocity
+        val duration = if (target == Protocol.GESTURE_HOME) 380L else 340L
+        val speed = (directedVelocity * duration / 1000f / remaining).coerceIn(0f, 3f)
+        motion?.start(duration) { time ->
+            // At rest use a strong ease-out; moving releases preserve their initial speed.
+            if (speed > .05f) MotionTiming.settle(time, speed) else MotionTiming.emphasized(time)
+        }
     }
     private fun frame(raw: Float) {
         val p = raw.coerceIn(0f, 1f)
         settlementProgress = p
         val dragging = destination == Protocol.GESTURE_DRAG
-        val overviewEnd = if (destination == Protocol.GESTURE_RECENTS) .65f else 0f
-        renderedProgress = if (dragging) p else settlementStart + (overviewEnd - settlementStart) * p
+        val overviewEnd = if (destination == Protocol.GESTURE_RECENTS) 1f else 0f
+        renderedProgress = if (dragging) p else settleDepth + (overviewEnd - settleDepth) * p
         val ui = host ?: run { closeCurrent(true); return }
-        ui.progress(renderedProgress)
+        panelProgress = if (dragging) p else panelStart +
+            ((if (destination == Protocol.GESTURE_RECENTS) 1f else 0f) - panelStart) * p
+        ui.progress(panelProgress)
+        environment?.invoke(renderedProgress.coerceIn(0f, 1f))
         val tx = transaction ?: return
         try {
+            var cornerRadius = 0f
             for (task in tasks) {
                 if (!task.leash.isValid) continue
-                val card = ui.cardBounds(task.id) ?: Rect(
-                    (task.bounds.width() * .16f).toInt(), (task.bounds.height() * .17f).toInt(),
-                    (task.bounds.width() * .84f).toInt(), (task.bounds.height() * .83f).toInt())
-                val icon = iconTarget?.invoke(task.app) ?: Rect(
-                    task.bounds.centerX() - 24, task.bounds.bottom - 120,
-                    task.bounds.centerX() + 24, task.bounds.bottom - 72)
+                val card = ui.cardBounds(task.id) ?: task.bounds
+                val icon = homeTargets[task.id]
+                // An app absent from the visible workspace has no icon destination. Keep the
+                // window's aspect ratio and close toward the gesture origin instead of a fake icon.
+                val fallbackWidth = task.bounds.width() * .16f
+                val fallbackHeight = task.bounds.height() * .16f
+                val centerX = task.bounds.centerX() + horizontal * task.bounds.height() * .35f
+                val bottom = task.bounds.bottom.toFloat()
+                val home = icon?.motionRect() ?: MotionRect(centerX - fallbackWidth / 2,
+                    bottom - fallbackHeight, centerX + fallbackWidth / 2, bottom)
                 val track = geometry[task.id] ?: continue
-                val frame = if (dragging) track.drag(card.motionRect(), p / .65f) else {
+                val frame = if (dragging) track.dragFollowing(card.motionRect(), p, horizontal) else {
                     val end = when (destination) {
-                        Protocol.GESTURE_HOME -> icon
-                        Protocol.GESTURE_CANCEL -> task.bounds
-                        else -> card
+                        Protocol.GESTURE_HOME -> home
+                        Protocol.GESTURE_CANCEL -> task.bounds.motionRect()
+                        else -> card.motionRect()
                     }
-                    track.settle(end.motionRect(), p, destination == Protocol.GESTURE_HOME)
+                    track.settle(end, p, false)
                 }
                 val pose = SurfaceGeometry.fit(task.bounds.width().toFloat(), task.bounds.height().toFloat(), frame)
+                val visualRadius = if (destination == Protocol.GESTURE_HOME)
+                    minOf(frame.width, frame.height) * (.045f + .175f * p) else
+                    minOf(frame.width, frame.height) * .045f * renderedProgress.coerceIn(0f, 1f)
+                cornerRadius = maxOf(cornerRadius, visualRadius / pose.scale)
                 tx.setScale(task.leash, pose.scale, pose.scale)
                     .setPosition(task.leash, pose.x - task.bounds.left, pose.y - task.bounds.top)
                     .setAlpha(task.leash, if (destination == Protocol.GESTURE_HOME)
-                        1f - ((p - .85f) / .15f).coerceIn(0f, 1f) else 1f)
+                        1f - MotionTiming.reveal(p, .72f, 1f) else 1f)
                     .setCrop(task.leash, pose.cropRect())
+                if (destination == Protocol.GESTURE_HOME && icon != null)
+                    iconFrame?.invoke(task.app, Rect(frame.left.toInt(), frame.top.toInt(),
+                        frame.right.toInt(), frame.bottom.toInt()), MotionTiming.reveal(p, .62f, .96f))
             }
             tx.apply()
+            session?.frame(id, renderedProgress.coerceIn(0f, 1f), cornerRadius.coerceIn(0f, 4096f))
             if (!finishing && raw == 1f &&
                 (destination == Protocol.GESTURE_HOME || destination == Protocol.GESTURE_CANCEL)) {
                 finishing = true
-                runCatching { session?.finish(id, destination == Protocol.GESTURE_HOME) }
+                runCatching {
+                    val selected = selectedTask
+                    if (selected != null && selected != tasks.firstOrNull()?.id)
+                        session?.launchTask(id, selected)
+                    else session?.finish(id, destination == Protocol.GESTURE_HOME)
+                }
             }
         } catch (_: RuntimeException) { closeCurrent(true) }
+        catch (_: android.os.RemoteException) { closeCurrent(true) }
     }
     fun ended(sessionId: Long) { main.post { if (sessionId == id) closeCurrent(false) } }
     fun overviewInput(sessionId: Long, action: Int, x: Float, y: Float, down: Long, time: Long) {
@@ -173,12 +231,15 @@ class RecentsAnimation : Closeable {
         pendingGesture = null
         gestureFrameQueued = false
         choreographer.removeFrameCallback(gestureFrame)
-        spring?.close(); spring = null
+        motion?.close(); motion = null
         transaction?.close(); transaction = null
-        tasks.forEach { it.leash.release() }; tasks.clear()
+        tasks.forEach { iconFrame?.invoke(it.app, null, 0f); it.leash.release() }; tasks.clear()
         geometry.clear()
+        homeTargets.clear()
         host?.setOnGeometryChanged(null)
         host?.hide()
+        environment?.invoke(0f)
+        active = false
     }
     override fun close() { main.post { closeCurrent(true) } }
 }

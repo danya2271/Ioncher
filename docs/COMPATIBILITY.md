@@ -1,10 +1,10 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-02. Version 0.1.5-dev: minimum SDK 34, target/compile SDK 37.
+Updated: 2026-12-04. Version 0.1.7-dev: minimum SDK 34, target/compile SDK 37.
 
 | Target | Build target | Physical device | System swipe-to-home |
 |---|---|---|---|
-| Android 14 / API 34 | minimum supported | NE2213 legacy adapter failed input arbitration; 0.1.5 emulator tests | input relay and Shell HOME tested with scripted real-UID events; new physical swipe unverified |
+| Android 14 / API 34 | minimum supported | NE2213 older monitor failed; 0.1.7 emulator tests | icon window transitions and scripted recents relay tested; physical LSPosed gesture unverified |
 | Android 15 / API 35 | supported SDK range | not tested | relay implemented; runtime unverified |
 | Android 16 / API 36 | supported SDK range | earlier revision emulator tested; no physical device | relay implemented; current runtime unverified |
 | Android 17 / API 37 | compile target | not tested | relay implemented; runtime unverified |
@@ -25,17 +25,25 @@ Scope is now SystemUI **and** `com.android.launcher3`; existing LSPosed installa
 must add the second package and restart both processes. The configured recents package
 must be a system app with MONITOR_INPUT. It need not share the `android` platform
 certificate: AOSP Launcher3 uses its own system certificate. OEM recents packages,
-other Quickstep layouts, landscape/secondary displays, quick switch and trackpads are
-not supported by the new relay. Unknown contracts leave stock handling enabled.
-Autonomous HOME interception is disabled. The opt-in `interactive_recents_v4` setting
-uses protocol 4 and is off by default, ignoring earlier broken experiment flags.
+other Quickstep layouts, landscape/secondary displays and trackpads are
+not supported by the new relay. Horizontal quick switch is left to stock after direction
+lock; both directions are covered by hook-fixture tests, not physical gesture QA. Unknown contracts leave stock handling enabled.
+Protocol 5 is incompatible with protocol 4; update both APKs and reload injected processes.
+The new `interactive_recents_v5` setting defaults on, can be disabled, and ignores older
+experiment flags. Ordinary HOME remains functional without the bridge. The default Shell
+adapter now owns eligible icon launch/return transitions with bounded tickets, selected-HOME
+validation, death/timeout recovery and merge/consume cleanup. It excludes unsupported flags,
+keyguard, multiwindow/rotation and cross-user launches. Android 15–17 runtime is unverified.
+Wallpaper parallax, workspace RenderEffect, disposable wallpaper zoom and compositor blur
+are implemented. Visual quality, live wallpaper behavior, OEM blur availability and physical
+frame times remain unverified; an emulator's blur-support property is not pixel validation.
 Physical Android 14 testing of 0.1.4 and the initial 0.1.5 monitor-based attempt
 FAILED: InputDispatcher showed `[Gesture Monitor] swipe-up` cancelling Ioncher's
 competing input monitor before its MOVE/UP delivery. A published target consequently
 ended with input-cancel or the watchdog. Successful stock HOME returns were not credited.
 The replacement uses Quickstep's own input consumer/monitor. SystemUI authenticates
-its UID and arms completion, Binder death and a timeout before admission. No stock
-Recents request is launched for an admitted DOWN; SystemUI starts the single Shell
+its UID and arms completion, Binder death and a timeout before admission. Stock sees DOWN in deferred mode; horizontal input stays stock. No stock
+Recents request is launched for an admitted vertical stream; SystemUI starts the single Shell
 session. The original Quickstep implementation handles gestures refused at admission.
 The new relay is tested with scripted input from the actual Launcher3 UID and real
 Android 14 Shell; it has not been injected via LSPosed on the user's phone. Method-signature
@@ -57,7 +65,7 @@ This is a functional foundation, not full Trebuchet parity.
 | HOME role / app launching | yes | broader OEM validation |
 | App drawer / local search | yes | indexing shortcuts |
 | Launcher-local upward library swipe | yes; 1:1 travel, slop/cancel regression tests | cold-launch input timing still needs hardware QA |
-| Full-width swipe pages, dock, folders | yes; adaptive 2–6 rows | drag/reorder, folder renaming |
+| Full-width pages, dock, folders | library long-press drag/drop with saved cell and edge paging; adaptive rows | general desktop reorder, folder renaming |
 | Adaptive/badged icons | yes | icon packs, themed icons |
 | Widget picker / binding / configuration | yes | resize handles, drag layout |
 | Work profiles | LauncherApps enumeration | profile pause/resume UI |
@@ -66,10 +74,28 @@ This is a functional foundation, not full Trebuchet parity.
 | Accessibility | native views/labels | TalkBack/device QA |
 | Notification dots | no | user-approved notification listener |
 | Custom recents / quick switch | experimental live-target cards | full history, dismissal, complete device validation |
-| Interactive home gesture | experimental opt-in adapter | single-monitor relay implemented; physical LSPosed input unverified |
+| Interactive home gesture | experimental switchable adapter | single-monitor relay implemented; physical LSPosed input unverified |
 | Predictive back | platform default | custom back integration |
 | Private Space | no | dedicated SDK 35+ locked-profile UX |
 
 Never treat an Android version number as a sufficient compatibility fingerprint.
 Hook discovery cache must include ROM build and APK identity and validate signatures
 again on each process start. No ambiguous DexKit candidates are accepted.
+
+## 0.1.7 motion and placement revision
+
+App launches no longer add depth to wallpaper X/Y offsets. Wallpaper zoom is requested
+from a window owned by SystemUI's own WindowSession, with private access confined to
+the hook. Temporary wallpaper parents remain a fallback. The ROM/wallpaper can restrict
+zoom/blur; compositor visual quality still needs physical tests.
+
+Window opening/closing now runs on a separate Choreographer looper (420/380 ms) with an
+emphasized Bézier curve. Recents finger travel remains input-controlled; release uses
+a finite velocity-aware curve and zero terminal speed. Cards share pre-layout geometry
+and aspect ratio. SystemUI includes cached icon bounds in recents bundles, so a hidden
+HOME cannot make the target disappear. Return crossfades app content into icon artwork.
+
+Library long-press drag/drop, the chosen cell, avoiding duplicates and persistence across
+Activity recreation were exercised with real injected touch events on Android 14 x86_64.
+The normal launcher and native spring still operate without a bridge. Drag/drop across
+work-profile boundaries, multiwindow and OEM launchers remain unverified.

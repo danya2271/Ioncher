@@ -6,10 +6,18 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 import java.lang.reflect.Method;
+import java.lang.reflect.Constructor;
 
 /** Legacy callbacks work on LSPosed 1.9.2 without modern libxposed classes. */
 public final class LegacyIoncherModule implements IXposedHookLoadPackage {
     private final SystemUiHooks hooks = new SystemUiHooks(new HookRuntime() {
+        @Override public void beforeConstructor(Constructor<?> constructor, Before callback) {
+            XposedBridge.hookMethod(constructor, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam param) {
+                    callback.invoke(null, param.args);
+                }
+            });
+        }
         @Override public void before(Method method, Before callback) {
             XposedBridge.hookMethod(method, new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam param) {

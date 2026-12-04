@@ -14,6 +14,7 @@ import kotlin.math.sign
 /** Finger tracking and interruptible settling share one position and one velocity. */
 class WorkspacePager(context: Context) : FrameLayout(context) {
     var onPageChanged: (Int) -> Unit = {}
+    var onPagePositionChanged: (Float) -> Unit = {}
     var onViewportChanged: (Int, Int) -> Unit = { _, _ -> }
     var currentPage = 0
         private set
@@ -44,6 +45,7 @@ class WorkspacePager(context: Context) : FrameLayout(context) {
         if (animate) spring.animateTo(currentPage.toFloat()) else spring.snap(currentPage.toFloat())
     }
     private fun arrange() {
+        onPagePositionChanged(position)
         for (i in 0 until childCount) {
             val page = getChildAt(i)
             page.translationX = (i - position) * width

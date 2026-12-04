@@ -48,6 +48,10 @@ def inspect_apk(apk, tools, entry=None, modern=False):
             require(archive.read(marker).decode().strip() == entry, f"Wrong entry point: {apk}")
             require(other not in names, f"Mixed legacy/modern entry points: {apk}")
             dex = b"".join(archive.read(name) for name in names if re.fullmatch(r"classes\d*\.dex", name))
+            require(b"Lcom/android/quickstep/inputconsumers/OtherActivityInputConsumer;" not in dex,
+                    f"Quickstep test fixture leaked into production APK: {apk}")
+            require(b"Ldev/ioncher/hook/QuickstepOwnershipTest;" not in dex,
+                    f"Instrumentation test leaked into production APK: {apk}")
             require(entry.replace(".", "/").encode() in dex, f"Entry class absent from DEX: {apk}")
             require(b"Lde/robv/android/xposed/XposedBridge;" not in dex or not modern,
                     f"Modern APK references legacy API: {apk}")

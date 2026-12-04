@@ -18,6 +18,7 @@ import android.os.Bundle
 
 object BridgeState {
     @Volatile var input: IQuickstepInput? = null
+    @Volatile var systemUi: ISystemUiSession? = null
     @Volatile var status = "SystemUI не подключён"
     @Volatile var transitions = 0L
 }
@@ -37,23 +38,26 @@ class SystemUiBridgeService : Service() {
             require(action in 0..3 && down > 0 && down <= time && time - down <= 15000)
             recents.overviewInput(id, action, x, y, down, time)
         }
-        override fun animateHome(id: Long, surface: android.view.SurfaceControl?,
-                                 source: android.graphics.Rect?, packageName: String?,
-                                 completion: ITransitionFinish?) {
+        override fun animateWindow(id: Long, surface: android.view.SurfaceControl?,
+                                   source: android.graphics.Rect?, icon: android.graphics.Rect?,
+                                   packageName: String?, opening: Boolean, completion: ITransitionFinish?) {
             authenticate()
             require(id > 0)
             requireNotNull(surface)
+            android.util.Log.i("IoncherBridge", "Window animation received: id=$id, opening=$opening")
             try {
                 requireNotNull(source)
                 requireNotNull(completion)
                 val app = Protocol.bounded(packageName, 256)
                 require(source.width() in 1..16384 && source.height() in 1..16384)
+                require(source.left in -16384..16384 && source.top in -16384..16384)
+                require(icon == null || (!icon.isEmpty && source.contains(icon)))
                 if ((clientCapabilities() and Protocol.CAP_OWN_TRANSITION) == 0) {
                     surface.release()
                     completion.finish(id)
                     return
                 }
-                animator.start(id, surface, source, app, completion)
+                animator.start(id, surface, source, icon, app, opening, completion)
             } catch (error: RuntimeException) {
                 surface.release()
                 throw error
@@ -69,6 +73,11 @@ class SystemUiBridgeService : Service() {
                     val bounds = it.getParcelable("bounds", android.graphics.Rect::class.java)
                     it.getInt("taskId", -1) >= 0 && bounds != null &&
                         bounds.width() in 1..16384 && bounds.height() in 1..16384 &&
+                        (it.getParcelable("icon", android.graphics.Rect::class.java)?.let { icon ->
+                            !icon.isEmpty && icon.left in 0..16384 && icon.top in 0..16384 &&
+                                icon.right in 1..16384 && icon.bottom in 1..16384 &&
+                                icon.width() <= 2048 && icon.height() <= 2048
+                        } ?: true) &&
                         it.getString("package")?.length in 1..256 &&
                         it.getParcelable("leash", android.view.SurfaceControl::class.java)?.isValid == true
                 })
@@ -81,18 +90,20 @@ class SystemUiBridgeService : Service() {
                 throw error
             }
         }
-        override fun gestureProgress(id: Long, progress: Float, destination: Int) {
+        override fun gestureProgress(id: Long, progress: Float, destination: Int, velocity: Float, horizontal: Float) {
             authenticate()
             require(progress.isFinite() && progress in 0f..1f && destination in 0..3)
-            recents.progress(id, progress, destination)
+            require(velocity.isFinite() && velocity in -8f..8f && horizontal.isFinite() && horizontal in -1f..1f)
+            recents.progress(id, progress, destination, velocity, horizontal)
         }
         override fun recentsEnded(id: Long, cancelled: Boolean) { authenticate(); recents.ended(id) }
     }
     private fun clientCapabilities(): Int {
         val enabled = getSharedPreferences("workspace", MODE_PRIVATE)
-            .getBoolean("interactive_recents_v4", false)
-        return Protocol.CAP_OBSERVE or if (enabled && RecentsAnimation.host != null)
-            Protocol.CAP_INTERACTIVE_RECENTS else 0
+            .getBoolean("interactive_recents_v5", true)
+        return Protocol.CAP_OBSERVE or
+            (if (HomeSurfaceAnimator.target != null) Protocol.CAP_OWN_TRANSITION else 0) or
+            (if (enabled && RecentsAnimation.host != null) Protocol.CAP_INTERACTIVE_RECENTS else 0)
     }
 
     private fun authenticate() {
@@ -104,6 +115,7 @@ class SystemUiBridgeService : Service() {
     }
     private fun clearSession() {
         BridgeState.input = null
+        BridgeState.systemUi = null
         val previous = session
         val recipient = death
         session = null
@@ -146,9 +158,10 @@ class SystemUiBridgeService : Service() {
                 }
                 endpoint.linkToDeath(recipient, 0)
                 session = client
+                BridgeState.systemUi = client
                 death = recipient
                 BridgeState.transitions = 0
-                BridgeState.status = "Наблюдение: $name"
+                BridgeState.status = "Мост подключён: $name"
             }
         }
         override fun transitionObserved(sequence: Long, type: Int, changeCount: Int) {
@@ -164,7 +177,7 @@ class SystemUiBridgeService : Service() {
     override fun onBind(intent: Intent): IBinder = binder
     override fun onDestroy() {
         synchronized(lock) { clearSession() }
-        animator.close()
+        animator.destroy()
         recents.close()
         BridgeState.status = "Сервис моста остановлен"
         super.onDestroy()

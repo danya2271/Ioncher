@@ -17,7 +17,8 @@ and modern libxposed injection remain unverified.
    scope `com.android.systemui` **and** `com.android.launcher3`, then reboot to load
    both hooks. Verify the actual recents provider is the system Launcher3 package.
 6. Check `adb logcat -s IoncherHook IoncherBridge` and diagnostics in launcher settings.
-   Observe normal transitions. System animations remain stock in the default mode.
+   Observe normal transitions. Supported icon launch/return transitions should report window ownership and FINISHED;
+   unknown cases must retain stock handling.
 7. Exercise home, recents, back, PiP, split screen, keyguard, rotation, app crash,
    launcher force-stop and SystemUI restart. These must retain stock behavior.
 8. Measure frame times with Perfetto / FrameTimeline on 60/90/120 Hz devices.
@@ -28,18 +29,19 @@ safe mode. If using the ZIP installer, disable/remove `ioncher` in KernelSU.
 That ZIP does not enable/disable the LSPosed scope for you. Do not uninstall the only
 HOME app; restore the old default HOME before removing Ioncher.
 
-«Системные жесты и недавние» is the opt-in protocol 4 prototype. Old experimental
-settings are ignored. Autonomous HOME interception is disabled.
+«Системные жесты и недавние» controls protocol 5 (enabled by default in 0.1.6).
+Old experimental settings are ignored. Update both companion APKs and reboot; ordinary
+HOME must still work if either bridge or scope is missing.
 Validate finger-following frames, release-to-HOME, hold-to-overview, reverse/cancel,
 task selection, consumer replacement, Binder death and timeout with logs proving
 publication and exactly-once completion. A stock swipe reaching HOME is not evidence.
-Version 0.1.5 should log `Quickstep stream admitted by SystemUI`, then
+Version 0.1.6 should log `Vertical Quickstep stream admitted after direction lock`, then
 `Interactive recents published` and `Quickstep release`; completion should report
 `reason=client-finish`, not watchdog. Check InputDispatcher shows only the stock
 swipe-up monitor taking input; there must be no `Ioncher gestures` monitor.
-Test default-off, missing client, missing Launcher3 scope and unknown contracts:
-stock navigation must still work. Test horizontal quick switch separately; the
-current vertical prototype does not implement it. Record ROM/APK/runtime versions
+Test gestures disabled, missing client, missing Launcher3 scope and unknown contracts:
+stock navigation must still work. Test horizontal quick switch in both directions;
+it must stay with the stock deferred-start consumer, with no Ioncher admission. Record ROM/APK/runtime versions
 and frame times without recording surface handles or user data.
 
 Restarting SystemUI on a secured phone can require unlocking again; do not mistake
@@ -48,3 +50,10 @@ the deliberately excluded keyguard path for a failed desktop gesture.
 For a physical phone already using Ioncher, install the test APK and run
 `adb -s SERIAL shell am instrument -w dev.ioncher.launcher.test/androidx.test.runner.AndroidJUnitRunner`.
 This avoids Gradle's connected-test cleanup uninstalling the user's selected HOME.
+
+`./build.sh --device-tests` now installs both target/test APKs with `adb install -r`
+and runs instrumentation directly, preserving HOME and workspace. It checks the actual
+JUnit/instrumentation result rather than trusting adb exit status. Logs are saved to
+`out/device-tests/`. Hook tests use recording callbacks/Quickstep fixtures and do not
+prove LSPosed injection. Physical-device use still updates the installed legacy hook APK;
+reboot afterward to reload the selected companion version.

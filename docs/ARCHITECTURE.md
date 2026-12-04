@@ -18,43 +18,49 @@ can transfer SurfaceControl capabilities, but does not bypass caller permission
 checks or all SELinux policy. Corner radius / background blur are not universally
 available public operations.
 
-## Current data path
+## Current data path (0.1.7-dev, protocol 5)
 
-1. The launcher is a normal HOME app, independent of root.
-2. A legacy Xposed or modern libxposed module loads in `com.android.systemui` and
-   `com.android.launcher3`; other packages and system_server are excluded.
-3. It discovers and validates the default transition handler; observation hooks
-   call the original exactly once.
-4. An explicitly bound launcher service authenticates the SystemUI UID.
-5. Observation metadata is sent asynchronously. Default mode never claims transitions.
-6. The explicit `interactive_recents_v4` setting enables protocol 4 interactive recents.
-   Autonomous HOME interception is not installed.
+1. The launcher is an ordinary HOME app and keeps working without root.
+2. The module loads only in SystemUI and configured Launcher3. There are no
+   system_server hooks, TransitionPlayer replacement, SELinux or scheduling edits.
+3. An authenticated Binder session publishes bounded visible icon geometry and a
+   one-use launch ticket (component, UserHandle, icon bounds, monotonic request time).
+4. The UI never blocks on launch admission. LauncherApps starts after worker admission,
+   with a 120 ms fallback deadline; a late ticket is cancelled. Normal public
+   ActivityOptions/source bounds provide the bridge-absent path.
+5. SystemUI resolves the selected HOME independently from the configured recents
+   provider. App launch aliases are resolved, and a reused task may match the ticket's
+   package/user while still reporting its old root activity. Tickets expire after
+   1500 ms and cannot authorize another user's window.
+6. Gesture input waits for direction lock. Horizontal/diagonal input remains stock;
+   admitted upward input uses the existing Quickstep monitor and one Shell session.
 
-## Inactive HOME prototype (not installed in version 0.1.5)
+## Window transitions
 
-This retained prototype is not hooked or advertised by version 0.1.5. It was designed
-to claim only a two-task fullscreen transition to Ioncher on the primary
-display. Unknown flags, layouts, multiple roots, rotations and keyguard fail open.
-The following mechanisms are implemented but still need rooted device validation:
+The default-handler adapter is now installed. It only owns primary-display fullscreen
+transitions between the selected Ioncher HOME task and one standard app. It tolerates
+non-independent child changes and separately handles known wallpaper changes. Rotation,
+multiple roots, unknown independent changes/flags, keyguard and multiwindow fail open.
+Opening ownership additionally requires the launch ticket; closing needs a published
+visible icon. This is deliberately narrower than all Android/OEM transitions.
 
-* an authenticated, protocol-compatible client must explicitly opt in;
-* keyguard, PiP, split-screen, multiwindow and unknown changes are excluded;
-* start transaction, finish transaction and Shell callback remain owned by SystemUI;
-* install an 800 ms watchdog and Binder death recipient **before** handing off;
-* post all transaction/finish work to Shell's executor;
-* finish/cancel/death/timeout must converge on an exactly-once completion;
-* wrap the app's leash in a disposable container layer; only that layer crosses Binder;
-* client-side C++ spring drives public SurfaceControl scale/position/crop/alpha;
-* SystemUI reparents the original app leash back and removes the container, so late
-  client frames cannot change the original app;
-* merge cancels the active animation; consumed transitions do not repeat Shell completion;
-* launcher process death and client timeout converge on the same completion gate.
+The adapter validates merge/consume callbacks before enabling ownership and accepts
+one- or two-argument Shell completion callbacks. Recovery (client death, watchdog and
+exactly-once gate) is installed before mutating surfaces. SystemUI places a disposable
+container under the transition root and sends only that wrapper to the authenticated
+launcher. The start transaction already places an opening wrapper over the icon,
+avoiding an initial fullscreen frame. A finite emphasized curve drives uniform scale, position, centered crop and alpha from
+icon to window or back. A dedicated HandlerThread owns Choreographer, the wrapper
+transaction and completion; slow ViewRoot work must not hold Shell ownership. UI depth
+and returning artwork updates are coalesced to main. Opening continues after onPause.
 
-The launcher never owns WMShell's final callback. The watchdog does not assume a
-particular system timeout. Never replace TransitionPlayer globally to obtain recents.
-The HOME animation is autonomous after HOME appears, not interactive gesture input.
-Some ROM transitions will not satisfy the deliberately narrow eligibility filter.
-This path does not implement finger-driven input or custom recents.
+Corner, wallpaper-parent transforms and effect-layer blur use private reflection only
+inside the hook. Frame requests are coalesced on the Shell executor. Wallpaper parents
+and blur layers are disposable. Cleanup is prepended to Shell's final transaction so
+Android's final reparent/visibility wins; the adapter does not apply or close that
+Shell transaction. Consumed transitions restore before the callback can release surfaces
+and do not call Shell completion twice. The client has a 650 ms recovery timer and
+SystemUI a 900 ms watchdog; logs distinguish FINISHED, TIMEOUT and CLIENT_DIED.
 
 ## Interactive recents prototype
 
@@ -72,21 +78,22 @@ on every input method. The separate STATUS_BAR_SERVICE animation endpoint still
 requires platform-signed SystemUI. The module/launcher signer match is checked before
 binding either companion service.
 
-On DOWN, Quickstep synchronously requests admission on a SystemUI Binder thread; that
-thread never waits for SystemUI's main/Shell executor. Admission checks opt-in client,
+Before constructing the stock input consumer, the hook enables its existing deferred
+start argument. Stock sees DOWN exactly once; after stock squared touch slop the module
+locks direction. Horizontal/diagonal streams continue through the stock deferred path.
+Upward streams synchronously request admission on a SystemUI Binder thread; that
+thread never waits for SystemUI's main/Shell executor. Admission checks enabled client,
 portrait/default display, bottom edge, gestural navigation, Ioncher HOME, unlocked
 keyguard and a fullscreen standard app. SystemUI prepares a typed runner, input order,
 process-death recipient and 1500 ms startup timeout before returning a nonzero ID.
-Only then does Quickstep suppress stock input handling. A refused DOWN calls the
-original normally, once. No system_server hook or stock TransitionPlayer replacement
+Only then does Quickstep suppress stock input handling. Refused admission leaves the original stream running normally, once. No system_server hook or stock TransitionPlayer replacement
 is used. This admission transaction and privileged task queries still need physical
 latency/ANR stress validation; synchronous IPC is limited to initial admission.
 
 For admitted gestures SystemUI starts one Shell Recents transition with transient
 launch/source options; stock Quickstep never creates its competing transition. MOVE,
 UP and CANCEL use one-way IPC with bounded coordinates, monotonic times, session IDs
-and terminal-event ordering. The SystemUI main queue coalesces input to its latest
-sample. Quickstep pilfers through the same monitor delivering the stream after upward
+and terminal-event ordering. Gesture policy consumes every ordered input sample before rendering is coalesced. Quickstep pilfers through the same monitor delivering the stream after upward
 slop, then cleans up its consumer on release. A lifetime Binder stays alive through
 settlement. Opening HOME leashes are shown explicitly. At overview, Shell grants
 focus via setInputConsumerEnabled; the stock recents input receiver forwards bounded
@@ -122,8 +129,32 @@ single owner; resume no longer starts a competing scale/alpha animation.
 The sheet uses its full height as gesture travel, matching its rendered displacement.
 Only a claimed vertical drag stops the spring; child taps/scrolls do not. Pages consume
 touch slop before moving, track each input event once, and catch taps during settling.
-UI springs use critical damping to avoid the former endpoint bounce. App launching
-uses the platform transition rather than a forced tiny-icon scale-up animation;
-a custom reversible app-open transition is not implemented.
+UI springs use critical damping to avoid the former endpoint bounce. Supported launches use the ticket-driven SystemUI window adapter. Public source bounds
+and ActivityOptions remain available without a bridge. Page return preserves the current
+workspace; icon destinations are captured before desktop transforms, so they do not
+move during settlement. Wallpaper offsets follow each pager frame. Workspace RenderEffect
+and public window blur-behind are reset on completion/resume; compositor blur is optional.
 This is not yet a fully native Vulkan desktop renderer. No busy 120 Hz loop, priority
 hacks, global animation-scale changes or SurfaceFlinger patches.
+
+## Motion and placement contracts
+
+`MotionTiming` has host-JVM-testable cubic Bézier and Hermite curves, monotonic endpoints
+and zero terminal speed. `FrameMotion` uses the owning looper and a generation token to
+avoid callbacks after close/restart. The UI/native springs remain used by pages and
+drawer. Window and recents settlement have finite duration instead of waiting for an
+asymptotic spring threshold. Gesture frames never use elapsed-time interpolation.
+
+`OverviewGeometry` defines aspect-preserving centered cards for both publication and
+layout, removing the fallback-to-layout jump. Recents uses SystemUI's bounded cached
+icon geometry; the workspace can be hidden or still resuming. Geometry freezes at
+release, and app content crossfades to real icon artwork at the end of HOME settlement.
+Depth/panel progress have independent endpoints: HOME/CANCEL reset depth, overview holds
+it. Public wallpaper offsets change only while paging. Framework zoom uses SystemUI
+window tokens, never a token borrowed from the launcher. No scheduling policy changes.
+
+Library long press starts a local Android drag with a view shadow and app-key localState.
+The library closes, the root accepts drop events over the current WorkspaceGrid, edge
+hover switches pages, and a temporary page permits overflow. `WorkspacePlacement` keeps
+explicit empty slots, so a chosen cell is not compacted away. A cancelled drag changes
+no workspace data. Successful drop saves one app occurrence and rebuilds the workspace.

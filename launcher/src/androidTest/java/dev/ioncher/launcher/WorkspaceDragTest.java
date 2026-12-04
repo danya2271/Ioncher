@@ -1,0 +1,150 @@
+package dev.ioncher.launcher;
+
+import android.graphics.Rect;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.widget.GridLayout;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.rule.ActivityTestRule;
+import dev.ioncher.launcher.model.AppEntry;
+import dev.ioncher.launcher.model.AppRepository;
+import dev.ioncher.launcher.model.WorkspaceStore;
+import dev.ioncher.launcher.ui.WorkspaceGrid;
+import dev.ioncher.launcher.ui.WorkspacePager;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import static org.junit.Assert.*;
+
+@RunWith(AndroidJUnit4.class)
+public class WorkspaceDragTest {
+    @Rule public ActivityTestRule<HomeActivity> activity = new ActivityTestRule<>(HomeActivity.class);
+    static Object field(Object receiver, String name) throws Exception {
+        Field field = receiver.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(receiver);
+    }
+    static void invoke(Object receiver, String name) throws Exception {
+        Method method = receiver.getClass().getDeclaredMethod(name);
+        method.setAccessible(true);
+        method.invoke(receiver);
+    }
+    interface Checked { void run() throws Exception; }
+    static void main(Checked action) {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            try { action.run(); } catch (Exception error) { throw new AssertionError(error); }
+        });
+    }
+    static void touch(long down, int action, float x, float y) {
+        MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0);
+        event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try {
+            assertTrue(InstrumentationRegistry.getInstrumentation().getUiAutomation()
+                .injectInputEvent(event, true));
+        } finally { event.recycle(); }
+    }
+    @Test public void libraryLongPressDropsIntoChosenCellAndSurvivesRecreation() throws Exception {
+        var target = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        List<AppEntry> apps = new AppRepository(target).load();
+        AppEntry app = apps.get(0);
+        AtomicReference<List<String>> original = new AtomicReference<>();
+        try {
+            SystemClock.sleep(600); // Wait for the asynchronous catalog, not a competing gesture.
+            main(() -> {
+                WorkspaceStore store = (WorkspaceStore) field(activity.getActivity(), "store");
+                original.set(new ArrayList<>(store.getHome()));
+                store.getHome().removeIf(app.getKey()::equals);
+                invoke(activity.getActivity(), "saveWorkspace");
+                invoke(activity.getActivity(), "openDrawer");
+            });
+            SystemClock.sleep(650);
+            Rect start = new Rect();
+            main(() -> {
+                GridLayout library = (GridLayout) field(activity.getActivity(), "drawerGrid");
+                View tile = library.getChildAt(0);
+                assertEquals(app.getLabel(), tile.getContentDescription().toString());
+                assertTrue(tile.getGlobalVisibleRect(start));
+            });
+            long down = SystemClock.uptimeMillis();
+            touch(down, MotionEvent.ACTION_DOWN, start.centerX(), start.centerY());
+            SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 200);
+            final float[] destination = new float[2];
+            final int[] slot = new int[1];
+            main(() -> {
+                assertNotNull("Long press did not start a workspace drag",
+                    field(activity.getActivity(), "draggedApp"));
+                WorkspacePager pager = (WorkspacePager) field(activity.getActivity(), "pager");
+                WorkspaceGrid grid = (WorkspaceGrid) pager.getChildAt(pager.getCurrentPage());
+                slot[0] = grid.getColumns() * 2 + 1;
+                Rect cell = grid.cellBounds(slot[0]);
+                int[] origin = new int[2]; grid.getLocationOnScreen(origin);
+                destination[0] = origin[0] + cell.centerX();
+                destination[1] = origin[1] + cell.centerY();
+            });
+            for (int i = 1; i <= 12; i++) {
+                float p = i / 12f;
+                touch(down, MotionEvent.ACTION_MOVE,
+                    start.centerX() + (destination[0] - start.centerX()) * p,
+                    start.centerY() + (destination[1] - start.centerY()) * p);
+                SystemClock.sleep(16);
+            }
+            touch(down, MotionEvent.ACTION_UP, destination[0], destination[1]);
+            SystemClock.sleep(500);
+            main(() -> {
+                WorkspaceStore store = (WorkspaceStore) field(activity.getActivity(), "store");
+                assertEquals("Drop did not preserve the chosen cell", app.getKey(), store.getHome().get(slot[0]));
+                assertEquals(1L, store.getHome().stream().filter(app.getKey()::equals).count());
+                assertNull(field(activity.getActivity(), "draggedApp"));
+            });
+            WorkspaceStore restored = new WorkspaceStore(target);
+            assertEquals(app.getKey(), restored.getHome().get(slot[0]));
+            main(() -> activity.getActivity().recreate());
+            SystemClock.sleep(650);
+            assertEquals(app.getKey(), new WorkspaceStore(target).getHome().get(slot[0]));
+        } finally {
+            // Keep the pre-test workspace even when input injection or an assertion fails.
+            if (original.get() != null) {
+                WorkspaceStore restored = new WorkspaceStore(target);
+                restored.setHome(new ArrayList<>(original.get()));
+                restored.save();
+            }
+        }
+    }
+    @Test public void droppingOutsideWorkspaceCancelsWithoutChangingHome() throws Exception {
+        SystemClock.sleep(600);
+        var original = new AtomicReference<List<String>>();
+        main(() -> {
+            WorkspaceStore store = (WorkspaceStore) field(activity.getActivity(), "store");
+            original.set(new ArrayList<>(store.getHome()));
+            invoke(activity.getActivity(), "openDrawer");
+        });
+        SystemClock.sleep(650);
+        Rect start = new Rect();
+        main(() -> {
+            GridLayout library = (GridLayout) field(activity.getActivity(), "drawerGrid");
+            assertTrue(library.getChildAt(0).getGlobalVisibleRect(start));
+        });
+        long down = SystemClock.uptimeMillis();
+        touch(down, MotionEvent.ACTION_DOWN, start.centerX(), start.centerY());
+        SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 200);
+        main(() -> assertNotNull(field(activity.getActivity(), "draggedApp")));
+        touch(down, MotionEvent.ACTION_MOVE, 100, 12);
+        touch(down, MotionEvent.ACTION_UP, 100, 12);
+        SystemClock.sleep(300);
+        main(() -> {
+            WorkspaceStore store = (WorkspaceStore) field(activity.getActivity(), "store");
+            assertEquals(original.get(), store.getHome());
+            assertNull(field(activity.getActivity(), "draggedApp"));
+            assertFalse((Boolean) field(activity.getActivity(), "temporaryDragPage"));
+        });
+    }
+}

@@ -13,87 +13,112 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import dev.ioncher.launcher.motion.RecentsAnimation
+import dev.ioncher.launcher.motion.MotionRect
+import dev.ioncher.launcher.motion.MotionTiming
+import dev.ioncher.launcher.motion.OverviewGeometry
 
-/** Overview cards are hit targets for live task surfaces supplied by the Shell bridge. */
+/** Card bounds are available immediately, including before the first layout pass. */
 class RecentsPanel(context: Context) : FrameLayout(context), RecentsAnimation.Host {
-    private val slots = mutableMapOf<Int, View>()
+    private data class Card(val id: Int, val source: Rect, val column: FrameLayout,
+                            val slot: View, val title: TextView)
+    private val slots = mutableListOf<Card>()
     private val scroll = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
-        clipToPadding = false
-        setPadding(dp(44), 0, dp(44), 0)
+        overScrollMode = OVER_SCROLL_NEVER
     }
-    private val cards = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+    private val cards = LinearLayout(context)
     private var geometryChanged: (() -> Unit)? = null
     private var homeAction: (() -> Unit)? = null
     init {
-        setBackgroundColor(0x88000000.toInt())
+        setBackgroundColor(0x73000000)
         visibility = GONE
         isClickable = true
-        addView(TextView(context).apply {
-            text = "Недавние"; textSize = 28f; setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(28), dp(60), 0, 0)
-        }, LayoutParams(-1, dp(120), Gravity.TOP))
-        scroll.addView(cards)
+        scroll.addView(cards, FrameLayout.LayoutParams(-2, -1))
         scroll.viewTreeObserver.addOnScrollChangedListener { geometryChanged?.invoke() }
-        scroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> geometryChanged?.invoke() }
-        addView(scroll, LayoutParams(-1, -1).apply { topMargin = dp(130); bottomMargin = dp(130) })
+        addView(scroll, LayoutParams(-1, -1))
+        addView(TextView(context).apply {
+            text = "Недавние"; textSize = 26f; setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(28), dp(48), 0, 0)
+        }, LayoutParams(-1, dp(110), Gravity.TOP))
+    }
+    private fun viewport() = MotionRect(0f, 0f,
+        (width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels).toFloat(),
+        (height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels).toFloat())
+
+    private fun geometry(card: Card) = OverviewGeometry.card(viewport(), MotionRect(
+        card.source.left.toFloat(), card.source.top.toFloat(),
+        card.source.right.toFloat(), card.source.bottom.toFloat()))
+
+    private fun arrangeCards() {
+        val viewport = viewport()
+        slots.forEach { card ->
+            val bounds = geometry(card)
+            card.column.layoutParams = LinearLayout.LayoutParams(viewport.width.toInt(), -1)
+            card.slot.layoutParams = LayoutParams(bounds.width.toInt(), bounds.height.toInt()).apply {
+                leftMargin = bounds.left.toInt(); topMargin = bounds.top.toInt()
+            }
+            card.title.layoutParams = LayoutParams(bounds.width.toInt(), dp(40)).apply {
+                leftMargin = bounds.left.toInt(); topMargin = bounds.top.toInt() - dp(42)
+            }
+        }
+    }
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        arrangeCards()
+        post { geometryChanged?.invoke() }
     }
     override fun show(tasks: List<Bundle>, select: (Int) -> Unit, home: () -> Unit) {
         homeAction = home
         cards.removeAllViews(); slots.clear()
-        val screen = resources.displayMetrics
-        val cardWidth = (screen.widthPixels * .73f).toInt()
         tasks.forEach { task ->
             val id = task.getInt("taskId")
             val app = task.getString("package").orEmpty()
-            val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            val column = FrameLayout(context)
             val title = TextView(context).apply {
                 text = runCatching { context.packageManager.getApplicationLabel(
                     context.packageManager.getApplicationInfo(app, 0)) }.getOrDefault(app)
                 textSize = 16f; setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER_VERTICAL; maxLines = 1
-                setPadding(dp(4), 0, 0, 0)
             }
-            column.addView(title, LinearLayout.LayoutParams(-1, dp(44)))
             val slot = FrameLayout(context).apply {
                 contentDescription = "Открыть: ${title.text}"
                 isFocusable = true
                 background = GradientDrawable().apply { setColor(0xFF24242A.toInt()); cornerRadius = dp(28).toFloat() }
                 setOnClickListener { select(id) }
             }
-            slots[id] = slot
-            column.addView(slot, LinearLayout.LayoutParams(-1, 0, 1f))
-            cards.addView(column, LinearLayout.LayoutParams(cardWidth, -1).apply { marginEnd = dp(20) })
+            column.addView(slot); column.addView(title)
+            slots += Card(id, Rect(requireNotNull(task.getParcelable("bounds", Rect::class.java))),
+                column, slot, title)
+            cards.addView(column)
         }
-        val old = findViewWithTag<View>("home")
-        if (old != null) removeView(old)
+        findViewWithTag<View>("home")?.let(::removeView)
         addView(TextView(context).apply {
             tag = "home"; text = "На рабочий стол"; textSize = 16f; gravity = Gravity.CENTER
             setTextColor(Color.WHITE); isFocusable = true; setOnClickListener { home() }
         }, LayoutParams(-1, dp(56), Gravity.BOTTOM).apply { bottomMargin = dp(45) })
         visibility = VISIBLE
+        alpha = 0f
         scroll.scrollTo(0, 0)
+        arrangeCards()
     }
-    override fun cardBounds(taskId: Int): Rect? = slots[taskId]?.let { view ->
-        if (view.width == 0) null else {
-            val xy = IntArray(2); view.getLocationOnScreen(xy)
-            Rect(xy[0], xy[1], xy[0] + view.width, xy[1] + view.height)
-        }
+    override fun cardBounds(taskId: Int): Rect? {
+        val index = slots.indexOfFirst { it.id == taskId }
+        if (index < 0) return null
+        val bounds = geometry(slots[index])
+        val xy = IntArray(2); getLocationOnScreen(xy)
+        val offset = index * viewport().width - scroll.scrollX + xy[0]
+        return Rect((bounds.left + offset).toInt(), (bounds.top + xy[1]).toInt(),
+            (bounds.right + offset).toInt(), (bounds.bottom + xy[1]).toInt())
     }
-    override fun progress(value: Float) { alpha = (value / .3f).coerceIn(0f, 1f) }
+    override fun progress(value: Float) { alpha = MotionTiming.reveal(value, .15f, .85f) }
     override fun hide() { visibility = GONE; slots.clear(); cards.removeAllViews(); homeAction = null }
     override fun setOnGeometryChanged(callback: (() -> Unit)?) { geometryChanged = callback }
     override fun input(event: android.view.MotionEvent) {
-        val xy = IntArray(2)
-        getLocationOnScreen(xy)
+        val xy = IntArray(2); getLocationOnScreen(xy)
         event.offsetLocation(-xy[0].toFloat(), -xy[1].toFloat())
         dispatchTouchEvent(event)
     }
-    fun closeOverview(): Boolean {
-        val action = homeAction ?: return false
-        action()
-        return true
-    }
+    fun closeOverview(): Boolean { val action = homeAction ?: return false; action(); return true }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }
