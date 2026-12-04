@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-04. Version 0.1.9-dev: minimum SDK 34, target/compile SDK 37.
+Updated: 2026-12-05. Version 0.1.9-dev: minimum SDK 34, target/compile SDK 37.
 
 | Target | Build target | Physical device | System swipe-to-home |
 |---|---|---|---|
@@ -9,6 +9,27 @@ Updated: 2026-12-04. Version 0.1.9-dev: minimum SDK 34, target/compile SDK 37.
 | Android 16 / API 36 | supported SDK range | earlier revision emulator tested; no physical device | relay implemented; current runtime unverified |
 | Android 17 / API 37 | compile target | not tested | relay implemented; runtime unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | not tested | no OEM bypass |
+
+## Standalone Quickstep feasibility
+
+Selecting a third-party HOME does not select the SystemUI overview provider. AOSP
+Android 14–17 resolve that separately from the package named by
+`config_recentsComponentName`; their `OverviewProxyService` / `LauncherProxyService`
+then resolves the `QUICKSTEP_SERVICE` action with `MATCH_SYSTEM_ONLY`. On Android 14,
+`STATUS_BAR_SERVICE` is signature-only. Android 16/17 additionally recognize the
+system-only `recents` permission flag. Installing an ordinary Ioncher APK under a
+system-looking path is therefore not sufficient to make it a valid Quickstep service.
+The resource may also be non-overlayable on a particular ROM, and Android 15–17 OEM
+overlays have not been tested. Do not change the HOME default, overlay the framework
+resource, disable Launcher3, or start a second input monitor as a workaround.
+
+The current supported prototype continues to use the configured provider's own input
+monitor and defers its stock gesture until admission; Launcher3 remains required for
+interactive gestures. A standalone replacement needs a per-version system integration
+that passes the service permission/resolution checks, negotiates each Overview Binder
+contract and shell capability set, and waits for the old provider to dispose its input
+monitor before enabling a new one. Until that integration and its rollback path have
+passed device tests on each supported release, standalone-provider mode is unavailable.
 
 The native `ioncher` library contains deterministic C++ motion/gesture math and analytic
 springs; native batched-frame/JNI parity is tested on the Android 14 x86_64 emulator.

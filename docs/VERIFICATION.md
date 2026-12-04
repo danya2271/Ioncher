@@ -1,4 +1,4 @@
-# Verification — 2026-12-04
+# Verification — 2026-12-05
 
 ## Native geometry/JNI integration follow-up
 
@@ -40,6 +40,13 @@
   signer/alignment validation and all artifact hashes. Android 15–17 are not
   runtime-tested. Existing Quickstep still supplies gesture ownership; no standalone
   provider or LSPosed scope switch has been performed on the physical phone.
+* AOSP source review of Android 14/15 `OverviewProxyService` and Android 16/17
+  `LauncherProxyService` confirmed `MATCH_SYSTEM_ONLY` Quickstep service resolution.
+  AOSP Android 14 declares `STATUS_BAR_SERVICE` signature-only; Android 15–17 add a
+  system-only `recents` permission flag. Thus a regular HOME APK cannot become a
+  system provider by changing its HOME role or by simply changing SystemUI's intent.
+  No prototype was enabled or installed. Existing SystemUI-owned Quickstep and its
+  input monitor remain unchanged; see COMPATIBILITY.md.
 
 ## Version 0.1.9-dev backdrop/recents revision (protocol 6, versionCode 11)
 

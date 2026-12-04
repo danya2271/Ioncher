@@ -52,7 +52,12 @@ monitor. Ioncher only hooks its input consumer after LSPosed scope is enabled fo
 `com.android.launcher3`; selecting Ioncher as HOME is not sufficient. Therefore the
 current path is not independent of Trebuchet. Registering Ioncher as the OS Quickstep
 provider requires a separate Android-version/OEM adapter for OverviewProxyService,
-privileged service binding and Shell lifecycle. It is not implemented by this JNI work.
+privileged service binding and Shell lifecycle. AOSP additionally resolves
+`QUICKSTEP_SERVICE` with `MATCH_SYSTEM_ONLY`; Android 14 requires signature permission,
+while Android 15–17 add the system-only `recents` permission flag. Replacing the intent
+or HOME role alone cannot pass those checks. No standalone provider is implemented,
+and the old monitor is never displaced
+until an exact cleanup acknowledgement/verified teardown exists.
 
 ## Window transitions
 
