@@ -37,6 +37,7 @@ final class BridgeClient implements ServiceConnection {
     private volatile boolean standaloneRequested;
     private volatile boolean standaloneActive;
     private volatile IQuickstepControl quickstepControl;
+    private volatile Runnable overviewAction = () -> {};
     private volatile java.util.function.BooleanSupplier recentsAvailable = () -> false;
     private volatile Runnable onDeath = () -> {};
     private final AtomicBoolean pending = new AtomicBoolean();
@@ -55,6 +56,9 @@ final class BridgeClient implements ServiceConnection {
         return controller == null ? null : controller.iconTarget(app);
     }
     private final ISystemUiSession session = new ISystemUiSession.Stub() {
+        @Override public void showOverview() {
+            authenticateLauncher(); main.post(() -> overviewAction.run());
+        }
         @Override public boolean prepareLaunch(String component, android.os.UserHandle user,
                                                android.graphics.Rect icon, long uptime) {
             authenticateLauncher();
@@ -145,6 +149,7 @@ final class BridgeClient implements ServiceConnection {
         }
     }
     boolean canAnimate() { return animationEnabled && animation != null && remote != null; }
+    void overviewAction(Runnable action) { overviewAction = action; }
     void recentsAvailable(java.util.function.BooleanSupplier available) { recentsAvailable = available; }
     boolean canRecents() { return recentsEnabled && animation != null && remote != null; }
     boolean recentsClientReady() { return recentsClientReady && animation != null && remote != null; }
@@ -164,6 +169,23 @@ final class BridgeClient implements ServiceConnection {
         });
     }
     void worker(Runnable action) { worker.post(action); }
+    private void historyCall(RemoteHistory action) {
+        worker.post(() -> {
+            try {
+                ILauncherAnimation target = animation;
+                if (target != null && remote != null) action.run(target);
+            } catch (RemoteException | RuntimeException error) { onDeath.run(); }
+        });
+    }
+    @FunctionalInterface private interface RemoteHistory { void run(ILauncherAnimation target) throws RemoteException; }
+    void historyStarted(long id, android.os.Bundle[] tasks, dev.ioncher.bridge.IHistorySession session) {
+        historyCall(target -> target.historyStarted(id, tasks, session));
+    }
+    void historyProgress(long id, float progress, int destination) {
+        historyCall(target -> target.historyProgress(id, progress, destination));
+    }
+    void historyTaskRemoved(long id, int task) { historyCall(target -> target.historyTaskRemoved(id, task)); }
+    void historyEnded(long id) { historyCall(target -> target.historyEnded(id)); }
     void recentsStarted(long id, android.os.Bundle[] tasks, dev.ioncher.bridge.IRecentsSession session) {
         worker.post(() -> {
             try {

@@ -1,0 +1,161 @@
+package dev.ioncher.hook;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.SystemClock;
+import android.util.Log;
+import dev.ioncher.bridge.IHistorySession;
+import dev.ioncher.bridge.ITaskThumbnail;
+import dev.ioncher.bridge.Protocol;
+import java.util.List;
+import java.util.Set;
+import java.util.HashSet;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
+
+/** HOME overview does not hold a Shell transition open. All task APIs run on the IPC worker. */
+final class HistoryOverview {
+    private final Handler main;
+    private final BridgeClient client;
+    private final TaskCatalogue catalogue;
+    private final BooleanSupplier allowed;
+    private final AtomicLong ids = new AtomicLong();
+    private volatile Session active;
+    private final QuickSwitchOrder switchOrder = new QuickSwitchOrder(); // worker only
+    private final AtomicBoolean switching = new AtomicBoolean();
+    HistoryOverview(Context context, Handler main, BridgeClient client, BooleanSupplier allowed)
+            throws ReflectiveOperationException {
+        this.main = main; this.client = client; this.allowed = allowed;
+        catalogue = new TaskCatalogue(context);
+    }
+    boolean active() { return active != null; }
+    boolean allowed() { return allowed.getAsBoolean(); }
+    void checkForeground() { if (active != null && !catalogue.homeOnTop()) close(); }
+    long begin() {
+        if (active != null || !allowed.getAsBoolean() || !catalogue.homeOnTop()) return 0;
+        Session session = new Session(ids.incrementAndGet());
+        if (!main.postDelayed(session.timeout, 1500)) return 0;
+        active = session;
+        client.worker(() -> {
+            try {
+                List<TaskCatalogue.Task> tasks = catalogue.load();
+                main.post(() -> {
+                    if (active != session || session.closed.get() || !allowed.getAsBoolean() || !catalogue.homeOnTop()) {
+                        session.close(); return;
+                    }
+                    session.ids = tasks.stream().map(TaskCatalogue.Task::id).collect(java.util.stream.Collectors.toUnmodifiableSet());
+                    session.published = true;
+                    main.removeCallbacks(session.timeout);
+                    main.postDelayed(session.timeout, 120000);
+                    client.historyStarted(session.id, tasks.stream().map(TaskCatalogue.Task::bundle).toArray(Bundle[]::new), session.commands);
+                    client.historyProgress(session.id, session.progress, session.destination);
+                });
+            } catch (ReflectiveOperationException | RuntimeException error) {
+                Log.w("IoncherHook", "Task catalogue unavailable", error); main.post(session::close);
+            }
+        });
+        return session.id;
+    }
+    void progress(long id, float value, int destination) {
+        Session session = active;
+        if (session == null || session.id != id || session.closed.get()) return;
+        session.progress = Math.max(0, Math.min(1, value)); session.destination = destination;
+        if (session.published) client.historyProgress(id, session.progress, destination);
+    }
+    boolean show(boolean toggle) {
+        if (active != null) { if (toggle) active.close(); return true; }
+        long id = begin();
+        if (id == 0) return false;
+        progress(id, 1f, Protocol.GESTURE_RECENTS); return true;
+    }
+    void close() { Session session = active; if (session != null) session.close(); }
+    void quickSwitch(int direction) {
+        if (!allowed.getAsBoolean() || active != null || !switching.compareAndSet(false, true)) return;
+        client.worker(() -> {
+            try {
+                if (!allowed.getAsBoolean()) return;
+                List<TaskCatalogue.Task> recent = catalogue.load();
+                int foreground = catalogue.foregroundTask();
+                int selected = switchOrder.select(recent.stream().map(TaskCatalogue.Task::id).toList(),
+                    foreground, direction, SystemClock.uptimeMillis());
+                if (selected >= 0 && allowed.getAsBoolean() && catalogue.foregroundTask() == foreground && catalogue.launch(selected))
+                    switchOrder.launched(selected, SystemClock.uptimeMillis());
+            } catch (ReflectiveOperationException | RuntimeException error) {
+                Log.w("IoncherHook", "Quick switch refused", error);
+            } finally { switching.set(false); }
+        });
+    }
+    private final class Session {
+        final long id;
+        final AtomicBoolean closed = new AtomicBoolean();
+        final AtomicBoolean mutation = new AtomicBoolean();
+        final Set<Integer> thumbnails = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        volatile Set<Integer> ids = Set.of();
+        volatile boolean published;
+        float progress;
+        int destination = Protocol.GESTURE_DRAG;
+        final Runnable timeout = this::close;
+        Session(long id) { this.id = id; }
+        void close() {
+            if (!closed.compareAndSet(false, true)) return;
+            main.removeCallbacks(timeout);
+            if (active == this) active = null;
+            if (published) client.historyEnded(id);
+        }
+        boolean valid(int task) {
+            return active == this && !closed.get() && ids.contains(task) && allowed.getAsBoolean();
+        }
+        final IHistorySession commands = new IHistorySession.Stub() {
+            @Override public void finish(long token) {
+                client.authenticateLauncher(); if (token == id) main.post(Session.this::close);
+            }
+            @Override public void launchTask(long token, int task) {
+                client.authenticateLauncher();
+                if (token != id || !valid(task) || !mutation.compareAndSet(false, true)) return;
+                client.worker(() -> {
+                    try {
+                        if (valid(task) && catalogue.homeOnTop() && catalogue.load().stream().anyMatch(t -> t.id() == task)) {
+                            main.post(Session.this::close);
+                            catalogue.launch(task);
+                        }
+                    } catch (ReflectiveOperationException | RuntimeException error) { Log.w("IoncherHook", "History launch refused", error); }
+                    finally { mutation.set(false); }
+                });
+            }
+            @Override public void dismissTask(long token, int task) {
+                client.authenticateLauncher();
+                if (token != id || !valid(task) || !mutation.compareAndSet(false, true)) return;
+                client.worker(() -> {
+                    try {
+                        if (valid(task) && catalogue.homeOnTop() && catalogue.load().stream().anyMatch(t -> t.id() == task) &&
+                            catalogue.remove(task)) {
+                            main.post(() -> {
+                                if (!valid(task)) return;
+                                HashSet<Integer> updated = new HashSet<>(ids); updated.remove(task); ids = Set.copyOf(updated);
+                                client.historyTaskRemoved(id, task);
+                            });
+                        }
+                    } catch (ReflectiveOperationException | RuntimeException error) { Log.w("IoncherHook", "History dismissal refused", error); }
+                    finally { mutation.set(false); }
+                });
+            }
+            @Override public void requestThumbnail(long token, int task, ITaskThumbnail callback) {
+                client.authenticateLauncher();
+                if (token != id || callback == null || !valid(task) || !thumbnails.add(task)) return;
+                client.worker(() -> {
+                    Bitmap image = null;
+                    try {
+                        if (!valid(task) || !catalogue.homeOnTop()) return;
+                        if (catalogue.load().stream().anyMatch(t -> t.id() == task)) image = catalogue.thumbnail(task);
+                        if (valid(task)) callback.thumbnail(id, task, image);
+                    } catch (ReflectiveOperationException | android.os.RemoteException | RuntimeException error) {
+                        Log.w("IoncherHook", "History thumbnail unavailable", error);
+                    } finally { if (image != null) image.recycle(); }
+                });
+            }
+        };
+    }
+}

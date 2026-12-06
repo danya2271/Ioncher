@@ -5,6 +5,7 @@ import android.graphics.Rect;
 import dev.ioncher.bridge.ITransitionFinish;
 import dev.ioncher.bridge.IRecentsSession;
 import android.os.Bundle;
+import dev.ioncher.bridge.IHistorySession;
 
 interface ILauncherAnimation {
     oneway void overviewInput(long id, int action, float x, float y, long downTime, long eventTime);
@@ -15,4 +16,8 @@ interface ILauncherAnimation {
     oneway void gestureProgress(long sessionId, float progress, int destination,
         float velocity, float horizontal);
     oneway void recentsEnded(long sessionId, boolean cancelled);
+    oneway void historyStarted(long sessionId, in Bundle[] tasks, in IHistorySession session);
+    oneway void historyProgress(long sessionId, float progress, int destination);
+    oneway void historyTaskRemoved(long sessionId, int taskId);
+    oneway void historyEnded(long sessionId);
 }

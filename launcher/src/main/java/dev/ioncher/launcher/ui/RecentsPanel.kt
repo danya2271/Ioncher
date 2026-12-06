@@ -16,12 +16,16 @@ import dev.ioncher.launcher.motion.RecentsAnimation
 import dev.ioncher.launcher.motion.MotionRect
 import dev.ioncher.launcher.motion.MotionTiming
 import dev.ioncher.launcher.motion.OverviewGeometry
+import dev.ioncher.launcher.motion.HistoryAnimation
+import android.graphics.Bitmap
+import android.widget.ImageView
 import java.util.concurrent.ConcurrentHashMap
 
 /** Card bounds are available immediately, including before the first layout pass. */
-class RecentsPanel(context: Context) : FrameLayout(context), RecentsAnimation.Host {
+class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Host {
     private data class Card(val id: Int, val source: Rect, val column: FrameLayout,
-                            val slot: View, val title: TextView)
+                            val slot: FrameLayout, val title: TextView, val image: ImageView,
+                            val close: TextView?)
     private val slots = mutableListOf<Card>()
     private val scroll = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
@@ -30,14 +34,20 @@ class RecentsPanel(context: Context) : FrameLayout(context), RecentsAnimation.Ho
     private val cards = LinearLayout(context)
     private var geometryChanged: (() -> Unit)? = null
     private var homeAction: (() -> Unit)? = null
+    private var visibleTasks: ((List<Int>) -> Unit)? = null
+    private val empty = TextView(context).apply {
+        text = "Нет недавних приложений"; textSize = 18f; gravity = Gravity.CENTER
+        setTextColor(Color.WHITE); visibility = GONE
+    }
     private val labels = ConcurrentHashMap<String, CharSequence>()
     init {
         setBackgroundColor(0x73000000)
         visibility = GONE
         isClickable = true
         scroll.addView(cards, FrameLayout.LayoutParams(-2, -1))
-        scroll.viewTreeObserver.addOnScrollChangedListener { geometryChanged?.invoke() }
+        scroll.viewTreeObserver.addOnScrollChangedListener { geometryChanged?.invoke(); publishVisible() }
         addView(scroll, LayoutParams(-1, -1))
+        addView(empty, LayoutParams(-1, -1))
         addView(TextView(context).apply {
             text = "Недавние"; textSize = 26f; setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
@@ -63,6 +73,9 @@ class RecentsPanel(context: Context) : FrameLayout(context), RecentsAnimation.Ho
             card.title.layoutParams = LayoutParams(bounds.width.toInt(), dp(40)).apply {
                 leftMargin = bounds.left.toInt(); topMargin = bounds.top.toInt() - dp(42)
             }
+            card.close?.layoutParams = LayoutParams(dp(48), dp(40)).apply {
+                leftMargin = bounds.right.toInt() - dp(48); topMargin = bounds.top.toInt() - dp(42)
+            }
         }
     }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -71,6 +84,15 @@ class RecentsPanel(context: Context) : FrameLayout(context), RecentsAnimation.Ho
         post { geometryChanged?.invoke() }
     }
     override fun show(tasks: List<Bundle>, select: (Int) -> Unit, home: () -> Unit) {
+        showCards(tasks, select, null, home, null)
+    }
+    override fun showHistory(tasks: List<Bundle>, select: (Int) -> Unit, dismiss: (Int) -> Unit,
+                             home: () -> Unit, visible: (List<Int>) -> Unit) {
+        showCards(tasks, select, dismiss, home, visible)
+    }
+    private fun showCards(tasks: List<Bundle>, select: (Int) -> Unit, dismiss: ((Int) -> Unit)?,
+                          home: () -> Unit, visible: ((List<Int>) -> Unit)?) {
+        visibleTasks = visible
         homeAction = home
         cards.removeAllViews(); slots.clear()
         tasks.forEach { task ->
@@ -78,7 +100,7 @@ class RecentsPanel(context: Context) : FrameLayout(context), RecentsAnimation.Ho
             val app = task.getString("package").orEmpty()
             val column = FrameLayout(context)
             val title = TextView(context).apply {
-                text = labels[app] ?: app
+                text = labels[app] ?: task.getString("title") ?: app
                 textSize = 16f; setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER_VERTICAL; maxLines = 1
             }
@@ -86,11 +108,19 @@ class RecentsPanel(context: Context) : FrameLayout(context), RecentsAnimation.Ho
                 contentDescription = "Открыть: ${title.text}"
                 isFocusable = true
                 background = GradientDrawable().apply { setColor(0xFF24242A.toInt()); cornerRadius = dp(28).toFloat() }
+                clipToOutline = true
                 setOnClickListener { select(id) }
             }
-            column.addView(slot); column.addView(title)
+            val image = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+            slot.addView(image, LayoutParams(-1, -1))
+            val close = dismiss?.let { action -> TextView(context).apply {
+                text = "×"; textSize = 28f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+                contentDescription = "Закрыть: ${title.text}"; isFocusable = true
+                setOnClickListener { action(id) }
+            } }
+            column.addView(slot); column.addView(title); close?.let(column::addView)
             slots += Card(id, Rect(requireNotNull(task.getParcelable("bounds", Rect::class.java))),
-                column, slot, title)
+                column, slot, title, image, close)
             cards.addView(column)
         }
         findViewWithTag<View>("home")?.let(::removeView)
@@ -99,9 +129,11 @@ class RecentsPanel(context: Context) : FrameLayout(context), RecentsAnimation.Ho
             setTextColor(Color.WHITE); isFocusable = true; setOnClickListener { home() }
         }, LayoutParams(-1, dp(56), Gravity.BOTTOM).apply { bottomMargin = dp(45) })
         visibility = VISIBLE
+        empty.visibility = if (tasks.isEmpty()) VISIBLE else GONE
         alpha = 0f
         scroll.scrollTo(0, 0)
         arrangeCards()
+        post { publishVisible() }
     }
     fun labels(entries: Map<String, CharSequence>) { labels.putAll(entries) }
     override fun cardBounds(taskId: Int): Rect? {
@@ -114,7 +146,22 @@ class RecentsPanel(context: Context) : FrameLayout(context), RecentsAnimation.Ho
             (bounds.right + offset).toInt(), (bounds.bottom + xy[1]).toInt())
     }
     override fun progress(value: Float) { alpha = MotionTiming.reveal(value, .15f, .85f) }
-    override fun hide() { visibility = GONE; slots.clear(); cards.removeAllViews(); homeAction = null }
+    private fun publishVisible() {
+        val first = (scroll.scrollX / viewport().width.coerceAtLeast(1f)).toInt()
+        visibleTasks?.invoke(slots.drop((first - 1).coerceAtLeast(0)).take(3).map { it.id })
+    }
+    override fun thumbnail(taskId: Int, image: Bitmap?) { slots.find { it.id == taskId }?.image?.setImageBitmap(image) }
+    override fun removeTask(taskId: Int) {
+        val card = slots.find { it.id == taskId } ?: return
+        card.image.setImageDrawable(null)
+        cards.removeView(card.column); slots.remove(card)
+        empty.visibility = if (slots.isEmpty()) VISIBLE else GONE
+        arrangeCards(); post { publishVisible() }
+    }
+    override fun hide() {
+        visibility = GONE; slots.forEach { it.image.setImageDrawable(null) }
+        slots.clear(); cards.removeAllViews(); homeAction = null; visibleTasks = null
+    }
     override fun setOnGeometryChanged(callback: (() -> Unit)?) { geometryChanged = callback }
     override fun input(event: android.view.MotionEvent) {
         val xy = IntArray(2); getLocationOnScreen(xy)

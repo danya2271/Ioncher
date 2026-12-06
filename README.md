@@ -57,7 +57,7 @@ For a modern API 101+ runtime, `dist/systemui-hook-modern.apk` is available sepa
 Both bridge variants share a package ID and signer: install only one at a time.
 Zygisk release numbers and Xposed API levels are separate; Zygisk alone is not an
 Xposed framework. The launcher also works without the bridge.
-Version **0.1.10-dev / protocol 7** requires updating both APKs together, then
+Version **0.1.11-dev / protocol 8** requires updating both APKs together, then
 rebooting to reload SystemUI and Launcher3. The legacy APK uses Xposed API 82;
 Zygisk 1.9.2 is a different version namespace from libxposed API 101.
 
@@ -80,8 +80,14 @@ The separate **«Собственный Quickstep»** setting requests SystemUI-
 recents input channels. It defaults off. A C++ ownership policy requires authenticated
 stock teardown before creating Ioncher's monitor; rollback drains Shell and disposes
 Ioncher before restoring stock. The stock service stays bound for other system callbacks.
-This is still experimental: primary user/display, portrait, fullscreen-app vertical input;
-full history, dismissal, overview from HOME and horizontal quick switch are incomplete.
+This is still experimental: primary user/display, portrait and fullscreen applications.
+Version 0.1.11 adds a separate HOME overview with up to 32 eligible tasks, lazy
+platform-sanitized thumbnails, task launch and dismissal. It does not park a Shell
+transition. Open it with a bottom-edge swipe on HOME or the settings overview command
+while the provider is active. Horizontal quick switch has a native direction/release
+decision and preserves task order briefly for reversal, but uses the normal platform
+task-open transition; interactive movement of two live windows is not implemented.
+App-origin live recents and the HOME task-history panel are not yet one continuous flow.
 The live A14 emulator channel handoff/restore is tested; actual LSPosed gestures and
 Android 15–17/OEM runtime behavior remain unverified.
 
@@ -119,8 +125,9 @@ Host CTest and Android instrumentation compare native results against Java fallb
 linkage failure falls back to bounded Java calculations. This reduces Kotlin math and
 per-frame temporary geometry objects, but does not move View drawing, Binder,
 SurfaceControl transactions or compositor work to C++, and does not register Ioncher
-as the OS Quickstep provider. Gesture ownership still depends on the configured
-Quickstep provider; a standalone provider is not implemented.
+as the OS configured Quickstep package. The opt-in SystemUI provider takes input ownership
+only after the stock service verifies channel teardown; that service remains bound for
+other callbacks. The default mode continues to use the stock Quickstep relay.
 
 Window return crossfades live content into the real app artwork. Recents uses a common
 aspect-preserving card geometry before/after layout, cached icon destinations from

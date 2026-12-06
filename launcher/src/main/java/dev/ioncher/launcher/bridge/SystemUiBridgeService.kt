@@ -16,6 +16,8 @@ import dev.ioncher.bridge.IRecentsSession
 import dev.ioncher.bridge.IQuickstepInput
 import dev.ioncher.bridge.IQuickstepControl
 import android.os.Bundle
+import dev.ioncher.bridge.IHistorySession
+import dev.ioncher.launcher.motion.HistoryAnimation
 
 object BridgeState {
     @Volatile var input: IQuickstepInput? = null
@@ -39,7 +41,30 @@ class SystemUiBridgeService : Service() {
     private var lastSequence = 0L
     private val animator = HomeSurfaceAnimator(::authenticate)
     private val recents = RecentsAnimation(::authenticate)
+    private val history = HistoryAnimation(::authenticate)
     private val animationBinder = object : ILauncherAnimation.Stub() {
+        override fun historyStarted(id: Long, tasks: Array<Bundle>?, commands: IHistorySession?) {
+            authenticate()
+            require(id > 0 && tasks != null && tasks.size <= 32 && commands != null)
+            require((clientCapabilities() and Protocol.CAP_RECENTS_CLIENT) != 0)
+            require(tasks.map { it.getInt("taskId", -1) }.toSet().size == tasks.size)
+            require(tasks.all {
+                val bounds = it.getParcelable("bounds", android.graphics.Rect::class.java)
+                it.getInt("taskId", -1) >= 0 && it.getString("package")?.length in 1..256 &&
+                    (it.getString("title")?.length ?: 0) <= 160 && bounds != null &&
+                    bounds.width() in 1..16384 && bounds.height() in 1..16384
+            })
+            history.start(id, tasks, commands)
+        }
+        override fun historyProgress(id: Long, progress: Float, destination: Int) {
+            authenticate()
+            require(id > 0 && progress.isFinite() && progress in 0f..1f && destination in 0..3)
+            history.progress(id, progress, destination)
+        }
+        override fun historyTaskRemoved(id: Long, task: Int) {
+            authenticate(); require(id > 0 && task >= 0); history.removed(id, task)
+        }
+        override fun historyEnded(id: Long) { authenticate(); require(id > 0); history.ended(id) }
         override fun overviewInput(id: Long, action: Int, x: Float, y: Float, down: Long, time: Long) {
             authenticate()
             dev.ioncher.bridge.GestureInput.validate(x, y, time, android.os.SystemClock.uptimeMillis())
@@ -181,6 +206,7 @@ class SystemUiBridgeService : Service() {
                             clearSession()
                             animator.close()
                             recents.close()
+                            history.close()
                             BridgeState.status = "Соединение с SystemUI потеряно"
                         }
                     }
@@ -208,6 +234,7 @@ class SystemUiBridgeService : Service() {
         synchronized(lock) { clearSession() }
         animator.destroy()
         recents.destroy()
+        history.close()
         BridgeState.status = "Сервис моста остановлен"
         super.onDestroy()
     }

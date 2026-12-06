@@ -39,6 +39,7 @@ final class InteractiveRecents {
     private final AtomicLong ids = new AtomicLong();
     private volatile Session active;
     private final List<Runnable> drainListeners = new ArrayList<>();
+    private HistoryOverview history;
     private final String descriptor = "android.view.IRecentsAnimationRunner";
 
     InteractiveRecents(Context context, Handler main, BridgeClient client, RecentsAccess access) {
@@ -145,12 +146,23 @@ final class InteractiveRecents {
         }
     }
     boolean available() { return access.ready(); }
+    void history(HistoryOverview value) { history = value; }
+    long beginHomeGesture() {
+        return active == null && history != null ? history.begin() : 0;
+    }
+    void homeProgress(long id, float progress, int destination) {
+        if (history != null) history.progress(id, progress, destination);
+    }
+    boolean canQuickSwitch() { return active == null && history != null && !history.active() && history.allowed(); }
+    boolean historyActive() { return history != null && history.active(); }
+    void quickSwitch(int direction) { if (canQuickSwitch()) history.quickSwitch(direction); }
     long overviewSession() {
         Session session = active;
         return session != null && !session.done.get() && session.destination == Protocol.GESTURE_RECENTS
             ? session.id : 0;
     }
     void showOverview(boolean toggle) {
+        if (history != null && (history.active() || active == null) && history.show(toggle)) return;
         Session session = active;
         if (session != null) {
             if (toggle) session.finish(false);
@@ -167,11 +179,13 @@ final class InteractiveRecents {
         }
     }
     void hideOverview(boolean home) {
+        if (history != null) history.close();
         Session session = active;
         if (session != null) session.finish(home);
     }
     void stopAndDrain(Runnable completed) {
         main.post(() -> {
+            if (history != null) history.close();
             synchronized (InteractiveRecents.this) {
                 if (active == null) { completed.run(); return; }
                 drainListeners.add(completed);
@@ -211,7 +225,10 @@ final class InteractiveRecents {
             return true;
         } catch (Throwable unknown) { Log.w("IoncherHook", "Gesture task contract unavailable", unknown); return false; }
     }
-    void clientDied() { main.post(() -> { if (active != null) active.finish(false); }); }
+    void clientDied() { main.post(() -> {
+        if (history != null) history.close();
+        if (active != null) active.finish(false);
+    }); }
     private final class Session {
         final long id;
         final AtomicBoolean done = new AtomicBoolean();

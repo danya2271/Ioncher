@@ -49,6 +49,7 @@ import dev.ioncher.launcher.ui.WorkspacePager
 import dev.ioncher.launcher.ui.WorkspaceGrid
 import dev.ioncher.launcher.ui.RecentsPanel
 import dev.ioncher.launcher.motion.RecentsAnimation
+import dev.ioncher.launcher.motion.HistoryAnimation
 import dev.ioncher.launcher.model.WorkspacePlacement
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -156,7 +157,8 @@ class HomeActivity : Activity() {
         }
         root.hold = { spring.snap(root.progress) }
         root.canSwipe = { downY, dy ->
-            if (drawerOpen) dy > 0 && !search.hasFocus() && !drawerScroll.canScrollVertically(-1)
+            if (RecentsAnimation.active || HistoryAnimation.active) false
+            else if (drawerOpen) dy > 0 && !search.hasFocus() && !drawerScroll.canScrollVertically(-1)
             else dy < 0 && downY > root.height * 0.68f
         }
         root.drag = { value ->
@@ -194,7 +196,7 @@ class HomeActivity : Activity() {
     override fun onResume() {
         super.onResume()
         HomeSurfaceAnimator.foreground = true
-        if (!HomeSurfaceAnimator.active && !RecentsAnimation.active) animateEnvironment(0f)
+        if (!HomeSurfaceAnimator.active && !RecentsAnimation.active && !HistoryAnimation.active) animateEnvironment(0f)
         root.post { publishHomeTargets() }
     }
     override fun onPause() {
@@ -643,7 +645,7 @@ class HomeActivity : Activity() {
     private fun publishHomeTargets() {
         if (isDestroyed || !::root.isInitialized) return
         if (!HomeSurfaceAnimator.foreground || visualDepth > .001f ||
-            HomeSurfaceAnimator.active || RecentsAnimation.active || draggedApp != null) return
+            HomeSurfaceAnimator.active || RecentsAnimation.active || HistoryAnimation.active || draggedApp != null) return
         if (drawerOpen) return
         val targets = apps.asSequence().filter { it.user == android.os.Process.myUserHandle() }
             .mapNotNull { app ->
@@ -861,6 +863,14 @@ class HomeActivity : Activity() {
             store.hidden.clear(); saveWorkspace()
         }
         val system = group("СИСТЕМА И АНИМАЦИИ")
+        row(system, "Недавние приложения", "История задач собственного Quickstep", "grid", BLUE) {
+            val bridge = BridgeState.systemUi
+            val active = android.os.SystemClock.uptimeMillis() - BridgeState.standaloneLastSeenUptime in 0..1500
+            if (bridge != null && active) {
+                closeDrawer(immediate = true)
+                executor.execute { runCatching { bridge.showOverview() } }
+            } else toast("Включи собственный Quickstep и дождись подключения")
+        }
         val interactive = getSharedPreferences("workspace", MODE_PRIVATE)
             .getBoolean("interactive_recents_v5", true)
         val gestureStatus = when {
@@ -893,7 +903,9 @@ class HomeActivity : Activity() {
                 .setMessage("SystemUI создаёт собственные каналы ввода только после подтверждённого " +
                     "освобождения штатного Quickstep. Нужны оба scope LSPosed, Ioncher по умолчанию " +
                     "и включённые системные жесты. Пока: основной дисплей, портрет, один пользователь. " +
-                    "Полная история недавних, quick switch и совместимость OEM ещё не подтверждены. " +
+                    "Из HOME доступна история до 32 задач с превью и закрытием. Горизонтальный жест " +
+                    "переключает приложения системным переходом; движение двух живых окон ещё в работе. " +
+                    "Совместимость OEM и реальные жесты требуют проверки. " +
                     "Выключение завершает переход и возвращает штатные каналы; " +
                     "при неподтверждённом таймауте может потребоваться перезагрузка SystemUI.")
                 .setPositiveButton(if (standalone) "Выключить" else "Включить") { _, _ ->

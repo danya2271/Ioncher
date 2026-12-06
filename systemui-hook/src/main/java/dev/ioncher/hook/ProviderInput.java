@@ -13,6 +13,9 @@ import android.view.WindowManager;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.Constructor;
+import dev.ioncher.bridge.NavigationGesture;
+import dev.ioncher.bridge.RecentsGesture;
+import dev.ioncher.bridge.Protocol;
 
 /** SystemUI-owned channels, created only after explicit stock disposal acknowledgement. */
 final class ProviderInput {
@@ -28,6 +31,10 @@ final class ProviderInput {
     private boolean consumerCreated;
     private final Binder consumerToken = new Binder();
     private long gesture;
+    private long homeGesture;
+    private boolean horizontal;
+    private final NavigationGesture navigation = new NavigationGesture();
+    private final RecentsGesture homeMotion = new RecentsGesture();
     private float x, y;
     private long down;
     private boolean pending;
@@ -99,27 +106,55 @@ final class ProviderInput {
             if (motion.getPointerCount() != 1) {
                 if (gesture != 0) recents.updateLocal(gesture, MotionEvent.ACTION_CANCEL,
                     motion.getX(), motion.getY(), motion.getEventTime());
-                gesture = 0; pending = false; return;
+                if (homeGesture != 0) recents.homeProgress(homeGesture, homeMotion.progress(), Protocol.GESTURE_CANCEL);
+                gesture = homeGesture = 0; pending = horizontal = false; return;
             }
             if (action == MotionEvent.ACTION_DOWN) {
                 Rect bounds = context.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
                 x = motion.getX(); y = motion.getY(); down = motion.getEventTime();
-                pending = recents.overviewSession() == 0 && bounds.width() < bounds.height() &&
+                pending = gesture == 0 && !recents.historyActive() && recents.overviewSession() == 0 && bounds.width() < bounds.height() &&
+                    x >= 0 && x <= bounds.width() && y <= bounds.height() &&
                     y >= bounds.height() - 28 * context.getResources().getDisplayMetrics().density;
+                if (pending) navigation.begin(x, y, down, bounds.width(), ViewConfiguration.get(context).getScaledTouchSlop());
             }
-            if (pending && action == MotionEvent.ACTION_MOVE &&
-                y - motion.getY() > ViewConfiguration.get(context).getScaledTouchSlop()) {
+            if (pending && action == MotionEvent.ACTION_MOVE) {
+                int direction = navigation.move(motion.getX(), motion.getY(), motion.getEventTime());
+                if (direction == NavigationGesture.PENDING) return;
                 pending = false;
                 // A finger resting on the navigation edge is not an adapter failure. The
                 // cross-process input contract deliberately rejects stale initial samples.
                 if (motion.getEventTime() - down > 1000) return;
-                gesture = recents.beginLocal(x, y, down, lifetime);
-                if (gesture != 0) pilfer.invoke(monitor);
+                if (direction == NavigationGesture.VERTICAL) {
+                    homeGesture = recents.beginHomeGesture();
+                    if (homeGesture != 0) {
+                        homeMotion.begin(x, y, down, context.getSystemService(WindowManager.class)
+                            .getMaximumWindowMetrics().getBounds().height(), ViewConfiguration.get(context).getScaledTouchSlop());
+                    } else gesture = recents.beginLocal(x, y, down, lifetime);
+                    if (gesture != 0 || homeGesture != 0) pilfer.invoke(monitor);
+                } else if (direction == NavigationGesture.HORIZONTAL && recents.canQuickSwitch()) {
+                    horizontal = true;
+                    pilfer.invoke(monitor);
+                }
+            }
+            if (horizontal && action == MotionEvent.ACTION_MOVE)
+                navigation.move(motion.getX(), motion.getY(), motion.getEventTime());
+            if (homeGesture != 0) {
+                homeMotion.move(motion.getX(), motion.getY(), motion.getEventTime());
+                int destination = Protocol.GESTURE_DRAG;
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    int release = homeMotion.end(motion.getX(), motion.getY(), motion.getEventTime(), action == MotionEvent.ACTION_CANCEL);
+                    destination = release == Protocol.GESTURE_CANCEL ? Protocol.GESTURE_CANCEL : Protocol.GESTURE_RECENTS;
+                }
+                recents.homeProgress(homeGesture, homeMotion.progress(), destination);
             }
             if (gesture != 0 && action != MotionEvent.ACTION_DOWN)
                 recents.updateLocal(gesture, action, motion.getX(), motion.getY(), motion.getEventTime());
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                pending = false; gesture = 0;
+                if (horizontal) {
+                    int direction = navigation.end(motion.getX(), motion.getY(), motion.getEventTime(), action == MotionEvent.ACTION_CANCEL);
+                    if (direction != 0) recents.quickSwitch(direction);
+                }
+                pending = horizontal = false; gesture = homeGesture = 0;
             }
         } catch (ReflectiveOperationException | RuntimeException error) { pause(); failure.run(); }
     }
@@ -132,7 +167,7 @@ final class ProviderInput {
         if (overviewChannel != null) { channelType.getMethod("dispose").invoke(overviewChannel); overviewChannel = null; }
         if (receiver != null) { disposeReceiver(receiver); receiver = null; }
         if (monitor != null) { monitorDispose.invoke(monitor); monitor = null; }
-        gesture = 0; pending = false;
+        gesture = homeGesture = 0; pending = horizontal = false;
     }
     private void disposeReceiver(Object wrapper) throws ReflectiveOperationException {
         Object disposable = receiverDispose.getDeclaringClass().isInstance(wrapper)

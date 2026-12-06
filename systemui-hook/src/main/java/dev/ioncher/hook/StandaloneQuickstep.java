@@ -22,6 +22,7 @@ final class StandaloneQuickstep {
     private final OverviewProvider overview;
     private final QuickstepHandoff policy;
     private final ProviderInput input;
+    private final HistoryOverview history;
     private final Binder lifetime = new Binder();
     private IQuickstepControl control;
     private boolean failed;
@@ -33,6 +34,7 @@ final class StandaloneQuickstep {
             long now = SystemClock.uptimeMillis();
             if (now < nextEligibilityCheck) return;
             nextEligibilityCheck = now + 500;
+            if (policy.phase() == QuickstepHandoff.ACTIVE) history.checkForeground();
             if (policy.phase() == QuickstepHandoff.STOCK && !failed && eligible() && overview.ready()) {
                 IQuickstepControl candidate = client.quickstepControl();
                 if (candidate != null && candidate.asBinder().isBinderAlive()) {
@@ -47,8 +49,14 @@ final class StandaloneQuickstep {
                        InteractiveRecents recents, OverviewProvider overview) throws ReflectiveOperationException {
         this.context = context; this.main = main; this.client = client;
         this.recents = recents; this.overview = overview;
-        input = new ProviderInput(context, loader, recents, () -> main.post(this::rollback));
         policy = new QuickstepHandoff();
+        history = new HistoryOverview(context, main, client,
+            () -> policy.phase() == QuickstepHandoff.ACTIVE && eligible());
+        recents.history(history);
+        client.overviewAction(() -> {
+            if (policy.phase() == QuickstepHandoff.ACTIVE && eligible()) recents.showOverview(false);
+        });
+        input = new ProviderInput(context, loader, recents, () -> main.post(this::rollback));
         overview.configure(main, recents, () -> main.post(this::rollback));
     }
     void start() { main.post(tick); }
@@ -125,6 +133,7 @@ final class StandaloneQuickstep {
                 case QuickstepHandoff.DRAIN_CLIENT:
                     input.pause();
                     overview.pause();
+                    history.close();
                     client.standaloneActive(false);
                     client.publishProviderState(false);
                     recents.stopAndDrain(() -> advance(QuickstepHandoff.SESSION_DRAINED, id, 0));

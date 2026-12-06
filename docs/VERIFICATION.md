@@ -324,3 +324,34 @@ Final validation for version 0.1.10-dev:
   checks passed. Outputs are in ignored dist/, including Ioncher-0.1.10-dev-kernelsu.zip.
 * Full stock-process death/restart during active ownership, missing acknowledgement recovery
   and real LSPosed service callbacks remain unverified. Watchdog blocking can require reboot.
+
+## 0.1.11-dev build and HOME history (2026-12-07, protocol 8)
+
+`ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests` completed successfully on
+the Android 14 x86_64 emulator. The launcher and legacy hook were updated with `adb
+install -r`; no physical phone was connected.
+
+* Host CTest: 5/5 suites, including native direction locking and switch-release decisions.
+* JVM: 27 bridge and 17 launcher tests, zero failures/errors/skips.
+* Android instrumentation: 36/36 launcher and 36/36 legacy-hook tests.
+* New history tests cover empty sessions, exclusion while live recents is active,
+  catalogue-bound selection, single pending launch, removal, lazy thumbnail request
+  deduplication, rejected oversized/mismatched images and stale generation callbacks.
+* New hook tests cover JNI direction lock, both switch directions, fling/pause/reverse,
+  cancelled/stale releases and invalid geometry. Task-order tests cover reversal after
+  MRU changes, removed tasks, boundaries, cache expiry, foreground changes and bad inputs.
+* All four Android lint tasks, 11 tooling/installer tests and packaging checks passed.
+  Both hook variants and native arm64-v8a/x86_64 libraries built. Artifact verification
+  additionally requires history/provider classes and both navigation JNI exports.
+* `dist/Ioncher-0.1.11-dev-kernelsu.zip`, launcher, legacy/API 82 hook, modern/API 101 hook,
+  test APKs and bridge AAR were packaged. Matching signers, 16KB zip alignment, ZIP
+  payload hashes and `dist/SHA256SUMS` all passed.
+
+These tests exercise the history UI lifecycle and decision contracts; they do not
+exercise privileged TaskCatalogue access from a real injected SystemUI, platform
+snapshot contents, task launch/dismissal permissions, actual LSPosed gestures or visual
+frame pacing. Android 15–17 and OEM runtime behavior remain unverified. HOME history
+is separate from the existing live app-origin recents session. Horizontal task switching
+uses a platform transition; interactive movement of two live task windows is outstanding.
+The own-provider setting remains off by default. Both APKs must be updated together
+because protocol 8 rejects protocol 7 and older peers.

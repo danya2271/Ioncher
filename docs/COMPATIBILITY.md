@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-07. Version 0.1.10-dev, protocol 7, versionCode 12.
+Updated: 2026-12-07. Version 0.1.11-dev, protocol 8, versionCode 13.
 Minimum SDK 34, target/compile SDK 37. Both APKs must be updated together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,16 +11,21 @@ Minimum SDK 34, target/compile SDK 37. Both APKs must be updated together.
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Standalone Quickstep in 0.1.10
+## Standalone Quickstep in 0.1.11
 
 The separate **Собственный Quickstep** setting requests the new path. It defaults off;
 normal HOME and the existing input relay remain available. This is an implemented
 experimental input provider, not a complete stock launcher replacement. It supports
 only portrait, primary display, the primary current user, gesture navigation, Ioncher
-as the selected HOME, and the existing fullscreen-app recents session. Full history,
-dismissal, overview from HOME and horizontal quick switch remain incomplete. In this
-mode horizontal navigation is not delegated to a disabled stock monitor. Leave the
-setting off when those features are required.
+as the selected HOME, and the existing fullscreen-app recents session. A separate HOME
+history panel now lists up to 32 eligible primary-user/display fullscreen tasks, with
+lazy thumbnails, task selection and dismissal. It holds no Shell transition and closes
+on client loss, HOME foreground loss, rollback or a two-minute session limit. Snapshot APIs
+never request a fresh capture; protected buffers are rejected and Binder images are
+bounded to 480px per edge. Native horizontal direction/release decisions trigger normal
+platform task-open transitions, with a five-second order cache for reverse switching.
+Interactive two-live-window quick switch and a unified app-origin history flow are still
+missing. Neither HOME history task APIs nor these gestures have physical/OEM validation.
 
 The SystemUI-local OverviewProvider validates the runtime interface on APIs 34–37.
 It supports the int/long/displayId state signatures. Optimized A14 SystemUI strips
@@ -81,7 +86,7 @@ certificate: AOSP Launcher3 uses its own system certificate. OEM recents package
 other Quickstep layouts, landscape/secondary displays and trackpads are
 not supported by the new relay. Horizontal quick switch is left to stock after direction
 lock; both directions are covered by hook-fixture tests, not physical gesture QA. Unknown contracts leave stock handling enabled.
-Protocol 7 is incompatible with protocols 4/5/6; update both APKs and reload injected processes.
+Protocol 8 is incompatible with earlier protocols, including 7; update both APKs and reload injected processes.
 The new `interactive_recents_v5` setting defaults on, can be disabled, and ignores older
 experiment flags. Ordinary HOME remains functional without the bridge. The default Shell
 adapter now owns eligible icon launch/return transitions with bounded tickets, selected-HOME
@@ -129,7 +134,7 @@ This is a functional foundation, not full Trebuchet parity.
 | Hidden apps, grid settings | yes | migration/backup |
 | Accessibility | native views/labels | TalkBack/device QA |
 | Notification dots | no | user-approved notification listener |
-| Custom recents / quick switch | experimental live-target cards | full history, dismissal, complete device validation |
+| Custom recents / quick switch | live-target cards; separate bounded HOME history with thumbnails/dismissal; native switch decision | unified app/history flow, interactive two-live-window switch, complete device validation |
 | Interactive home gesture | default relay plus opt-in SystemUI input provider | verified channel handoff on A14 emulator; real LSPosed gestures unverified |
 | Predictive back | platform default | custom back integration |
 | Private Space | no | dedicated SDK 35+ locked-profile UX |

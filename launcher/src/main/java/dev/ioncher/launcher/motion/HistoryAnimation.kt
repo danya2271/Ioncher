@@ -1,0 +1,130 @@
+package dev.ioncher.launcher.motion
+
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import dev.ioncher.bridge.IHistorySession
+import dev.ioncher.bridge.ITaskThumbnail
+import dev.ioncher.bridge.Protocol
+
+/** History is ordinary HOME UI, never a Shell transition parked behind a timeout. */
+class HistoryAnimation(private val authenticate: () -> Unit) {
+    interface Host : RecentsAnimation.Host {
+        fun showHistory(tasks: List<Bundle>, select: (Int) -> Unit, dismiss: (Int) -> Unit,
+                        home: () -> Unit, visible: (List<Int>) -> Unit)
+        fun thumbnail(taskId: Int, image: Bitmap?)
+        fun removeTask(taskId: Int)
+    }
+    companion object { @Volatile var active = false }
+    private val main = Handler(Looper.getMainLooper())
+    private var id = 0L
+    private var session: IHistorySession? = null
+    private var ids = emptySet<Int>()
+    private val requested = mutableSetOf<Int>()
+    private var progress = 0f
+    private var destination = Protocol.GESTURE_DRAG
+    private var motion: FrameMotion? = null
+    private var token = 0L
+    private var pendingAction = false
+    private val actionTimeout = Runnable { closeCurrent(true) }
+    fun start(sessionId: Long, tasks: Array<Bundle>, commands: IHistorySession) {
+        main.post {
+            if (RecentsAnimation.active) { runCatching { commands.finish(sessionId) }; return@post }
+            closeCurrent(true)
+            val host = RecentsAnimation.host as? Host
+            if (host == null) { runCatching { commands.finish(sessionId) }; return@post }
+            id = sessionId; session = commands; ids = tasks.map { it.getInt("taskId") }.toSet()
+            val current = ++token
+            progress = 0f; destination = Protocol.GESTURE_DRAG; active = true
+            motion = FrameMotion { value ->
+                if (token == current && session != null) {
+                    progress = value
+                    host.progress(value)
+                    RecentsAnimation.environment?.invoke(value)
+                }
+            }
+            host.showHistory(tasks.toList(), { task -> select(current, task) }, { task -> dismiss(current, task) },
+                { settle(current, false) }, { visible -> requestThumbnails(current, visible) })
+            host.progress(0f)
+        }
+    }
+    fun progress(sessionId: Long, value: Float, target: Int) {
+        main.post {
+            if (id != sessionId || session == null || pendingAction || destination != Protocol.GESTURE_DRAG) return@post
+            if (target == Protocol.GESTURE_DRAG) {
+                progress = value; RecentsAnimation.host?.progress(value)
+                RecentsAnimation.environment?.invoke(value)
+            } else settle(token, target == Protocol.GESTURE_RECENTS)
+        }
+    }
+    private fun settle(current: Long, show: Boolean) {
+        if (current != token || session == null || pendingAction) return
+        destination = if (show) Protocol.GESTURE_RECENTS else Protocol.GESTURE_CANCEL
+        val start = progress
+        val end = if (show) 1f else 0f
+        motion?.close()
+        motion = FrameMotion { fraction ->
+            if (current == token && session != null) {
+                progress = start + (end - start) * fraction
+                RecentsAnimation.host?.progress(progress)
+                RecentsAnimation.environment?.invoke(progress)
+                if (!show && fraction == 1f) closeCurrent(true)
+            }
+        }
+        motion?.start(320, MotionTiming::window)
+    }
+    private fun select(current: Long, task: Int) {
+        if (current != token || task !in ids || session == null || pendingAction) return
+        pendingAction = true
+        // Platform owns the task-open transition; don't fade HOME to fake a live app transform.
+        runCatching { session?.launchTask(id, task) }.onFailure { closeCurrent(true) }
+        main.postDelayed(actionTimeout, 1500)
+    }
+    private fun dismiss(current: Long, task: Int) {
+        if (current != token || task !in ids || session == null || pendingAction) return
+        runCatching { session?.dismissTask(id, task) }
+    }
+    private fun requestThumbnails(current: Long, visible: List<Int>) {
+        if (current != token || session == null) return
+        visible.take(3).filter { it in ids && requested.add(it) }.forEach { task ->
+            val requestedId = id
+            val reply = object : ITaskThumbnail.Stub() {
+                override fun thumbnail(sessionId: Long, taskId: Int, image: Bitmap?) {
+                    authenticate()
+                    require(sessionId == requestedId && taskId == task)
+                    require(image == null || (!image.isRecycled && image.width in 1..480 && image.height in 1..480 &&
+                        image.config == Bitmap.Config.ARGB_8888 && image.allocationByteCount <= 480 * 480 * 4))
+                    main.post {
+                        if (token == current && id == sessionId && taskId in ids)
+                            (RecentsAnimation.host as? Host)?.thumbnail(taskId, image)
+                    }
+                }
+            }
+            runCatching { session?.requestThumbnail(id, task, reply) }
+        }
+    }
+    fun removed(sessionId: Long, task: Int) {
+        main.post {
+            if (id != sessionId || task !in ids || session == null) return@post
+            ids = ids - task
+            (RecentsAnimation.host as? Host)?.removeTask(task)
+        }
+    }
+    fun ended(sessionId: Long) { main.post { if (id == sessionId) closeCurrent(false) } }
+    fun close() { main.post { closeCurrent(true) } }
+    private fun closeCurrent(notify: Boolean) {
+        token++
+        val previous = session
+        val previousId = id
+        session = null; id = 0
+        main.removeCallbacks(actionTimeout)
+        motion?.close(); motion = null
+        requested.clear(); ids = emptySet(); pendingAction = false
+        if (active) {
+            RecentsAnimation.host?.hide(); RecentsAnimation.environment?.invoke(0f)
+            active = false
+        }
+        if (notify && previous != null) runCatching { previous.finish(previousId) }
+    }
+}

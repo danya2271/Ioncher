@@ -1,6 +1,6 @@
 id=ioncher
 name=Ioncher Launcher (development)
-version=0.1.10-dev
-versionCode=12
+version=0.1.11-dev
+versionCode=13
 author=danya2271
 description=Installs Ioncher and legacy bridge (LSPosed 1.9.2/API 82). Android 14-17 target. Experimental standalone Quickstep requires verified SystemUI/Launcher3 input handoff; OEM and physical gesture support is not universal.
