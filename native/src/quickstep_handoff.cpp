@@ -16,12 +16,14 @@ HandoffEffect QuickstepHandoff::enter(HandoffPhase phase, HandoffAction action, 
 HandoffEffect QuickstepHandoff::advance(HandoffEvent event, std::uint64_t generation,
                                       std::int64_t now, HandoffRequirements r) {
     if (now < 0 || now > std::numeric_limits<std::int64_t>::max() - timeout_ms_ ||
-        static_cast<unsigned>(event) > static_cast<unsigned>(HandoffEvent::tick))
+        static_cast<unsigned>(event) > static_cast<unsigned>(HandoffEvent::stock_retained))
         throw std::invalid_argument("Invalid Quickstep handoff event/time");
     if (now < last_time_) return {}; // Out-of-order callbacks cannot revive ownership.
     // Stale generations must not advance the clock or acknowledge a new monitor.
     if (event != HandoffEvent::request && generation != generation_) return {};
     last_time_ = now;
+    if (event == HandoffEvent::stock_retained && phase_ == HandoffPhase::stopping_stock)
+        return enter(HandoffPhase::stock, HandoffAction::none, now);
     if (event == HandoffEvent::request) {
         if (phase_ != HandoffPhase::stock || !r.client_authenticated || !r.home_selected ||
             !r.gesture_navigation || !r.version_contract || !r.stock_disposal_ack ||

@@ -14,17 +14,21 @@ import dev.ioncher.launcher.motion.HomeSurfaceAnimator
 import dev.ioncher.launcher.motion.RecentsAnimation
 import dev.ioncher.bridge.IRecentsSession
 import dev.ioncher.bridge.IQuickstepInput
+import dev.ioncher.bridge.IQuickstepControl
 import android.os.Bundle
 
 object BridgeState {
     @Volatile var input: IQuickstepInput? = null
     @Volatile var quickstepLastSeenUptime = 0L
+    @Volatile var quickstepControl: IQuickstepControl? = null
+    @Volatile var standaloneLastSeenUptime = 0L
     @Volatile var systemUi: ISystemUiSession? = null
     @Volatile var status = "SystemUI не подключён"
     @Volatile var transitions = 0L
 
     fun quickstepConnected(now: Long = android.os.SystemClock.uptimeMillis()): Boolean =
-        input?.asBinder()?.isBinderAlive == true && now - quickstepLastSeenUptime in 0..1500
+        input?.asBinder()?.isBinderAlive == true &&
+            (now - quickstepLastSeenUptime in 0..1500 || now - standaloneLastSeenUptime in 0..1500)
 }
 
 /** STATUS_BAR_SERVICE restricts binding; verify platform-signed SystemUI on every call. */
@@ -108,6 +112,9 @@ class SystemUiBridgeService : Service() {
         val enabled = getSharedPreferences("workspace", MODE_PRIVATE)
             .getBoolean("interactive_recents_v5", true)
         return Protocol.CAP_OBSERVE or
+            (if (enabled && RecentsAnimation.host != null) Protocol.CAP_RECENTS_CLIENT else 0) or
+            (if (enabled && getSharedPreferences("workspace", MODE_PRIVATE)
+                .getBoolean("standalone_quickstep_v1", false)) Protocol.CAP_STANDALONE_REQUEST else 0) or
             (if (HomeSurfaceAnimator.target != null) Protocol.CAP_OWN_TRANSITION else 0) or
             (if (enabled && RecentsAnimation.host != null && BridgeState.quickstepConnected())
                 Protocol.CAP_INTERACTIVE_RECENTS else 0)
@@ -123,6 +130,8 @@ class SystemUiBridgeService : Service() {
     private fun clearSession() {
         BridgeState.input = null
         BridgeState.systemUi = null
+        BridgeState.standaloneLastSeenUptime = 0L
+        BridgeState.quickstepLastSeenUptime = 0L
         val previous = session
         val recipient = death
         session = null
@@ -135,6 +144,19 @@ class SystemUiBridgeService : Service() {
         override fun getProtocolVersion(): Int { authenticate(); return Protocol.VERSION }
         override fun getClientCapabilities(): Int { authenticate(); return clientCapabilities() }
         override fun getAnimationClient(): ILauncherAnimation { authenticate(); return animationBinder }
+        override fun getQuickstepControl(): IQuickstepControl? {
+            authenticate()
+            return BridgeState.quickstepControl?.takeIf { it.asBinder().isBinderAlive }
+        }
+        override fun setInputProviderState(active: Boolean, uptime: Long) {
+            authenticate()
+            val now = android.os.SystemClock.uptimeMillis()
+            require(uptime > 0 && now - uptime in 0..1500)
+            synchronized(lock) {
+                check(session != null) { "SystemUI session missing" }
+                BridgeState.standaloneLastSeenUptime = if (active) now else 0L
+            }
+        }
         override fun attachInput(input: IQuickstepInput?) {
             authenticate()
             requireNotNull(input)

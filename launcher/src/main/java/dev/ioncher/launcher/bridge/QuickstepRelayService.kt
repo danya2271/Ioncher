@@ -9,6 +9,7 @@ import android.os.Binder
 import android.os.IBinder
 import dev.ioncher.bridge.IQuickstepInput
 import dev.ioncher.bridge.IQuickstepRelay
+import dev.ioncher.bridge.IQuickstepControl
 import dev.ioncher.bridge.Protocol
 
 /** Separate input-only endpoint; MONITOR_INPUT does not grant access to surface capabilities. */
@@ -30,9 +31,16 @@ class QuickstepRelayService : Service() {
         override fun getProtocolVersion(): Int { authenticate(); return Protocol.VERSION }
         override fun getInputSession(): IQuickstepInput? {
             authenticate()
+            if (android.os.SystemClock.uptimeMillis() - BridgeState.standaloneLastSeenUptime in 0..1500)
+                return null
             val input = BridgeState.input?.takeIf { it.asBinder().isBinderAlive } ?: return null
             BridgeState.quickstepLastSeenUptime = android.os.SystemClock.uptimeMillis()
             return input
+        }
+        override fun attachControl(control: IQuickstepControl?) {
+            authenticate()
+            requireNotNull(control)
+            BridgeState.quickstepControl = control
         }
     }
     override fun onBind(intent: Intent): IBinder = binder

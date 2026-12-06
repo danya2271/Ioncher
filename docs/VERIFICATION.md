@@ -278,3 +278,49 @@ session; bounds/behavior were inspected with UIAutomator and tests, not pixel QA
 ./build.sh
 ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests
 ```
+
+## 0.1.10-dev standalone input provider (2026-12-07, protocol 7)
+
+The new provider has real Android effects around the C++ ownership policy. It defaults
+off and remains experimental. Normal HOME/default relay are preserved.
+
+A temporary two-process probe in ignored out/provider-probe ran in real AOSP14 x86_64
+Launcher3 and initialized SystemUI processes. The launcher relayed the authenticated
+stock control capability. SystemUI called suspendInput and received a positive disposal
+acknowledgement, created ProviderInput's own framework monitor and overview channel,
+disposed them, then received a positive resumeInput acknowledgement. The active input
+inventory had SystemUI UID 10117 owning Ioncher Quickstep and edge-swipe, no Launcher3
+swipe-up monitor, and a recents_animation_input_consumer. Logs recorded successful stock
+restoration; probe termination then removed instrumentation processes, so post-termination
+input inventory alone is not evidence of a persistent restored monitor. Emulator reboot
+returned to ordinary SystemUI/Launcher3 afterward. No physical phone was connected.
+
+Initial probes found and corrected two real optimized-ROM differences: stripped
+IOverviewProxy declarations/direct Stub.Proxy calls, and absent InputConsumerController
+plus inlined InputMonitorCompat methods. The runtime now supports Recents facade routing
+and direct framework channel creation. The automatic policy was correctly gated by
+keyguard during instrumentation; successful direct channel testing did not bypass or
+validate the production keyguard admission path. LSPosed was not injected by the harness.
+
+New device tests cover JNI ownership ordering/refusal/timeouts/closed handles, stock
+teardown/recreation suppression/restore, stale owner generations, multi-display and
+running-recents rejection, non-SystemUI callers, overview flag-width validation, Binder
+identity preservation, and drain acknowledgement only after Shell cleanup. Packaging
+checks require the provider classes and handoff JNI symbol for both supported ABIs.
+
+Outstanding: actual LSPosed callbacks, real-finger pilfer/input acknowledgement under load,
+full app -> overview -> app/HOME cycle, quick switch, full task history/dismissal,
+overview from HOME, OEM variants and Android 15–17 runtime tests. This revision does not
+establish iOS-level animation quality or Trebuchet parity.
+
+Final validation for version 0.1.10-dev:
+
+* ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests completed successfully.
+* Native CTest: 4/4 suites. JVM: 27 bridge tests, 17 launcher tests, zero failures.
+* Android 14 x86_64 instrumentation: 32/32 launcher, 29/29 hook tests passed.
+* Lint: launcher, bridge, legacy hook and modern hook passed.
+* Tooling/installer unit tests: 11/11 passed. Both hook variants and both native ABIs built.
+* KernelSU ZIP, signatures, 16KB alignment, provider classes, JNI exports and all SHA-256
+  checks passed. Outputs are in ignored dist/, including Ioncher-0.1.10-dev-kernelsu.zip.
+* Full stock-process death/restart during active ownership, missing acknowledgement recovery
+  and real LSPosed service callbacks remain unverified. Watchdog blocking can require reboot.

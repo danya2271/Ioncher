@@ -17,6 +17,7 @@ import dev.ioncher.bridge.ISystemUiSession;
 import dev.ioncher.bridge.ILauncherAnimation;
 import dev.ioncher.bridge.ITransitionFinish;
 import dev.ioncher.bridge.IQuickstepInput;
+import dev.ioncher.bridge.IQuickstepControl;
 import dev.ioncher.bridge.Protocol;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -32,6 +33,10 @@ final class BridgeClient implements ServiceConnection {
     private volatile boolean animationEnabled;
     private volatile ILauncherAnimation animation;
     private volatile boolean recentsEnabled;
+    private volatile boolean recentsClientReady;
+    private volatile boolean standaloneRequested;
+    private volatile boolean standaloneActive;
+    private volatile IQuickstepControl quickstepControl;
     private volatile java.util.function.BooleanSupplier recentsAvailable = () -> false;
     private volatile Runnable onDeath = () -> {};
     private final AtomicBoolean pending = new AtomicBoolean();
@@ -142,6 +147,22 @@ final class BridgeClient implements ServiceConnection {
     boolean canAnimate() { return animationEnabled && animation != null && remote != null; }
     void recentsAvailable(java.util.function.BooleanSupplier available) { recentsAvailable = available; }
     boolean canRecents() { return recentsEnabled && animation != null && remote != null; }
+    boolean recentsClientReady() { return recentsClientReady && animation != null && remote != null; }
+    boolean standaloneRequested() { return standaloneRequested; }
+    IQuickstepControl quickstepControl() { return quickstepControl; }
+    void standaloneActive(boolean active) { standaloneActive = active; }
+    void publishProviderState(boolean active) {
+        worker.post(() -> {
+            IIoncherBridge bridge = remote;
+            if (bridge == null) return;
+            try {
+                bridge.setInputProviderState(active && standaloneActive, android.os.SystemClock.uptimeMillis());
+                int capabilities = bridge.getClientCapabilities();
+                recentsEnabled = recentsAvailable.getAsBoolean() &&
+                    (capabilities & Protocol.CAP_INTERACTIVE_RECENTS) != 0;
+            } catch (RemoteException | RuntimeException error) { onDeath.run(); }
+        });
+    }
     void worker(Runnable action) { worker.post(action); }
     void recentsStarted(long id, android.os.Bundle[] tasks, dev.ioncher.bridge.IRecentsSession session) {
         worker.post(() -> {
@@ -196,7 +217,14 @@ final class BridgeClient implements ServiceConnection {
     private void pollCapabilities(IIoncherBridge bridge) {
         if (remote != bridge) return;
         try {
+            // Publish actual channel ownership, not a preference; expires at the launcher if
+            // either process/worker stops. All synchronous Binder calls stay on this worker.
+            bridge.setInputProviderState(standaloneActive, android.os.SystemClock.uptimeMillis());
+            quickstepControl = bridge.getQuickstepControl();
             int capabilities = bridge.getClientCapabilities();
+            standaloneRequested = (capabilities & Protocol.CAP_STANDALONE_REQUEST) != 0;
+            recentsClientReady = recentsAvailable.getAsBoolean() &&
+                (capabilities & Protocol.CAP_RECENTS_CLIENT) != 0;
             animationEnabled = (capabilities & Protocol.CAP_OWN_TRANSITION) != 0;
             recentsEnabled = recentsAvailable.getAsBoolean() &&
                 (capabilities & Protocol.CAP_INTERACTIVE_RECENTS) != 0;
@@ -262,6 +290,10 @@ final class BridgeClient implements ServiceConnection {
         remote = null;
         animationEnabled = false;
         recentsEnabled = false;
+        recentsClientReady = false;
+        standaloneRequested = false;
+        standaloneActive = false;
+        quickstepControl = null;
         animation = null;
         if (old != null && death != null) old.asBinder().unlinkToDeath(death, 0);
         death = null;

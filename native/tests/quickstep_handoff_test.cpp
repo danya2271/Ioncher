@@ -66,6 +66,14 @@ int main() {
     gate.advance(E::session_drained, next, 1720);
     check(gate.phase() == P::recovery_blocked && !gate.owns_input(), "Late ack revived owner");
     {
+        QuickstepHandoff refused;
+        auto g = refused.advance(E::request, 0, 100, ready()).generation;
+        refused.advance(E::stock_retained, g, 110);
+        check(refused.phase() == P::stock && !refused.owns_input(), "Refused teardown lost stock");
+        check(refused.advance(E::stock_monitor_released, g, 111).action == A::none,
+              "Late release after refusal acquired client input");
+    }
+    {
         QuickstepHandoff pending;
         auto g = pending.advance(E::request, 0, 100, ready()).generation;
         pending.advance(E::rollback, g, 110);

@@ -10,7 +10,7 @@ set_target_properties(ioncher_physics PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_options(ioncher_physics PRIVATE -Wall -Wextra -Werror)
 
 if(ANDROID)
-    add_library(ioncher SHARED src/jni.cpp src/motion_jni.cpp src/gesture_jni.cpp)
+    add_library(ioncher SHARED src/jni.cpp src/motion_jni.cpp src/gesture_jni.cpp src/handoff_jni.cpp)
     target_link_libraries(ioncher PRIVATE ioncher_physics android log)
     target_compile_options(ioncher PRIVATE -Wall -Wextra -Werror)
 else()

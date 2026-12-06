@@ -38,6 +38,7 @@ final class InteractiveRecents {
     private final RecentsAccess access;
     private final AtomicLong ids = new AtomicLong();
     private volatile Session active;
+    private final List<Runnable> drainListeners = new ArrayList<>();
     private final String descriptor = "android.view.IRecentsAnimationRunner";
 
     InteractiveRecents(Context context, Handler main, BridgeClient client, RecentsAccess access) {
@@ -55,7 +56,7 @@ final class InteractiveRecents {
             authenticateQuickstep(); overviewLocal(id, action, x, y, down, time);
         }
     };
-    private long beginLocal(float x, float y, long time, IBinder lifetime) {
+    long beginLocal(float x, float y, long time, IBinder lifetime) {
         GestureInput.validate(x, y, time, SystemClock.uptimeMillis());
         synchronized (InteractiveRecents.this) {
             if (active != null || lifetime == null || !eligible()) return 0;
@@ -91,7 +92,7 @@ final class InteractiveRecents {
             }
         }
     }
-    private void updateLocal(long id, int action, float x, float y, long time) {
+    void updateLocal(long id, int action, float x, float y, long time) {
         GestureInput.validate(x, y, time, SystemClock.uptimeMillis());
         Session session = active;
         if (session == null || session.id != id) return;
@@ -115,7 +116,7 @@ final class InteractiveRecents {
             }
         }
     }
-    private void overviewLocal(long id, int action, float x, float y, long down, long time) {
+    void overviewLocal(long id, int action, float x, float y, long down, long time) {
         GestureInput.validate(x, y, time, SystemClock.uptimeMillis());
         if (down < 1 || down > time || time - down > 15000 || action < 0 || action > 3)
             throw new IllegalArgumentException("Invalid overview input");
@@ -144,6 +145,40 @@ final class InteractiveRecents {
         }
     }
     boolean available() { return access.ready(); }
+    long overviewSession() {
+        Session session = active;
+        return session != null && !session.done.get() && session.destination == Protocol.GESTURE_RECENTS
+            ? session.id : 0;
+    }
+    void showOverview(boolean toggle) {
+        Session session = active;
+        if (session != null) {
+            if (toggle) session.finish(false);
+            else { session.destination = Protocol.GESTURE_RECENTS; session.progress(session.progress); }
+            return;
+        }
+        Rect bounds = context.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
+        long now = SystemClock.uptimeMillis();
+        long id = beginLocal(bounds.width() / 2f, bounds.height() - 1f, now, new Binder());
+        session = active;
+        if (id != 0 && session != null && session.id == id) {
+            session.destination = Protocol.GESTURE_RECENTS;
+            session.progress(1f);
+        }
+    }
+    void hideOverview(boolean home) {
+        Session session = active;
+        if (session != null) session.finish(home);
+    }
+    void stopAndDrain(Runnable completed) {
+        main.post(() -> {
+            synchronized (InteractiveRecents.this) {
+                if (active == null) { completed.run(); return; }
+                drainListeners.add(completed);
+                active.finish(false);
+            }
+        });
+    }
     private boolean eligible() {
         if (!available() || !client.canRecents()) {
             Log.i("IoncherHook", "Gesture retained by stock: adapter/client not ready");
@@ -638,6 +673,11 @@ final class InteractiveRecents {
             if (lifetime != null && inputDeath != null) lifetime.unlinkToDeath(inputDeath, 0);
             synchronized (InteractiveRecents.this) {
                 if (active == this) active = null;
+                if (active == null && !drainListeners.isEmpty()) {
+                    List<Runnable> completed = new ArrayList<>(drainListeners);
+                    drainListeners.clear();
+                    for (Runnable listener : completed) main.post(listener);
+                }
             }
             if (published) client.recentsEnded(id, cancelled);
             Log.i("IoncherHook", "Interactive recents completed; cancelled=" + cancelled +

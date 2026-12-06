@@ -1,53 +1,67 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-05. Version 0.1.9-dev: minimum SDK 34, target/compile SDK 37.
+Updated: 2026-12-07. Version 0.1.10-dev, protocol 7, versionCode 12.
+Minimum SDK 34, target/compile SDK 37. Both APKs must be updated together.
 
-| Target | Build target | Physical device | System swipe-to-home |
+| Target | Build target | Standalone input handoff | Actual LSPosed gestures |
 |---|---|---|---|
-| Android 14 / API 34 | minimum supported | NE2213 older monitor failed; 0.1.9 emulator tests | intermediate surface/blur/zoom and scripted recents relay tested; physical LSPosed gesture unverified |
-| Android 15 / API 35 | supported SDK range | not tested | relay implemented; runtime unverified |
-| Android 16 / API 36 | supported SDK range | earlier revision emulator tested; no physical device | relay implemented; current runtime unverified |
-| Android 17 / API 37 | compile target | not tested | relay implemented; runtime unverified |
-| HyperOS / ColorOS / other OEM | no guarantee | not tested | no OEM bypass |
+| Android 14 / API 34 | minimum supported | live x86_64 SystemUI/Launcher3 disposal, channel creation and restore tested | new provider unverified on physical hardware |
+| Android 15 / API 35 | supported SDK range | source contracts adapted; runtime unverified | unverified |
+| Android 16 / API 36 | supported SDK range | modern overview signature and RecentsDisplayModel adapter; runtime unverified | unverified; multi-display input ownership refused |
+| Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
+| HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Standalone Quickstep feasibility
+## Standalone Quickstep in 0.1.10
 
-Selecting a third-party HOME does not select the SystemUI overview provider. AOSP
-Android 14–17 resolve that separately from the package named by
-`config_recentsComponentName`; their `OverviewProxyService` / `LauncherProxyService`
-then resolves the `QUICKSTEP_SERVICE` action with `MATCH_SYSTEM_ONLY`. On Android 14,
-`STATUS_BAR_SERVICE` is signature-only. Android 16/17 additionally recognize the
-system-only `recents` permission flag. Installing an ordinary Ioncher APK under a
-system-looking path is therefore not sufficient to make it a valid Quickstep service.
-The resource may also be non-overlayable on a particular ROM, and Android 15–17 OEM
-overlays have not been tested. Do not change the HOME default, overlay the framework
-resource, disable Launcher3, or start a second input monitor as a workaround.
+The separate **Собственный Quickstep** setting requests the new path. It defaults off;
+normal HOME and the existing input relay remain available. This is an implemented
+experimental input provider, not a complete stock launcher replacement. It supports
+only portrait, primary display, the primary current user, gesture navigation, Ioncher
+as the selected HOME, and the existing fullscreen-app recents session. Full history,
+dismissal, overview from HOME and horizontal quick switch remain incomplete. In this
+mode horizontal navigation is not delegated to a disabled stock monitor. Leave the
+setting off when those features are required.
 
-The current supported prototype continues to use the configured provider's own input
-monitor and defers its stock gesture until admission; Launcher3 remains required for
-interactive gestures. A standalone replacement needs a per-version system integration
-that passes the service permission/resolution checks, negotiates each Overview Binder
-contract and shell capability set, and waits for the old provider to dispose its input
-monitor before enabling a new one. Until that integration and its rollback path have
-passed device tests on each supported release, standalone-provider mode is unavailable.
-An Android-independent C++ handoff policy now models those acknowledgements, ownership,
-timeouts, stale generations and fail-closed rollback for host tests. It is not wired to
-Android service binding or an input monitor and does not change provider ownership.
-The Android 14 emulator's optimized SystemUI was also inspected: its recents controller
-uses the reason-first `cancel(String, boolean, boolean)` order, while the source-order
-contract is retained for other releases. A platform-signed isolated probe exercised the
-live handler's exact-runner cancellation and repeated-cancel behavior. Unknown layouts
-still disable this recovery path.
+The SystemUI-local OverviewProvider validates the runtime interface on APIs 34–37.
+It supports the int/long/displayId state signatures. Optimized A14 SystemUI strips
+AIDL declarations and uses direct Stub.Proxy casts: that layout retains the stock
+Binder and takes overview commands from the SystemUI Recents facade. The ordinary
+service remains bound for system callbacks. Ioncher does not replace the OS configured
+recents package or make arbitrary third-party launchers privileged. Both LSPosed scopes
+(SystemUI and com.android.launcher3) are still needed, but the new monitor's gesture
+samples are delivered directly to SystemUI, not through stock's gesture consumer.
 
-The native `ioncher` library contains deterministic C++ motion/gesture math and analytic
-springs; native batched-frame/JNI parity is tested on the Android 14 x86_64 emulator.
-The hook APK is built with its own copy of the library so its Quickstep input policy can
-use native code in that process. The instrumented hook-APK JNI check and full workflow passed on Android 14
-x86_64 (32 launcher and 19 hook tests). JNI linkage failures fall back to Java. This does **not** implement an Ioncher Quickstep provider, hook the Android
-compositor, transfer surface ownership to C++, or move View drawing/Binder/SurfaceControl
-transactions out of Android. Android 15–17, physical native-hook loading, OEM behavior,
-and physical frame pacing remain unverified. Gesture capture still depends on LSPosed
-injection into the configured Quickstep package and that provider's input monitor.
+StockInputLease checks no stock recents animation is running, blocks recreation,
+disposes the monitor/receiver, unregisters the overview consumer and verifies all
+three results before acknowledging. Only platform-signed SystemUI may use its control
+Binder; only the configured privileged Launcher3 may publish it or acknowledge disposal.
+Generations and owner lifetimes prevent replay. The native QuickstepHandoff policy is
+now connected through JNI, with registry IDs instead of raw native pointers. Missing
+proofs/native loading refuse takeover. Unknown or partial teardown never means success.
+
+SystemUI then creates its own framework InputMonitor and named overview input channel.
+It never destroys another channel to make room. Client loss, lockscreen, HOME/user/nav
+changes or input failure stop new input, drain the owned Shell session, dispose channels
+and only then restore stock. A watchdog with unconfirmed drain/disposal blocks acquisition;
+restart SystemUI/reboot may be needed. The stock-side lifetime death handler restores its
+channels after SystemUI process death. Multi-display InputMonitorDisplayModel is explicitly
+refused; legacy null fields do not count as proof of releasing modern monitors.
+
+On AOSP Android 14 x86_64, a temporary two-process instrumentation probe used real stock
+and SystemUI UIDs. It exercised authenticated suspension, direct SystemUI channel creation,
+disposal and acknowledged stock restore. InputDispatcher inventory during the active
+interval showed only the SystemUI-owned Ioncher Quickstep and normal edge-swipe monitors,
+with no stock swipe-up monitor, plus the overview input channel. The policy JNI and
+mock lifecycle contracts are separately instrumented. This is not evidence that actual
+LSPosed callbacks, input pilfer, overview rendering or physical animation pacing work.
+Automatic activation remained gated by instrumentation's keyguard state; the successful
+channel probe deliberately tested the lower-level mechanism without claiming that path.
+The emulator was rebooted after instrumentation to restore normal SystemUI.
+
+The native library still calculates motion/gesture data rather than drawing all Android
+windows. Kotlin/Java retain Choreographer, View, Binder, surface transaction and Shell
+completion responsibilities. Host tests do not require an Android SDK. Missing motion
+JNI can fall back to Java; the ownership policy instead refuses standalone input.
 
 Two separate bridge APKs are built. The default `systemui-hook.apk` uses legacy
 Xposed API 82 callbacks and metadata, suitable at the API level for LSPosed 1.9.2.
@@ -67,7 +81,7 @@ certificate: AOSP Launcher3 uses its own system certificate. OEM recents package
 other Quickstep layouts, landscape/secondary displays and trackpads are
 not supported by the new relay. Horizontal quick switch is left to stock after direction
 lock; both directions are covered by hook-fixture tests, not physical gesture QA. Unknown contracts leave stock handling enabled.
-Protocol 6 is incompatible with protocols 4/5; update both APKs and reload injected processes.
+Protocol 7 is incompatible with protocols 4/5/6; update both APKs and reload injected processes.
 The new `interactive_recents_v5` setting defaults on, can be disabled, and ignores older
 experiment flags. Ordinary HOME remains functional without the bridge. The default Shell
 adapter now owns eligible icon launch/return transitions with bounded tickets, selected-HOME
@@ -83,7 +97,7 @@ Physical Android 14 testing of 0.1.4 and the initial 0.1.5 monitor-based attempt
 FAILED: InputDispatcher showed `[Gesture Monitor] swipe-up` cancelling Ioncher's
 competing input monitor before its MOVE/UP delivery. A published target consequently
 ended with input-cancel or the watchdog. Successful stock HOME returns were not credited.
-The replacement uses Quickstep's own input consumer/monitor. SystemUI authenticates
+The default relay uses Quickstep's own input consumer/monitor. SystemUI authenticates
 its UID and arms completion, Binder death and a timeout before admission. Stock sees DOWN in deferred mode; horizontal input stays stock. No stock
 Recents request is launched for an admitted vertical stream; SystemUI starts the single Shell
 session. The original Quickstep implementation handles gestures refused at admission.
@@ -116,7 +130,7 @@ This is a functional foundation, not full Trebuchet parity.
 | Accessibility | native views/labels | TalkBack/device QA |
 | Notification dots | no | user-approved notification listener |
 | Custom recents / quick switch | experimental live-target cards | full history, dismissal, complete device validation |
-| Interactive home gesture | experimental switchable adapter | single-monitor relay implemented; physical LSPosed input unverified |
+| Interactive home gesture | default relay plus opt-in SystemUI input provider | verified channel handoff on A14 emulator; real LSPosed gestures unverified |
 | Predictive back | platform default | custom back integration |
 | Private Space | no | dedicated SDK 35+ locked-profile UX |
 

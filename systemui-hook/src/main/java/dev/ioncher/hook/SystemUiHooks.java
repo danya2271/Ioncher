@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class SystemUiHooks {
     private final HookRuntime runtime;
     private final RecentsAccess recents = new RecentsAccess();
+    private final OverviewProvider overview = new OverviewProvider();
     private final AtomicBoolean installed = new AtomicBoolean();
     private final AtomicBoolean applicationHook = new AtomicBoolean();
 
@@ -21,7 +22,10 @@ final class SystemUiHooks {
     void install(String packageName, String applicationClass, ClassLoader loader) {
         if (Protocol.QUICKSTEP_PACKAGE.equals(packageName)) {
             if (Build.VERSION.SDK_INT >= 34 && Build.VERSION.SDK_INT <= 37 &&
-                applicationHook.compareAndSet(false, true)) new QuickstepHooks(runtime).install(loader);
+                applicationHook.compareAndSet(false, true)) {
+                new StockInputLease().install(runtime, loader);
+                new QuickstepHooks(runtime).install(loader);
+            }
             return;
         }
         if (!Protocol.SYSTEM_UI_PACKAGE.equals(packageName) ||
@@ -31,6 +35,7 @@ final class SystemUiHooks {
             if (applicationClass == null) throw new ClassNotFoundException("No SystemUI Application class");
             Class<?> app = Class.forName(applicationClass, false, loader);
             recents.install(runtime, loader);
+            overview.install(runtime, loader);
             Method onCreate = app.getMethod("onCreate");
             runtime.afterSuccess(onCreate, (receiver, args) -> {
                 try {
@@ -51,12 +56,25 @@ final class SystemUiHooks {
         Handler main = new Handler(Looper.getMainLooper());
         BridgeClient client = new BridgeClient(context, main, worker, "API " + Build.VERSION.SDK_INT);
         recents.captureInitialized(context, loader);
+        overview.captureInitialized(loader);
         InteractiveRecents interactive = new InteractiveRecents(context, main, client, recents);
         HomeTransitionController windows = new HomeTransitionController(context, main, client);
         client.windowController(windows);
         client.inputSession(interactive.input);
         client.recentsAvailable(interactive::available);
-        client.onClientDeath(() -> { interactive.clientDied(); windows.clientDied(); });
+        StandaloneQuickstep provider;
+        try {
+            provider = new StandaloneQuickstep(context, loader, main, client, interactive, overview);
+            provider.start();
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            provider = null;
+            Log.w("IoncherHook", "Standalone input unavailable; stock relay retained", unavailable);
+        }
+        StandaloneQuickstep standalone = provider;
+        client.onClientDeath(() -> {
+            interactive.clientDied(); windows.clientDied();
+            if (standalone != null) standalone.clientDied();
+        });
         client.start();
         worker.post(() -> {
             try {

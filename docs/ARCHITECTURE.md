@@ -18,7 +18,7 @@ can transfer SurfaceControl capabilities, but does not bypass caller permission
 checks or all SELinux policy. Corner radius / background blur are not universally
 available public operations.
 
-## Current data path (0.1.9-dev, protocol 6)
+## Current data path (0.1.10-dev, protocol 7)
 
 1. The launcher is an ordinary HOME app and keeps working without root.
 2. The module loads only in SystemUI and configured Launcher3. There are no
@@ -32,8 +32,18 @@ available public operations.
    provider. App launch aliases are resolved, and a reused task may match the ticket's
    package/user while still reporting its old root activity. Tickets expire after
    1500 ms and cannot authorize another user's window.
-6. Gesture input waits for direction lock. Horizontal/diagonal input remains stock;
-   admitted upward input uses the existing Quickstep monitor and one Shell session.
+6. The default relay uses stock's monitor and direction lock. The opt-in standalone
+   path obtains an authenticated stock disposal acknowledgement before creating a
+   SystemUI-owned monitor and overview channel. It routes samples locally into the
+   same Shell session, without forwarding gesture events through Launcher3.
+7. The launcher publishes CAP_RECENTS_CLIENT independently from input readiness, avoiding
+   a circular startup dependency. CAP_STANDALONE_REQUEST is a preference, not readiness.
+   SystemUI reports actual channel ownership on its worker with a 1500ms freshness bound;
+   only a live input Binder plus recent relay/provider status enables interactive recents.
+8. The C++ handoff machine is wired through QuickstepHandoff JNI. Android effects follow
+   stop stock -> verified disposal -> create Ioncher -> active. Rollback pauses input
+   and overview commands -> drains Shell -> disposes Ioncher -> restores stock -> ack.
+   Stale acknowledgements cannot affect another generation. Unknown cleanup blocks recovery.
 
 ## Native motion boundary
 
@@ -47,17 +57,28 @@ in HOME. This is a math/data-path migration, not a native renderer: no View, Sur
 transaction, SystemUI executor, transition ownership or completion path is moved into
 the C++ library.
 
-The platform's configured Quickstep service still creates the system input consumer and
-monitor. Ioncher only hooks its input consumer after LSPosed scope is enabled for
-`com.android.launcher3`; selecting Ioncher as HOME is not sufficient. Therefore the
-current path is not independent of Trebuchet. Registering Ioncher as the OS Quickstep
-provider requires a separate Android-version/OEM adapter for OverviewProxyService,
-privileged service binding and Shell lifecycle. AOSP additionally resolves
-`QUICKSTEP_SERVICE` with `MATCH_SYSTEM_ONLY`; Android 14 requires signature permission,
-while Android 15–17 add the system-only `recents` permission flag. Replacing the intent
-or HOME role alone cannot pass those checks. No standalone provider is implemented,
-and the old monitor is never displaced
-until an exact cleanup acknowledgement/verified teardown exists.
+The stock lease control Binder is relayed through the authenticated launcher service,
+but only platform-signed SystemUI can invoke it. The control never transports surfaces.
+Its callbacks validate Launcher3's UID. Synchronous Binder work stays on worker threads;
+main owns monitor lifecycle and the captured Shell executor owns transition cleanup.
+A bounded native registry holds the C++ policy; JNI IDs are not native memory addresses.
+The input listener catches adapter failures so InputChannelCompat can acknowledge events.
+
+The runtime overview adapter covers OverviewProxyService (14/15) and LauncherProxyService
+(16/17), preserving system callbacks and original exception behavior. Full typed contracts
+use an in-process wrapper with the original Binder identity. R8-stripped interfaces retain
+the stock endpoint because optimized callers may cast it to Stub.Proxy; the Recents facade
+routes toggle/show/hide instead. Stock stays bound for assistant/taskbar/system callbacks.
+Its input adapter is needed for teardown, recreation suppression and restore, not event
+processing after takeover. This does not install Ioncher as config_recentsComponentName,
+replace TransitionPlayer, grant privileges to arbitrary HOME packages or remove the stock
+APK dependency. Missing or ambiguous contracts preserve stock handling.
+
+The new mode defaults off because horizontal quick switch, overview from HOME, complete
+task history/dismissal and real LSPosed gesture delivery are incomplete/unverified. See
+COMPATIBILITY.md for runtime evidence and recovery limitations. A14 optimized input wrappers
+are optional: SystemUI creates framework InputMonitor/IWindowManager channels directly and
+uses the runtime event receiver solely for callbacks and input acknowledgement.
 
 ## Window transitions
 

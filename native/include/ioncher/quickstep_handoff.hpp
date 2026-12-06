@@ -10,7 +10,7 @@ enum class HandoffPhase {
 };
 enum class HandoffEvent {
     request, stock_monitor_released, client_ready, rollback, session_drained,
-    client_monitor_released, stock_ready, tick
+    client_monitor_released, stock_ready, tick, stock_retained
 };
 enum class HandoffAction {
     none, stop_stock, start_client, drain_client, dispose_client,

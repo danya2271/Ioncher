@@ -8,7 +8,7 @@ LSPosed SystemUI adapter. **Early development, not a finished Quickstep replacem
 * `launcher`: Kotlin HOME app, LauncherApps, native Android widget hosting,
   accessible platform icons, Android wallpaper and Choreographer-driven motion.
 * `native`: host-testable C++ springs, gesture-decision state and batched
-  window/recents frame geometry behind JNI. It consumes samples supplied by the
+  window/recents frame geometry and single-owner Quickstep handoff policy behind JNI. It consumes samples supplied by the
   selected navigation provider; it does not capture system input, register as
   Quickstep, own Android surfaces or complete Shell transitions. Kotlin/Java
   adapters keep Android lifecycle and Binder responsibilities.
@@ -52,12 +52,12 @@ Install `dist/launcher.apk` and `dist/systemui-hook.apk` or use the optional Ker
 ZIP. The default bridge is the **legacy** build for LSPosed 1.9.2 and other compatible
 legacy Xposed runtimes. Select Ioncher through Android's HOME role picker. Enable
 SystemUI Bridge with scope `com.android.systemui` **and** `com.android.launcher3`,
-then restart/reboot. The second scope supplies the existing Quickstep input stream.
+then restart/reboot. The second scope supplies the default relay and verifies stock input teardown for the opt-in standalone provider.
 For a modern API 101+ runtime, `dist/systemui-hook-modern.apk` is available separately.
 Both bridge variants share a package ID and signer: install only one at a time.
 Zygisk release numbers and Xposed API levels are separate; Zygisk alone is not an
 Xposed framework. The launcher also works without the bridge.
-Version **0.1.9-dev / protocol 6** requires updating both APKs together, then
+Version **0.1.10-dev / protocol 7** requires updating both APKs together, then
 rebooting to reload SystemUI and Launcher3. The legacy APK uses Xposed API 82;
 Zygisk 1.9.2 is a different version namespace from libxposed API 101.
 
@@ -75,6 +75,15 @@ Quickstep through its supported deferred-start consumer; no second input monitor
 created. Missing client, unsupported layout, keyguard or rejected admission preserves
 stock handling. The surface endpoint is restricted to SystemUI; the input-only endpoint
 authenticates the configured privileged Launcher3 UID.
+
+The separate **«Собственный Quickstep»** setting requests SystemUI-owned gesture and
+recents input channels. It defaults off. A C++ ownership policy requires authenticated
+stock teardown before creating Ioncher's monitor; rollback drains Shell and disposes
+Ioncher before restoring stock. The stock service stays bound for other system callbacks.
+This is still experimental: primary user/display, portrait, fullscreen-app vertical input;
+full history, dismissal, overview from HOME and horizontal quick switch are incomplete.
+The live A14 emulator channel handoff/restore is tested; actual LSPosed gestures and
+Android 15–17/OEM runtime behavior remain unverified.
 
 Android 14 emulator tests and scripted real-Shell sessions are recorded in
 [verification](docs/VERIFICATION.md). Actual LSPosed finger gestures, physical frame

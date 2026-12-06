@@ -193,4 +193,27 @@ public class RecentsLifecycleTest {
             assertEquals(1, f.finishes);
         });
     }
+    @Test public void providerDrainAcknowledgesOnlyAfterShellCleanupAndAdmissionRelease() {
+        Fixture[] fixture = new Fixture[1];
+        int[] drained = {0};
+        main(() -> {
+            Fixture f = fixture[0] = new Fixture();
+            f.requestFinish();
+            f.lateStart();
+            f.interactive.stopAndDrain(() -> drained[0]++);
+            assertEquals(0, drained[0]);
+        });
+        main(() -> {
+            Fixture f = fixture[0];
+            assertEquals(0, drained[0]);
+            assertSame(f.session, get(f.interactive, "active"));
+            f.drain();
+            assertEquals(0, drained[0]);
+        });
+        main(() -> assertNull(get(fixture[0].interactive, "active")));
+        main(() -> {
+            assertEquals(1, drained[0]);
+            assertEquals(List.of("finish", "shell-cleanup"), fixture[0].events);
+        });
+    }
 }

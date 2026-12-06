@@ -53,6 +53,14 @@ def inspect_apk(apk, tools, entry=None, modern=False):
             require(b"Ldev/ioncher/hook/QuickstepOwnershipTest;" not in dex,
                     f"Instrumentation test leaked into production APK: {apk}")
             require(entry.replace(".", "/").encode() in dex, f"Entry class absent from DEX: {apk}")
+            for provider_class in ("StandaloneQuickstep", "StockInputLease", "ProviderInput", "OverviewProvider"):
+                require(f"Ldev/ioncher/hook/{provider_class};".encode() in dex,
+                        f"Quickstep provider component absent: {provider_class} in {apk}")
+            for abi in ("arm64-v8a", "x86_64"):
+                library = f"lib/{abi}/libioncher.so"
+                require(library in names, f"Native policy library absent: {library} in {apk}")
+                require(b"Java_dev_ioncher_bridge_QuickstepHandoff_step" in archive.read(library),
+                        f"Native handoff JNI symbol absent: {library} in {apk}")
             require(b"Lde/robv/android/xposed/XposedBridge;" not in dex or not modern,
                     f"Modern APK references legacy API: {apk}")
             require(b"Lio/github/libxposed/api/XposedModule;" not in dex or modern,

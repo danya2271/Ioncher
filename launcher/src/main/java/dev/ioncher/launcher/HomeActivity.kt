@@ -880,6 +880,27 @@ class HomeActivity : Activity() {
                         .putBoolean("interactive_recents_v5", !interactive).apply()
                 }.setNegativeButton("Отмена", null).show()
         }
+        val standalone = getSharedPreferences("workspace", MODE_PRIVATE)
+            .getBoolean("standalone_quickstep_v1", false)
+        val standaloneActive = android.os.SystemClock.uptimeMillis() -
+            BridgeState.standaloneLastSeenUptime in 0..1500
+        row(system, "Собственный Quickstep", when {
+            standaloneActive -> "Ввод принадлежит Ioncher"
+            standalone -> "Запрошен · ожидание совместимого адаптера"
+            else -> "Экспериментальный · выключен"
+        }, "spark", BLUE) {
+            AlertDialog.Builder(this).setTitle("Quickstep Ioncher")
+                .setMessage("SystemUI создаёт собственные каналы ввода только после подтверждённого " +
+                    "освобождения штатного Quickstep. Нужны оба scope LSPosed, Ioncher по умолчанию " +
+                    "и включённые системные жесты. Пока: основной дисплей, портрет, один пользователь. " +
+                    "Полная история недавних, quick switch и совместимость OEM ещё не подтверждены. " +
+                    "Выключение завершает переход и возвращает штатные каналы; " +
+                    "при неподтверждённом таймауте может потребоваться перезагрузка SystemUI.")
+                .setPositiveButton(if (standalone) "Выключить" else "Включить") { _, _ ->
+                    getSharedPreferences("workspace", MODE_PRIVATE).edit()
+                        .putBoolean("standalone_quickstep_v1", !standalone).apply()
+                }.setNegativeButton("Отмена", null).show()
+        }
         row(system, "Мост SystemUI", "Состояние подключения", "info", BLUE) {
             AlertDialog.Builder(this).setTitle("SystemUI")
                     .setMessage("${BridgeState.status}\nПереходов: ${BridgeState.transitions}\n" +
