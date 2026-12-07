@@ -13,6 +13,9 @@ SUITES = (
     ("systemui-hook", "systemui-hook/build/outputs/apk/legacy/debug/systemui-hook-legacy-debug.apk",
      "systemui-hook/build/outputs/apk/androidTest/legacy/debug/systemui-hook-legacy-debug-androidTest.apk",
      "dev.ioncher.hook.test/androidx.test.runner.AndroidJUnitRunner"),
+    ("quickstep-provider", "quickstep-provider/build/outputs/apk/debug/quickstep-provider-debug.apk",
+     "quickstep-provider/build/outputs/apk/androidTest/debug/quickstep-provider-debug-androidTest.apk",
+     "dev.ioncher.quickstep.test/androidx.test.runner.AndroidJUnitRunner"),
 )
 
 

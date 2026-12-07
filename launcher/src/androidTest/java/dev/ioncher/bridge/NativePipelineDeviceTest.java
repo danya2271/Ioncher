@@ -7,6 +7,37 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class NativePipelineDeviceTest {
+    @Test public void quadraticClosureMatchesReferenceAndPreservesReverseVelocity() {
+        assertTrue(NativeMotion.available());
+        double[] initial = {1, -1.3, 0, 500, 900, 100};
+        double[] actual = new double[6], reference = new double[6];
+        for (boolean carry : new boolean[]{false, true}) {
+            for (int i = 0; i <= 120; i++) {
+                double time = i * .34 / 120;
+                NativeMotion.quadraticFrame(initial, time, .34, carry, actual);
+                NativeMotion.quadraticFrameJava(initial, time, .34, carry, reference);
+                assertArrayEquals(reference, actual, .0000001);
+            }
+        }
+        NativeMotion.quadraticFrame(initial, 0, .34, true, actual);
+        assertEquals(initial[0], actual[0], 0);
+        assertEquals(initial[1], actual[1], .000001);
+        assertTrue(NativeMotion.available());
+    }
+    @Test public void nativeRetargetCarriesSpeedAndMatchesReferenceAtAllRefreshRates() {
+        assertTrue(NativeMotion.available());
+        for (double hz : new double[]{60, 90, 120}) {
+            double[] nativeState = {0, 0, 1, 100, 0, 1000};
+            double[] reference = nativeState.clone();
+            for (int i = 0; i < 36; i++) {
+                if (i == 12) { nativeState[2] = reference[2] = 0; nativeState[5] = reference[5] = 50; }
+                NativeMotion.springStep(nativeState, 1 / hz, 3.5);
+                NativeMotion.springStepJava(reference, 1 / hz, 3.5);
+                assertArrayEquals(reference, nativeState, .0000001);
+            }
+        }
+        assertTrue("Spring JNI silently fell back", NativeMotion.available());
+    }
     @Test public void batchedFramesMatchReferenceForOneTwoAndThirtyTwoTasks() {
         assertTrue("JNI library unavailable", NativeMotion.available());
         for (int count : new int[]{1, 2, 32}) {

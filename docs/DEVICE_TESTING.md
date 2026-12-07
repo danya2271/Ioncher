@@ -1,3 +1,33 @@
+# Current revision: 0.1.12-dev / protocol 9
+
+Update the complete KernelSU ZIP and reboot to load matching launcher, hook and system
+provider payloads. Configured takeover requires SystemUI scope; the legacy relay without
+a mounted system provider also needs Launcher3 scope. Select Ioncher as HOME and opt into
+Собственный Quickstep. Health flags can be checked with
+`dumpsys activity service dev.ioncher.quickstep/.ProviderControlService`.
+
+Check app -> HOME -> same app, app -> HOME -> another app, opening -> immediate close,
+close -> immediate reopen, repeated retargets, input cancellation, client death, lockscreen
+and timeout. Verify only the latest transition controls depth/blur, endpoint commits occur
+and no Ioncher wrappers remain. Closing should use quadratic ease-out over 340 ms.
+Verify tapping empty space and a bottom HOME gesture exit both overview modes. Older
+cards must be to the left; pulling right reveals them, and tapping their exposed edge
+must select the correct task. During close-to-HOME, tap another icon before settlement
+ends; ensure it launches, recents finishes once and no input consumer remains parked.
+Measure frame pacing with blur enabled/disabled on physical hardware; fixed-radius blur
+opacity is not by itself proof of lower GPU cost.
+Test card snapping in both directions, touch takeover during entry/snap, cancellation,
+multitouch and upward HOME-history dismissal. The live app-origin panel and HOME history
+are still separate; full history and dismissal are not yet available in the live session.
+
+The final motion revision was built and instrumented on Android 14 x86_64. The physical
+phone was not connected for final testing. Contract tests for 35–37 do not replace device
+runs. The real WMShell harness was keyguard-gated and did not validate merged animation
+ownership. Preserve this distinction when recording results.
+
+The earlier version-specific procedure below remains useful for legacy relay validation;
+its scope, protocol and timing statements are historical.
+
 # Device validation and recovery
 
 The connected NE2213 running Android 14 / LineageOS 21 was used for launcher tests,

@@ -9,6 +9,72 @@ public final class NativeMotion {
     }
     private NativeMotion() {}
     public static boolean available() { return loaded; }
+    public static float quadratic(float time) {
+        finite(time);
+        float t = Math.max(0, Math.min(1, time));
+        return t * (2 - t);
+    }
+    public static void quadraticFrame(double[] initial, double seconds, double duration,
+                                      boolean carryVelocity, double[] out) {
+        if (initial == null || initial.length < 3 || initial.length > 24 || initial.length % 3 != 0 ||
+            out == null || out.length != initial.length) throw new IllegalArgumentException("Invalid quadratic state");
+        finite(seconds); finite(duration);
+        if (seconds < 0 || duration < .1 || duration > 1) throw new IllegalArgumentException("Invalid quadratic sample");
+        for (int i = 0; i < initial.length; i++) {
+            finite(initial[i]);
+            if (Math.abs(initial[i]) > (i % 3 == 1 ? 1000000 : 32768))
+                throw new IllegalArgumentException("Invalid quadratic channel");
+        }
+        if (loaded) {
+            try { nativeQuadraticFrame(initial, seconds, duration, carryVelocity, out); return; }
+            catch (LinkageError unavailable) { loaded = false; }
+        }
+        quadraticFrameJava(initial, seconds, duration, carryVelocity, out);
+    }
+    static void quadraticFrameJava(double[] initial, double seconds, double duration,
+                                   boolean carryVelocity, double[] out) {
+        double t = Math.max(0, Math.min(1, seconds / duration)), u = 1 - t;
+        for (int i = 0; i < initial.length; i += 3) {
+            double delta = initial[i + 2] - initial[i];
+            double correction = carryVelocity ? initial[i + 1] * duration - 2 * delta : 0;
+            out[i] = t == 1 ? initial[i + 2] : initial[i] + delta * t * (2 - t) + correction * t * u * u;
+            out[i + 1] = t == 1 ? 0 : (2 * delta * u + correction * u * (1 - 3 * t)) / duration;
+            out[i + 2] = initial[i + 2];
+        }
+    }
+    private static native void nativeQuadraticFrame(double[] initial, double seconds, double duration,
+                                                     boolean carryVelocity, double[] out);
+    /** Triples {value, velocity, target}. Keep value/velocity when changing direction. */
+    public static void springStep(double[] state, double seconds, double frequency) {
+        if (state == null || state.length < 3 || state.length > 24 || state.length % 3 != 0)
+            throw new IllegalArgumentException("Invalid spring state");
+        finite(seconds); finite(frequency);
+        if (seconds < 0 || seconds > 10 || frequency < 1 || frequency > 12)
+            throw new IllegalArgumentException("Invalid spring sample");
+        for (int i = 0; i < state.length; i++) {
+            finite(state[i]);
+            if (Math.abs(state[i]) > (i % 3 == 1 ? 1000000 : 32768))
+                throw new IllegalArgumentException("Invalid spring channel");
+        }
+        if (loaded) {
+            try { nativeSpringStep(state, seconds, frequency); return; }
+            catch (LinkageError unavailable) { loaded = false; }
+        }
+        springStepJava(state, seconds, frequency);
+    }
+    static void springStepJava(double[] state, double seconds, double frequency) {
+        if (seconds == 0) return;
+        double omega = 2 * Math.PI * frequency, decay = Math.exp(-omega * seconds);
+        for (int i = 0; i < state.length; i += 3) {
+            double x = state[i] - state[i + 2], b = state[i + 1] + omega * x;
+            state[i] = state[i + 2] + (x + b * seconds) * decay;
+            state[i + 1] = (state[i + 1] - omega * b * seconds) * decay;
+            if (Math.abs(state[i] - state[i + 2]) < .001 && Math.abs(state[i + 1]) < .001 * omega) {
+                state[i] = state[i + 2]; state[i + 1] = 0;
+            }
+        }
+    }
+    private static native void nativeSpringStep(double[] state, double seconds, double frequency);
     private static void requireArray(float[] values, int length) {
         if (values == null || values.length != length) throw new IllegalArgumentException("Invalid motion array");
     }
@@ -192,6 +258,11 @@ public final class NativeMotion {
                 float centerX = (g[k] + g[k + 2]) * .5f + horizontal * h * .35f;
                 float w = (g[k + 2] - g[k]) * scale;
                 l = centerX - w * .5f; r = centerX + w * .5f; b = bottom; t = bottom - h * scale;
+                if (i != selected) {
+                    int primary = selected * 12;
+                    float offset = (g[k + 8] + g[k + 10] - g[primary + 8] - g[primary + 10]) * .5f;
+                    l += offset; r += offset;
+                }
             } else {
                 boolean freeze = destination == 3 && i != selected;
                 int endpoint = p == 1 && !freeze ? k + 8 : k + 4;
@@ -200,7 +271,8 @@ public final class NativeMotion {
                 r = p == 0 || p == 1 || freeze ? g[endpoint + 2] : g[k + 6] + (g[k + 10] - g[k + 6]) * p;
                 b = p == 0 || p == 1 || freeze ? g[endpoint + 3] : g[k + 7] + (g[k + 11] - g[k + 7]) * p;
             }
-            float alpha = destination == 1 ? 1 - reveal(p, .65, .97) :
+            float alpha = dragging && i != selected ? reveal(p, .15, .5) :
+                destination == 1 ? 1 - reveal(p, .65, .97) :
                 destination == 3 && i != selected ? 1 - p : 1;
             out[o] = l; out[o + 1] = t; out[o + 2] = r; out[o + 3] = b;
             out[o + 4] = alpha;

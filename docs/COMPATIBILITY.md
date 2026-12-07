@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-07. Version 0.1.11-dev, protocol 8, versionCode 13.
+Updated: 2026-12-07. Version 0.1.12-dev, protocol 9, versionCode 14.
 Minimum SDK 34, target/compile SDK 37. Both APKs must be updated together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,56 @@ Minimum SDK 34, target/compile SDK 37. Both APKs must be updated together.
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Standalone Quickstep in 0.1.11
+## Current 0.1.12 configured provider and motion
+
+The KernelSU ZIP now includes a system Quickstep service package and mutable recents
+configuration overlay. Configured takeover needs only SystemUI scope; Launcher3 scope
+is retained for the legacy relay when the system provider is absent. SystemUI verifies
+stock input disposal before starting its own channels. The root watcher selects the
+overlay only while active ownership heartbeats are fresh. Ordinary HOME remains usable
+without root or with takeover disabled.
+
+The provider system mount and config overlay registration were checked on the connected
+Android 14 / LineageOS 21 NE2213 during development. KernelSU Next 3.4.0 without a mount
+metamodule required post-mount RAM mirrors of product app/overlay directories. These
+preserve existing entries, but coexistence with other mount modules, OTA and OEM behavior
+need separate validation. The initial health watcher exposed a Service.dump caller-check
+crash; it is fixed and covered by repeated real ActivityManager dumps on the emulator.
+The final motion revision has not been installed/tested on the physical phone: only the
+Android 14 emulator was connected during this work.
+
+Overview wire dispatch is instrumented for SDK 34/35/36/37, including int/long/display
+widths and modern unbind callback handles. This is contract evidence, not a runtime test
+on all four versions. API 37 uses the API 36 contract candidate. Assistant/taskbar/display
+callbacks remain incomplete. Configured provider rollback assumes a Launcher3 recovery
+component if the boot resource already points to Ioncher; other OEM defaults are unverified.
+
+Motion now has independent task states, compatible merged-transition groups, continuity
+on reversal and a single owner for shared depth/blur. Close-to-icon uses quadratic ease-out
+at 340 ms rather than 420 ms, with momentum correction for in-flight retargets. Overview
+has an overlapping older-on-left stack, snapping, catchable settlement and upward
+HOME-history dismissal. Empty-space taps and HOME exit both overview modes. During HOME
+return the panel releases touch interception and forwarded overview input can reach the
+workspace. New icon launches drain the recents controller before window admission.
+
+The current visual revision uses a 4.1 Hz opening spring, a short icon/content crossfade,
+12% HOME retreat and 8.5% wallpaper-wrapper enlargement. Blur-region opacity with a fixed
+capped radius replaces per-frame radius changes when the private API exists; the radius
+fallback remains for unknown ROMs. No physical frame-time improvement is claimed.
+App-origin live overview still has only Shell's live targets and a 15-second timeout;
+HOME history is separate. Interactive horizontal two-live-window quick switch is missing.
+
+Host/JVM and A14 emulator tests cover native/fallback parity, rapid retargets, independent
+window animation, compositor-ack gating, pager gestures and exactly-once group recovery.
+A real WMShell harness connected, but its test SystemUI reported keyguard locked and
+correctly refused ownership; this run does not validate production merged transitions.
+Physical input pacing, end-to-end merged surface behavior, OEM blur/live wallpapers and
+Android 15–17 runtime remain unverified. No iOS smoothness or Trebuchet parity is claimed.
+
+The sections below record earlier behavior and limitations; current installation and
+motion differences above supersede their version-specific details.
+
+## Earlier standalone Quickstep in 0.1.11
 
 The separate **Собственный Quickstep** setting requests the new path. It defaults off;
 normal HOME and the existing input relay remain available. This is an implemented

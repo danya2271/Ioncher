@@ -30,6 +30,12 @@ class InstallerCompatibilityTest(unittest.TestCase):
             for name in ("launcher.apk", "systemui-hook.apk"):
                 if name != missing:
                     (module / "apks" / name).touch()
+            provider = module / "system/product/app/IoncherQuickstep/IoncherQuickstep.apk"
+            provider.parent.mkdir(parents=True)
+            provider.touch()
+            overlay = module / "system/product/overlay/IoncherQuickstepConfig.apk"
+            overlay.parent.mkdir(parents=True)
+            overlay.touch()
             env = dict(os.environ, TEST_SDK=str(sdk), TEST_ABI=abi, TEST_RELEASE="test",
                        MODPATH=directory, TEST_INSTALLER=str(ROOT / "packaging/kernelsu/customize.sh"))
             result = subprocess.run(["sh", "-c", SCRIPT], env=env, text=True, capture_output=True)
@@ -43,9 +49,9 @@ class InstallerCompatibilityTest(unittest.TestCase):
                     result, skip_mount = self.install(sdk, abi)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertIn(f"SDK {sdk}, ABI {abi}", result.stdout)
-                    self.assertIn("scope com.android.systemui AND com.android.launcher3", result.stdout)
+                    self.assertIn("scope com.android.systemui; Launcher3 scope is only for the legacy relay", result.stdout)
                     self.assertNotIn("scope ONLY", result.stdout)
-                    self.assertTrue(skip_mount)
+                    self.assertFalse(skip_mount)
 
     def test_unsupported_sdk_reports_actual_value(self):
         for sdk in (33, 38):

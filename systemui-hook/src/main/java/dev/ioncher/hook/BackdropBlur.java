@@ -1,0 +1,27 @@
+package dev.ioncher.hook;
+
+import android.graphics.Rect;
+import android.view.SurfaceControl;
+import java.lang.reflect.Method;
+
+/** Reuse a fixed blur kernel; animate region opacity instead of its radius every frame. */
+final class BackdropBlur {
+    private final Method regions, radius;
+    private final float[][] region;
+    BackdropBlur(Rect bounds, float density) throws ReflectiveOperationException {
+        Method supported;
+        try { supported = SurfaceControlMethods.transaction("setBlurRegions", SurfaceControl.class, float[][].class); }
+        catch (NoSuchMethodException unavailable) { supported = null; }
+        regions = supported;
+        radius = SurfaceControlMethods.transaction("setBackgroundBlurRadius", SurfaceControl.class, int.class);
+        region = new float[][]{{Math.min(96, Math.round(26 * density)), 0,
+            bounds.left, bounds.top, bounds.right, bounds.bottom, 0, 0, 0, 0}};
+    }
+    void apply(SurfaceControl.Transaction tx, SurfaceControl layer, float depth)
+            throws ReflectiveOperationException {
+        float d = Math.max(0f, Math.min(1f, depth));
+        region[0][1] = d * d * (3 - 2 * d);
+        if (regions != null) regions.invoke(tx, layer, (Object) region);
+        else radius.invoke(tx, layer, Math.round(region[0][0] * region[0][1]));
+    }
+}

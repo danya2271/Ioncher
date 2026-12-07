@@ -73,10 +73,13 @@ tasks=(
     :systemui-hook:assembleLegacyDebug :systemui-hook:assembleModernDebug
     :systemui-hook:assembleLegacyDebugAndroidTest
     :bridge-api:assembleDebug
+    :quickstep-provider:assembleDebug :quickstep-provider:assembleDebugAndroidTest
+    :quickstep-overlay:assembleDebug
     :launcher:testDebugUnitTest :bridge-api:testDebugUnitTest
     :systemui-hook:testLegacyDebugUnitTest :systemui-hook:testModernDebugUnitTest
     :launcher:lintDebug :bridge-api:lintDebug
     :systemui-hook:lintLegacyDebug :systemui-hook:lintModernDebug
+    :quickstep-provider:lintDebug :quickstep-overlay:lintDebug
 )
 ./gradlew "${tasks[@]}" --console=plain
 

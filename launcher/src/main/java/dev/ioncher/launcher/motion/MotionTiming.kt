@@ -7,6 +7,7 @@ object MotionTiming {
     fun emphasized(time: Float): Float = bezier(time, .18f, .78f, .22f, 1f)
     /** Window motion starts from rest; do not jump to high speed on the first frame. */
     fun window(time: Float): Float = bezier(time, .22f, 0f, .12f, 1f)
+    fun closeWindow(time: Float): Float = NativeMotion.quadratic(time)
 
     fun bezier(time: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
         return NativeMotion.bezier(time, x1, y1, x2, y2)

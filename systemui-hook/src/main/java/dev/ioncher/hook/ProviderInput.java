@@ -96,7 +96,7 @@ final class ProviderInput {
             if (!accepting) return;
             if (!(event instanceof MotionEvent motion) || !motion.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return;
             if (overview) {
-                long id = recents.overviewSession();
+                long id = recents.overviewInputSession();
                 if (id != 0 && gesture == 0 && motion.getPointerCount() == 1)
                     recents.overviewLocal(id, motion.getActionMasked(), motion.getX(), motion.getY(),
                         motion.getDownTime(), motion.getEventTime());
@@ -112,7 +112,7 @@ final class ProviderInput {
             if (action == MotionEvent.ACTION_DOWN) {
                 Rect bounds = context.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
                 x = motion.getX(); y = motion.getY(); down = motion.getEventTime();
-                pending = gesture == 0 && !recents.historyActive() && recents.overviewSession() == 0 && bounds.width() < bounds.height() &&
+                pending = gesture == 0 && bounds.width() < bounds.height() &&
                     x >= 0 && x <= bounds.width() && y <= bounds.height() &&
                     y >= bounds.height() - 28 * context.getResources().getDisplayMetrics().density;
                 if (pending) navigation.begin(x, y, down, bounds.width(), ViewConfiguration.get(context).getScaledTouchSlop());
@@ -125,6 +125,11 @@ final class ProviderInput {
                 // cross-process input contract deliberately rejects stale initial samples.
                 if (motion.getEventTime() - down > 1000) return;
                 if (direction == NavigationGesture.VERTICAL) {
+                    if (recents.historyActive() || recents.overviewSession() != 0) {
+                        pilfer.invoke(monitor);
+                        recents.hideOverview(true);
+                        return;
+                    }
                     homeGesture = recents.beginHomeGesture();
                     if (homeGesture != 0) {
                         homeMotion.begin(x, y, down, context.getSystemService(WindowManager.class)

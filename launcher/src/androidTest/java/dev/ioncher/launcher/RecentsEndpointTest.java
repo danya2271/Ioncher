@@ -56,6 +56,7 @@ public class RecentsEndpointTest {
             @Override public void hide() {}
             @Override public void setOnGeometryChanged(kotlin.jvm.functions.Function0<kotlin.Unit> callback) {}
             @Override public void input(MotionEvent event) {}
+            @Override public void returningHome() {}
         };
         instrumentation.runOnMainSync(() -> {
             var view = new SurfaceView(activity.getActivity());
@@ -137,6 +138,7 @@ public class RecentsEndpointTest {
                 geometryChanged.set(callback);
             }
             @Override public void input(MotionEvent event) {}
+            @Override public void returningHome() {}
         };
         instrumentation.runOnMainSync(() -> {
             var view = new SurfaceView(activity.getActivity());
@@ -230,6 +232,7 @@ public class RecentsEndpointTest {
             @Override public void hide() {}
             @Override public void setOnGeometryChanged(kotlin.jvm.functions.Function0<kotlin.Unit> callback) {}
             @Override public void input(MotionEvent event) {}
+            @Override public void returningHome() {}
         };
         instrumentation.runOnMainSync(() -> {
             var view = new SurfaceView(activity.getActivity());

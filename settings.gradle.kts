@@ -16,4 +16,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Ioncher"
-include(":launcher", ":bridge-api", ":systemui-hook")
+include(":launcher", ":bridge-api", ":systemui-hook", ":quickstep-provider", ":quickstep-overlay")

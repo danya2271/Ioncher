@@ -216,4 +216,35 @@ public class RecentsLifecycleTest {
             assertEquals(List.of("finish", "shell-cleanup"), fixture[0].events);
         });
     }
+    @Test public void newHomeLaunchWaitsForShellCleanupAndReleasesAdmission() throws Exception {
+        Fixture[] fixture = new Fixture[1];
+        main(() -> {
+            fixture[0] = new Fixture();
+            set(fixture[0].session, "controller", fixture[0].controller);
+            set(fixture[0].session, "finish", Class.forName("android.view.IRecentsAnimationController")
+                .getMethod("finish", boolean.class, boolean.class));
+        });
+        var worker = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            var result = worker.submit(() -> fixture[0].interactive.finishForLaunch());
+            // Main posts the finish; a following main barrier sees the queued Shell operation.
+            long deadline = android.os.SystemClock.uptimeMillis() + 1000;
+            while (fixture[0].queue.isEmpty() && android.os.SystemClock.uptimeMillis() < deadline) {
+                main(() -> {});
+                Thread.yield();
+            }
+            main(() -> {
+                assertFalse(fixture[0].queue.isEmpty());
+                assertSame(fixture[0].session, get(fixture[0].interactive, "active"));
+                fixture[0].drain();
+            });
+            assertTrue("Launch admission failed to observe Shell completion", result.get(1,
+                java.util.concurrent.TimeUnit.SECONDS));
+            main(() -> {
+                assertNull(get(fixture[0].interactive, "active"));
+                assertEquals(1, fixture[0].finishes);
+                assertEquals(List.of("finish", "shell-cleanup"), fixture[0].events);
+            });
+        } finally { worker.shutdownNow(); }
+    }
 }

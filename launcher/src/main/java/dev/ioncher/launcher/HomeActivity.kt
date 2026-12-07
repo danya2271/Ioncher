@@ -72,6 +72,8 @@ class HomeActivity : Activity() {
     private lateinit var dropMarker: View
     private lateinit var widgetHost: AppWidgetHost
     private val executor = Executors.newSingleThreadExecutor()
+    private val launches = Executors.newSingleThreadExecutor()
+    private val launchIpc = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var generation = 0
     private var apps = emptyList<AppEntry>()
@@ -221,6 +223,8 @@ class HomeActivity : Activity() {
         RecentsAnimation.host = null
         RecentsAnimation.iconTarget = null
         executor.shutdownNow()
+        launches.shutdownNow()
+        launchIpc.shutdownNow()
         super.onDestroy()
     }
     override fun onSaveInstanceState(outState: Bundle) {
@@ -231,6 +235,8 @@ class HomeActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         closeDrawer(immediate = true)
+        if (HomeSurfaceAnimator.foreground && !intent.hasExtra("ioncher_recents_session") &&
+            ::recentsPanel.isInitialized && recentsPanel.closeOverview()) return
         // A return from an app must keep its icon on the same page throughout settlement.
         // Repeated HOME while already on the desktop may return to the first page.
         if (HomeSurfaceAnimator.foreground && !HomeSurfaceAnimator.active && !RecentsAnimation.active &&
@@ -680,7 +686,7 @@ class HomeActivity : Activity() {
     }
     private fun animateEnvironment(depth: Float) {
         visualDepth = depth.coerceIn(0f, 1f)
-        desktop.scaleX = 1f - visualDepth * .075f
+        desktop.scaleX = 1f - visualDepth * .12f
         desktop.scaleY = desktop.scaleX
         if (!drawerOpen) desktop.alpha = 1f - visualDepth * .18f
         // SystemUI's compositor effect layer owns blur during app/recents transitions.
@@ -700,7 +706,7 @@ class HomeActivity : Activity() {
                     ActivityOptions.makeScaleUpAnimation(root, it.left - xy[0], it.top - xy[1],
                         it.width(), it.height()).toBundle()
                 }
-                executor.execute {
+                launches.execute {
                     try { repository.launcherApps.startMainActivity(app.component, app.user, bounds, options) }
                     catch (_: RuntimeException) { main.post { toast("Приложение недоступно или профиль заблокирован") } }
                 }
@@ -715,11 +721,11 @@ class HomeActivity : Activity() {
         val deadline = Runnable {
             if (launched.compareAndSet(false, true)) {
                 start()
-                executor.execute { runCatching { bridge.cancelLaunch(requestTime) } }
+                launchIpc.execute { runCatching { bridge.cancelLaunch(requestTime) } }
             }
         }
         main.postDelayed(deadline, 120)
-        executor.execute {
+        launchIpc.execute {
             if (!launched.get()) runCatching { bridge.prepareLaunch(app.component.flattenToString(),
                 app.user, bounds, requestTime) }
             main.post(dispatch)

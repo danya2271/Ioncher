@@ -23,6 +23,88 @@ import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 public class WindowEndpointTest {
     @Rule public ActivityTestRule<HomeActivity> activity = new ActivityTestRule<>(HomeActivity.class);
+    private SurfaceControl copy(SurfaceView view) {
+        Parcel parcel = Parcel.obtain();
+        try {
+            view.getSurfaceControl().writeToParcel(parcel, 0); parcel.setDataPosition(0);
+            return SurfaceControl.CREATOR.createFromParcel(parcel);
+        } finally { parcel.recycle(); }
+    }
+    @Test public void independentWindowsOverlapAndReversalBeginsAtLastPresentedPose() throws Exception {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var surface = new AtomicReference<SurfaceView>();
+        var animator = new AtomicReference<HomeSurfaceAnimator>();
+        var last = new AtomicReference<RectF>();
+        var failure = new AtomicReference<Throwable>();
+        var first = new CountDownLatch(1);
+        var reversed = new CountDownLatch(1);
+        var parallel = new CountDownLatch(1);
+        var endpoints = new CountDownLatch(2);
+        var firstFinish = new CountDownLatch(1);
+        var otherFinish = new CountDownLatch(1);
+        var finalFinish = new CountDownLatch(1);
+        instrumentation.runOnMainSync(() -> {
+            var view = new SurfaceView(activity.getActivity());
+            surface.set(view);
+            ((FrameLayout) activity.getActivity().findViewById(android.R.id.content))
+                .addView(view, new FrameLayout.LayoutParams(2, 2));
+        });
+        instrumentation.waitForIdleSync();
+        Rect source = new Rect(0, 0, 1080, 2400), icon = new Rect(60, 1900, 200, 2040);
+        try {
+            instrumentation.runOnMainSync(() -> {
+                var motion = new HomeSurfaceAnimator(() -> kotlin.Unit.INSTANCE);
+                animator.set(motion);
+                motion.start(501, copy(surface.get()), source, icon, "test.a", true,
+                    new ITransitionFinish.Stub() {
+                        @Override public void frame(long id, RectF b, float a, float d, float r, IFrameCommit ack) {
+                            last.set(new RectF(b));
+                            if (b.width() > 300) first.countDown();
+                        }
+                        @Override public void finish(long id) { firstFinish.countDown(); }
+                    }, 1);
+            });
+            assertTrue(first.await(2, TimeUnit.SECONDS));
+            animator.get().start(502, copy(surface.get()), source, icon, "test.b", true,
+                new ITransitionFinish.Stub() {
+                    @Override public void frame(long id, RectF b, float a, float d, float r, IFrameCommit ack) {
+                        parallel.countDown();
+                        if (ack != null) {
+                            endpoints.countDown();
+                            try { ack.committed(id); } catch (android.os.RemoteException e) { failure.set(e); }
+                        }
+                    }
+                    @Override public void finish(long id) { otherFinish.countDown(); }
+                }, 2);
+            assertTrue(parallel.await(1, TimeUnit.SECONDS));
+            assertEquals("Unrelated app cancelled first animation", 1, firstFinish.getCount());
+            animator.get().start(503, copy(surface.get()), source, icon, "test.a", false,
+                new ITransitionFinish.Stub() {
+                    @Override public void frame(long id, RectF b, float a, float d, float r, IFrameCommit ack) {
+                        if (reversed.getCount() != 0) {
+                            // Last can advance until the queued start is handled; compare to last.
+                            if (!b.equals(last.get())) failure.set(new AssertionError("Reverse jumped to fullscreen/icon"));
+                            reversed.countDown();
+                        }
+                        if (ack != null) {
+                            endpoints.countDown();
+                            try { ack.committed(id); } catch (android.os.RemoteException e) { failure.set(e); }
+                        }
+                    }
+                    @Override public void finish(long id) { finalFinish.countDown(); }
+                }, 1);
+            assertTrue(reversed.await(1, TimeUnit.SECONDS));
+            assertTrue(firstFinish.await(1, TimeUnit.SECONDS));
+            assertTrue(endpoints.await(3, TimeUnit.SECONDS));
+            assertTrue(otherFinish.await(1, TimeUnit.SECONDS));
+            assertTrue(finalFinish.await(1, TimeUnit.SECONDS));
+            if (failure.get() != null) throw new AssertionError(failure.get());
+        } finally {
+            if (animator.get() != null) animator.get().destroy();
+            instrumentation.runOnMainSync(() ->
+                ((FrameLayout) activity.getActivity().findViewById(android.R.id.content)).removeView(surface.get()));
+        }
+    }
 
     @Test public void returnReachesExactIconAndWaitsForSystemUiCommit() throws Exception {
         var instrumentation = InstrumentationRegistry.getInstrumentation();

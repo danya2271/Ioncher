@@ -24,8 +24,7 @@ final class OverviewProvider {
     private boolean strippedContract;
     void install(HookRuntime runtime, ClassLoader loader) {
         try {
-            String name = Build.VERSION.SDK_INT >= 36 ? "LauncherProxyService" : "OverviewProxyService";
-            Class<?> type = Class.forName("com.android.systemui.recents." + name, false, loader);
+            Class<?> type = serviceType(loader, Build.VERSION.SDK_INT);
             proxyField = PrivateAccess.field(type, Build.VERSION.SDK_INT >= 36 ? "mLauncherProxy" : "mOverviewProxy");
             try { validate(proxyField.getType(), Build.VERSION.SDK_INT); }
             catch (NoSuchMethodException optimized) {
@@ -79,6 +78,13 @@ final class OverviewProvider {
             Log.w("IoncherHook", "Unknown SystemUI overview contract; stock retained", error);
         }
     }
+    static Class<?> serviceType(ClassLoader loader, int sdk) throws ClassNotFoundException {
+        if (sdk < 36) return Class.forName("com.android.systemui.recents.OverviewProxyService", false, loader);
+        try { return Class.forName("com.android.systemui.LauncherProxyService", false, loader); }
+        catch (ClassNotFoundException otherLayout) {
+            return Class.forName("com.android.systemui.recents.LauncherProxyService", false, loader);
+        }
+    }
     static void validate(Class<?> type, int sdk) throws ReflectiveOperationException {
         if (!type.isInterface() || !IInterface.class.isAssignableFrom(type))
             throw new NoSuchMethodException("Typed overview interface required");
@@ -115,6 +121,11 @@ final class OverviewProvider {
             Method currentUser = PrivateAccess.method(tracker.getClass(), "getUserId");
             return (Integer) currentUser.invoke(tracker) == 0;
         } catch (ReflectiveOperationException | RuntimeException unavailable) { return false; }
+    }
+    Object service() { return service; }
+    void configured(boolean enabled) {
+        if (reserved || replacement != null) throw new IllegalStateException("Another overview owner active");
+        owning = accepting = enabled;
     }
     void activate() throws ReflectiveOperationException {
         if (owning || !ready()) throw new IllegalStateException("Overview not ready");

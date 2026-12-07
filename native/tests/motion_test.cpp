@@ -11,6 +11,35 @@ static void check(bool condition, const char* message) {
     if (!condition) { std::cerr << message << '\n'; std::exit(1); }
 }
 int main() {
+    check(ioncher::quadratic_curve(.5) == .75, "Close is not quadratic ease-out");
+    const std::array<double, 3> closing{1, -1.3, 0};
+    std::array<double, 3> closed{};
+    ioncher::quadratic_frame(closing, 0, .34, true, closed);
+    check(closed[0] == closing[0] && std::abs(closed[1] - closing[1]) < 1e-10,
+          "Quadratic retarget lost initial velocity");
+    ioncher::quadratic_frame(closing, .17, .34, false, closed);
+    check(closed[0] == .25, "Quadratic close midpoint changed");
+    ioncher::quadratic_frame(closing, .34, .34, true, closed);
+    check(closed[0] == 0 && closed[1] == 0, "Fast close missed exact endpoint");
+    // Retarget after a partial open: zero-time reversal must preserve pose AND speed.
+    for (double hz : {60., 90., 120.}) {
+        std::array<double, 3> sample{0, 0, 1}, reference = sample;
+        for (int i = 0; i < 12; ++i) ioncher::spring_step(sample, 1 / hz, 3.5);
+        ioncher::spring_step(reference, 12 / hz, 3.5);
+        check(std::abs(sample[0] - reference[0]) < 1e-10 &&
+              std::abs(sample[1] - reference[1]) < 1e-10, "Spring depends on frame rate");
+        sample[2] = 0;
+        const auto before = sample;
+        ioncher::spring_step(sample, 0, 3.5);
+        check(sample == before, "Retarget reset position or velocity");
+        ioncher::spring_step(sample, .8, 3.5);
+        check(std::abs(sample[0]) < .001, "Reversed spring missed target");
+    }
+    std::array<double, 6> malformed{1, 2, 3, 4, 5, std::numeric_limits<double>::quiet_NaN()};
+    const auto untouched = malformed;
+    try { ioncher::spring_step(malformed, .016, 3); check(false, "Invalid spring accepted"); }
+    catch (const std::invalid_argument&) {}
+    check(malformed[0] == untouched[0] && malformed[1] == untouched[1], "Partial spring write");
     const ioncher::Rect source{0, 80, 1080, 1820}, icon{50, 1850, 150, 1950};
     for (const bool opening : {false, true}) {
         for (const double hz : {60.0, 90.0, 120.0}) {

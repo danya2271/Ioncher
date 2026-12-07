@@ -124,7 +124,7 @@ final class InteractiveRecents {
         main.post(() -> {
             Session session = active;
             if (session != null && session.id == id && session.published && !session.done.get() &&
-                session.destination == Protocol.GESTURE_RECENTS)
+                (session.destination == Protocol.GESTURE_RECENTS || session.destination == Protocol.GESTURE_HOME))
                 client.overviewInput(id, action, x, y, down, time);
         });
     }
@@ -161,6 +161,12 @@ final class InteractiveRecents {
         return session != null && !session.done.get() && session.destination == Protocol.GESTURE_RECENTS
             ? session.id : 0;
     }
+    long overviewInputSession() {
+        Session session = active;
+        return session != null && !session.done.get() && session.published &&
+            (session.destination == Protocol.GESTURE_RECENTS || session.destination == Protocol.GESTURE_HOME)
+            ? session.id : 0;
+    }
     void showOverview(boolean toggle) {
         if (history != null && (history.active() || active == null) && history.show(toggle)) return;
         Session session = active;
@@ -179,9 +185,29 @@ final class InteractiveRecents {
         }
     }
     void hideOverview(boolean home) {
-        if (history != null) history.close();
+        if (history != null) { if (home) history.goHome(); else history.close(); }
         Session session = active;
-        if (session != null) session.finish(home);
+        if (session != null) {
+            if (home && session.published && session.destination == Protocol.GESTURE_RECENTS) {
+                session.destination = Protocol.GESTURE_HOME;
+                session.progress(session.progress);
+            } else session.finish(home);
+        }
+    }
+    // A new HOME icon launch must not race a still-running recents controller. Its finish
+    // callback and input restoration stay on Shell's queue; only the Binder worker waits.
+    boolean finishForLaunch() {
+        if (active == null) return true;
+        java.util.concurrent.CountDownLatch drained = new java.util.concurrent.CountDownLatch(1);
+        main.post(() -> {
+            synchronized (InteractiveRecents.this) {
+                if (active == null) { drained.countDown(); return; }
+                drainListeners.add(drained::countDown);
+                active.finish(true);
+            }
+        });
+        try { return drained.await(90, java.util.concurrent.TimeUnit.MILLISECONDS); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return false; }
     }
     void stopAndDrain(Runnable completed) {
         main.post(() -> {
@@ -248,6 +274,7 @@ final class InteractiveRecents {
         final List<Rect> taskBounds = new ArrayList<>();
         final List<Backdrop> wallpapers = new ArrayList<>();
         SurfaceControl blurLayer;
+        BackdropBlur blur;
         Owned homeSurface;
         TransitionIcon returningIcon;
         int iconTask = -1;
@@ -282,7 +309,15 @@ final class InteractiveRecents {
                     if (!unique.add(ids[i])) throw new IllegalArgumentException("Duplicate task");
                     SurfaceFrames.validate(bounds[i], alpha[i], depth, radius[i]);
                 }
-                if (sessionId == id) applyFrame(ids, bounds, alpha, radius, depth, destination, committed);
+                if (sessionId == id) {
+                    if (destination == Protocol.GESTURE_HOME) main.post(() -> {
+                        if (!done.get() && Session.this.destination != Protocol.GESTURE_HOME) {
+                            Session.this.destination = Protocol.GESTURE_HOME;
+                            progress(progress);
+                        }
+                    });
+                    applyFrame(ids, bounds, alpha, radius, depth, destination, committed);
+                }
             }
             @Override public void finish(long sessionId, boolean home) {
                 client.authenticateLauncher();
@@ -360,6 +395,12 @@ final class InteractiveRecents {
                             Rect source = taskBounds.get(index);
                             if (owned.wrapper().isValid()) SurfaceFrames.apply(tx, owned.wrapper(), source,
                                 frame.bounds()[i], frame.alpha()[i], frame.radius()[i], source.left, source.top, corners);
+                            if (owned.parent().isValid()) {
+                                float center = context.getResources().getDisplayMetrics().widthPixels / 2f;
+                                int rank = Math.round(Math.max(0, 100 - Math.abs(frame.bounds()[i].centerX() - center) / 10));
+                                if (frame.destination() == Protocol.GESTURE_CANCEL && frame.alpha()[i] == 1f) rank = 101;
+                                tx.setLayer(owned.parent(), 100 + rank);
+                            }
                             if (returningIcon != null && frame.ids()[i] == iconTask)
                                 returningIcon.frame(tx, frame.bounds()[i],
                                     frame.destination() == Protocol.GESTURE_HOME ? 1f - frame.alpha()[i] : 0f,
@@ -368,15 +409,13 @@ final class InteractiveRecents {
                         for (Backdrop backdrop : wallpapers) {
                             SurfaceControl wrapper = backdrop.surface().wrapper();
                             if (!wrapper.isValid()) continue;
-                            float scale = 1f + .045f * d;
+                            float scale = 1f + .085f * d;
                             tx.setScale(wrapper, scale, scale).setPosition(wrapper,
-                                -backdrop.bounds().width() * .0225f * d,
-                                -backdrop.bounds().height() * .0225f * d);
+                                -backdrop.bounds().width() * .0425f * d,
+                                -backdrop.bounds().height() * .0425f * d);
                         }
                         if (blurLayer != null && blurLayer.isValid())
-                            SurfaceControlMethods.transaction("setBackgroundBlurRadius",
-                                SurfaceControl.class, int.class).invoke(tx, blurLayer,
-                                    Math.round(24 * context.getResources().getDisplayMetrics().density * d));
+                            blur.apply(tx, blurLayer, d);
                         if (frame.committed() != null) tx.addTransactionCommittedListener(access.executor, () -> {
                             if (done.get()) return;
                             try { frame.committed().committed(id); }
@@ -492,6 +531,8 @@ final class InteractiveRecents {
                                 tx.setLayer(blurLayer, -1).setCrop(blurLayer,
                                     new Rect(0, 0, display.width(), display.height()))
                                     .setAlpha(blurLayer, 1f).setVisibility(blurLayer, true);
+                                blur = new BackdropBlur(new Rect(0, 0, display.width(), display.height()),
+                                    context.getResources().getDisplayMetrics().density);
                             }
                             tx.setAlpha(leash, 1f).setVisibility(leash, true).apply();
                         }
@@ -587,7 +628,7 @@ final class InteractiveRecents {
         void progress(float value) {
             progress = Math.max(0, Math.min(1, value));
             if (published && !done.get()) {
-                if (destination == Protocol.GESTURE_RECENTS && !focusRequested) {
+                if ((destination == Protocol.GESTURE_RECENTS || destination == Protocol.GESTURE_HOME) && !focusRequested) {
                     focusRequested = true;
                     access.executor.execute(() -> {
                         if (done.get()) return;

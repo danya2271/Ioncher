@@ -72,6 +72,10 @@ final class HistoryOverview {
         progress(id, 1f, Protocol.GESTURE_RECENTS); return true;
     }
     void close() { Session session = active; if (session != null) session.close(); }
+    void goHome() {
+        Session session = active;
+        if (session != null) progress(session.id, session.progress, Protocol.GESTURE_HOME);
+    }
     void quickSwitch(int direction) {
         if (!allowed.getAsBoolean() || active != null || !switching.compareAndSet(false, true)) return;
         client.worker(() -> {

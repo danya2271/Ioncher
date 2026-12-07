@@ -1,0 +1,19 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="com.android.systemui" />
+        <package android:name="dev.ioncher.hook" />
+    </queries>
+    <application android:label="Ioncher Quickstep" android:allowBackup="false"
+        android:hasCode="true" android:supportsRtl="true">
+        <activity android:name=".RecentsActivity" android:exported="true"
+            android:excludeFromRecents="true" android:theme="@android:style/Theme.NoDisplay" />
+        <service android:name=".QuickstepService" android:exported="true"
+            android:permission="android.permission.STATUS_BAR_SERVICE" android:directBootAware="true">
+            <intent-filter>
+                <action android:name="android.intent.action.QUICKSTEP_SERVICE" />
+            </intent-filter>
+        </service>
+        <service android:name=".ProviderControlService" android:exported="true"
+            android:permission="android.permission.STATUS_BAR_SERVICE" android:directBootAware="true" />
+    </application>
+</manifest>

@@ -18,6 +18,9 @@ OTHER_ARTIFACTS = {
     "launcher-androidTest.apk": ROOT / "launcher/build/outputs/apk/androidTest/debug/launcher-debug-androidTest.apk",
     "systemui-hook-androidTest.apk": ROOT / "systemui-hook/build/outputs/apk/androidTest/legacy/debug/systemui-hook-legacy-debug-androidTest.apk",
     "bridge-api.aar": ROOT / "bridge-api/build/outputs/aar/bridge-api-debug.aar",
+    "quickstep-provider.apk": ROOT / "quickstep-provider/build/outputs/apk/debug/quickstep-provider-debug.apk",
+    "quickstep-config.apk": ROOT / "quickstep-overlay/build/outputs/apk/debug/quickstep-overlay-debug.apk",
+    "quickstep-provider-androidTest.apk": ROOT / "quickstep-provider/build/outputs/apk/androidTest/debug/quickstep-provider-debug-androidTest.apk",
 }
 
 
@@ -29,6 +32,8 @@ def main():
     DIST.mkdir(exist_ok=True)
     files = {p.name: p.read_bytes() for p in sorted((ROOT / "packaging/kernelsu").iterdir()) if p.is_file()}
     files.update({f"apks/{name}": path.read_bytes() for name, path in APKS.items()})
+    files["system/product/app/IoncherQuickstep/IoncherQuickstep.apk"] = OTHER_ARTIFACTS["quickstep-provider.apk"].read_bytes()
+    files["system/product/overlay/IoncherQuickstepConfig.apk"] = OTHER_ARTIFACTS["quickstep-config.apk"].read_bytes()
     files["checksums.json"] = json.dumps({name: hashlib.sha256(data).hexdigest()
         for name, data in sorted(files.items())}, indent=2).encode()
     properties = dict(line.split("=", 1) for line in

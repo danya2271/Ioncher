@@ -6,8 +6,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.HandlerThread
 import android.view.SurfaceControl
+import android.view.Choreographer
+import android.animation.ValueAnimator
 import dev.ioncher.bridge.IFrameCommit
-import dev.ioncher.bridge.NativeMotion
 import dev.ioncher.bridge.ITransitionFinish
 
 /** Worker frame clock; SystemUI atomically applies window and backdrop geometry. */
@@ -21,28 +22,47 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val thread = HandlerThread("IoncherWindowMotion").apply { start() }
     private val animation = Handler(thread.looper)
-    @Volatile private var current: Animation? = null
+    private val running = linkedMapOf<Long, Animation>()
     private inner class Animation(
         val id: Long, val leash: SurfaceControl, val source: Rect,
-        val destination: Rect, val opening: Boolean, val finish: ITransitionFinish,
-    ) {
-        private val input = floatArrayOf(source.left.toFloat(), source.top.toFloat(),
-            source.right.toFloat(), source.bottom.toFloat(), destination.left.toFloat(),
-            destination.top.toFloat(), destination.right.toFloat(), destination.bottom.toFloat())
-        private val nativeFrame = FloatArray(7)
-        lateinit var motion: FrameMotion
+        val destination: Rect, val opening: Boolean, val finish: ITransitionFinish, val app: String, val taskId: Int,
+        previous: WindowMotionState?,
+    ) : Choreographer.FrameCallback {
+        var state = WindowMotionState(source.motionRect(), destination.motionRect(), opening, previous)
+        private val choreographer = Choreographer.getInstance()
+        private var time = System.nanoTime()
         @Volatile var done = false
         var endpoint: FrameCompletion? = null
         val watchdog = Runnable { endpoint?.timeout() ?: frame(1f) }
         val commitTimeout = Runnable { endpoint?.timeout() }
+        fun start() {
+            frame(0f)
+            if (!done && endpoint == null) {
+                if (ValueAnimator.areAnimatorsEnabled()) choreographer.postFrameCallback(this)
+                else frame(1f)
+            }
+        }
+        fun retarget(opening: Boolean) {
+            if (done || endpoint != null) return
+            state = WindowMotionState(source.motionRect(), destination.motionRect(), opening, state)
+            time = System.nanoTime()
+            animation.removeCallbacks(watchdog)
+            animation.postDelayed(watchdog, 750)
+        }
+        override fun doFrame(frameTimeNanos: Long) {
+            if (done || endpoint != null) return
+            state.step(((frameTimeNanos - time) / 1e9).coerceAtLeast(0.0))
+            time = frameTimeNanos
+            frame(if (state.settled()) 1f else 0f)
+            if (!done && endpoint == null) choreographer.postFrameCallback(this)
+        }
         fun frame(value: Float) {
             if (done || endpoint != null) return
             try {
-                val p = value.coerceIn(0f, 1f)
-                NativeMotion.window(input, opening, p.toDouble(), nativeFrame)
-                val frame = MotionRect(nativeFrame[0], nativeFrame[1], nativeFrame[2], nativeFrame[3])
-                val alpha = nativeFrame[4]
-                val depth = nativeFrame[5]
+                if (value == 1f) state.terminal()
+                val frame = state.bounds
+                val alpha = state.alpha
+                val depth = state.depth
                 val gate = if (value == 1f) FrameCompletion { timedOut ->
                     android.util.Log.i("IoncherBridge", "Window endpoint committed: id=$id, fallback=$timedOut")
                     end(true)
@@ -62,7 +82,7 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
                     }
                 }
                 finish.frame(id, RectF(frame.left, frame.top, frame.right, frame.bottom), alpha, depth,
-                    nativeFrame[6], ack)
+                    state.radius, ack)
                 // SystemUI owns the HOME transform and the returning icon as well.
             } catch (_: RuntimeException) { end(true) }
             catch (_: android.os.RemoteException) { end(true) }
@@ -73,12 +93,13 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
             endpoint?.cancel()
             animation.removeCallbacks(watchdog)
             animation.removeCallbacks(commitTimeout)
-            motion.close()
+            choreographer.removeFrameCallback(this)
             leash.release()
-            if (current === this) current = null
+            running.remove(id, this)
             // Do not let old queued cleanup erase a newer transition's terminal artwork.
+            active = running.isNotEmpty()
             main.post {
-                if (current == null) {
+                if (!active) {
                     environment?.invoke(0f)
                     active = false
                 }
@@ -87,15 +108,16 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
             android.util.Log.i("IoncherBridge", "Window animation ended: id=$id, notify=$notify")
         }
     }
+    @JvmOverloads
     fun start(id: Long, leash: SurfaceControl, source: Rect, launchIcon: Rect?, packageName: String,
-              opening: Boolean, completion: ITransitionFinish) {
+              opening: Boolean, completion: ITransitionFinish, taskId: Int = -1) {
         if (launchIcon == null) {
             main.post {
                 val icon = target?.invoke(packageName)
                 if (icon == null) {
                     leash.release()
                     runCatching { completion.finish(id) }
-                } else start(id, leash, source, icon, packageName, opening, completion)
+                } else start(id, leash, source, icon, packageName, opening, completion, taskId)
             }
             return
         }
@@ -105,18 +127,28 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
             if (source.isEmpty || launchIcon.isEmpty || !leash.isValid) {
                 leash.release()
                 runCatching { completion.finish(id) }
-                if (current == null) active = false
+                active = running.isNotEmpty()
                 return@post
             }
-            current?.end(true)
-            val next = Animation(id, leash, Rect(source), Rect(launchIcon), opening, completion)
-            next.motion = FrameMotion(next::frame)
-            current = next
+            if (running.size >= 8 || running.containsKey(id)) {
+                leash.release(); runCatching { completion.finish(id) }; return@post
+            }
+            val prior = running.values.lastOrNull {
+                it.app == packageName && it.taskId == taskId && !it.done && it.endpoint == null
+            }
+            val next = Animation(id, leash, Rect(source), Rect(launchIcon), opening, completion,
+                packageName, taskId, prior?.state)
+            if (prior == null) running.values.lastOrNull()?.let { next.state.inheritDepth(it.state) }
+            // Same task transfers its pose; unrelated app animations continue concurrently.
+            running[id] = next
+            active = true
+            prior?.end(true)
             animation.postDelayed(next.watchdog, 750)
-            next.motion.start(420) { it }
+            next.start()
         }
     }
-    fun cancel(id: Long) { animation.post { current?.takeIf { it.id == id }?.end(false) } }
-    fun close() { animation.post { current?.end(true) } }
-    fun destroy() { animation.post { current?.end(true); thread.quitSafely() } }
+    fun cancel(id: Long) { animation.post { running[id]?.end(false) } }
+    fun retarget(id: Long, opening: Boolean) { animation.post { running[id]?.retarget(opening) } }
+    fun close() { animation.post { running.values.toList().forEach { it.end(true) } } }
+    fun destroy() { animation.post { running.values.toList().forEach { it.end(true) }; thread.quitSafely() } }
 }

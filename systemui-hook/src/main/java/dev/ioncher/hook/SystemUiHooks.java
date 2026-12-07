@@ -58,22 +58,31 @@ final class SystemUiHooks {
         recents.captureInitialized(context, loader);
         overview.captureInitialized(loader);
         InteractiveRecents interactive = new InteractiveRecents(context, main, client, recents);
+        client.interactive(interactive);
         HomeTransitionController windows = new HomeTransitionController(context, main, client);
         client.windowController(windows);
         client.inputSession(interactive.input);
         client.recentsAvailable(interactive::available);
         StandaloneQuickstep provider;
+        ConfiguredQuickstep configured = null;
         try {
-            provider = new StandaloneQuickstep(context, loader, main, client, interactive, overview);
-            provider.start();
+            if (ConfiguredQuickstep.installed(context)) {
+                configured = new ConfiguredQuickstep(context, loader, main, client, interactive, overview);
+                configured.start(); provider = null;
+            } else {
+                provider = new StandaloneQuickstep(context, loader, main, client, interactive, overview);
+                provider.start();
+            }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             provider = null;
             Log.w("IoncherHook", "Standalone input unavailable; stock relay retained", unavailable);
         }
         StandaloneQuickstep standalone = provider;
+        ConfiguredQuickstep configuredProvider = configured;
         client.onClientDeath(() -> {
             interactive.clientDied(); windows.clientDied();
             if (standalone != null) standalone.clientDied();
+            if (configuredProvider != null) configuredProvider.clientDied();
         });
         client.start();
         worker.post(() -> {
@@ -105,12 +114,12 @@ final class SystemUiHooks {
                     Method ownMerge = owner.getMethod(merge.getName(), merge.getParameterTypes());
                     runtime.before(ownConsumed, (receiver, args) -> {
                         windows.consumed((android.os.IBinder) args[0],
-                            (android.view.SurfaceControl.Transaction) args[2]);
+                            (Boolean) args[1], (android.view.SurfaceControl.Transaction) args[2]);
                         return HookRuntime.Decision.PROCEED;
                     });
                     runtime.before(ownMerge, (receiver, args) -> {
-                        windows.merged((android.os.IBinder) args[args.length - 2]);
-                        return HookRuntime.Decision.PROCEED;
+                        return windows.tryMerge(receiver, args) ? HookRuntime.Decision.returned(null) :
+                            HookRuntime.Decision.PROCEED;
                     });
                 }
                 for (Method candidate : starts) runtime.before(candidate, (receiver, args) ->

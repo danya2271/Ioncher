@@ -1,0 +1,3 @@
+<resources>
+    <string name="config_recentsComponentName" translatable="false">dev.ioncher.quickstep/dev.ioncher.quickstep.RecentsActivity</string>
+</resources>

@@ -51,7 +51,8 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
     }
     fun progress(sessionId: Long, value: Float, target: Int) {
         main.post {
-            if (id != sessionId || session == null || pendingAction || destination != Protocol.GESTURE_DRAG) return@post
+            if (id != sessionId || session == null || pendingAction ||
+                (destination != Protocol.GESTURE_DRAG && target != Protocol.GESTURE_HOME)) return@post
             if (target == Protocol.GESTURE_DRAG) {
                 progress = value; RecentsAnimation.host?.progress(value)
                 RecentsAnimation.environment?.invoke(value)
@@ -61,6 +62,7 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
     private fun settle(current: Long, show: Boolean) {
         if (current != token || session == null || pendingAction) return
         destination = if (show) Protocol.GESTURE_RECENTS else Protocol.GESTURE_CANCEL
+        if (!show) RecentsAnimation.host?.returningHome()
         val start = progress
         val end = if (show) 1f else 0f
         motion?.close()

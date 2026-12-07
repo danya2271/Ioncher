@@ -48,6 +48,8 @@ final class BridgeClient implements ServiceConnection {
     private IBinder.DeathRecipient death;
     private IQuickstepInput input;
     private volatile HomeTransitionController windows;
+    private volatile InteractiveRecents interactive;
+    void interactive(InteractiveRecents controller) { interactive = controller; }
     private final WallpaperDepth wallpaperDepth;
     void depth(float value) { wallpaperDepth.frame(value); }
     void windowController(HomeTransitionController controller) { windows = controller; }
@@ -63,7 +65,12 @@ final class BridgeClient implements ServiceConnection {
                                                android.graphics.Rect icon, long uptime) {
             authenticateLauncher();
             HomeTransitionController controller = windows;
-            return controller != null && controller.prepareLaunch(component, user, icon, uptime);
+            if (controller == null || !controller.prepareLaunch(component, user, icon, uptime)) return false;
+            InteractiveRecents recents = interactive;
+            if (recents != null && !recents.finishForLaunch()) {
+                controller.cancelLaunch(uptime); return false;
+            }
+            return true;
         }
         @Override public void setHomeTargets(String[] components, android.graphics.Rect[] icons) {
             authenticateLauncher();
@@ -220,13 +227,13 @@ final class BridgeClient implements ServiceConnection {
         });
     }
     boolean animate(long id, android.view.SurfaceControl leash, android.graphics.Rect bounds,
-                    android.graphics.Rect icon, String app, boolean opening,
+                    android.graphics.Rect icon, String app, int taskId, boolean opening,
                     ITransitionFinish completion, java.util.function.BooleanSupplier alive) {
         ILauncherAnimation target = animation;
         if (!canAnimate() || target == null) return false;
-        // Parcel in the worker. At most one narrow HOME transition is allowed at a time.
+        // Parcel in the worker. SystemUI bounds compatible merged HOME transitions to eight.
         return worker.post(() -> {
-            try { if (alive.getAsBoolean()) target.animateWindow(id, leash, bounds, icon, app, opening, completion); }
+            try { if (alive.getAsBoolean()) target.animateWindow(id, leash, bounds, icon, app, taskId, opening, completion); }
             catch (RemoteException | RuntimeException error) { onDeath.run(); }
         });
     }
@@ -234,6 +241,13 @@ final class BridgeClient implements ServiceConnection {
         ILauncherAnimation target = animation;
         if (target != null) worker.post(() -> {
             try { target.cancel(id); } catch (RemoteException | RuntimeException ignored) { /* Watchdog owns finish. */ }
+        });
+    }
+    void retargetWindow(long id, boolean opening) {
+        ILauncherAnimation target = animation;
+        if (target != null) worker.post(() -> {
+            try { target.retargetWindow(id, opening); }
+            catch (RemoteException | RuntimeException error) { onDeath.run(); }
         });
     }
     private void pollCapabilities(IIoncherBridge bridge) {

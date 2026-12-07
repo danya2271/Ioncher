@@ -24,6 +24,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         fun hide()
         fun setOnGeometryChanged(callback: (() -> Unit)?)
         fun input(event: android.view.MotionEvent)
+        fun returningHome()
     }
     companion object {
         @Volatile var host: Host? = null
@@ -48,6 +49,8 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
     private var frameBounds = emptyArray<RectF>()
     private var frameAlphas = FloatArray(0)
     private var frameRadii = FloatArray(0)
+    private var settleAlphas = FloatArray(0)
+    private var settleRadii = FloatArray(0)
     private var cards = emptyMap<Int, MotionRect>()
     private val geometry = mutableMapOf<Int, SurfaceTrack>()
     private val settleTargets = mutableMapOf<Int, MotionRect>()
@@ -159,6 +162,8 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                 frameBounds = Array(tasks.size) { RectF() }
                 frameAlphas = FloatArray(tasks.size)
                 frameRadii = FloatArray(tasks.size)
+                settleAlphas = FloatArray(tasks.size)
+                settleRadii = FloatArray(tasks.size)
                 cards = initialCards
                 destination = Protocol.GESTURE_DRAG
                 renderedProgress = 0f; settlementProgress = 0f; panelProgress = 0f
@@ -175,12 +180,18 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                 val updated = snapshot()
                 animation.post {
                     if (generation != token || session == null || endpoint != null) return@post
+                    val previous = cards
                     cards = updated
-                    if (destination == Protocol.GESTURE_DRAG) frame(renderedProgress)
-                    else if (destination == Protocol.GESTURE_RECENTS && settlementProgress == 1f) {
+                    if (destination == Protocol.GESTURE_DRAG) {
+                        packGeometry(true)
+                        frame(renderedProgress)
+                    } else if (destination == Protocol.GESTURE_RECENTS) {
+                        updated.forEach { (task, bounds) -> previous[task]?.let { before ->
+                            geometry[task]?.offsetSettlement(bounds.left - before.left, bounds.top - before.top)
+                        } }
                         settleTargets.putAll(updated)
                         packGeometry(false)
-                        frame(1f)
+                        frame(settlementProgress)
                     }
                 }
             }
@@ -202,10 +213,17 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
     }
     private fun settle(target: Int, velocity: Float = 0f) {
         if (target == destination || endpoint != null || session == null) return
+        motion?.close()
+        frameAlphas.copyInto(settleAlphas)
+        frameRadii.copyInto(settleRadii)
         geometry.values.forEach { it.beginSettlement() }
         settleDepth = renderedProgress
         panelStart = panelProgress
         destination = target
+        if (target == Protocol.GESTURE_HOME) {
+            val token = generation
+            main.post { if (token == uiGeneration.get()) host?.returningHome() }
+        }
         settleTargets.clear()
         val selected = selectedTask ?: tasks.firstOrNull()?.id
         tasks.forEach { task ->
@@ -223,11 +241,13 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         packGeometry(false)
         val end = if (target == Protocol.GESTURE_CANCEL) 0f else 1f
         val remaining = kotlin.math.abs(end - settleDepth).coerceAtLeast(.15f)
-        val duration = if (target == Protocol.GESTURE_HOME) 420L else 360L
+        val duration = if (target == Protocol.GESTURE_HOME) WindowMotionState.CLOSE_MILLIS else 360L
         val speed = ((if (target == Protocol.GESTURE_CANCEL) -velocity else velocity) * duration / 1000f / remaining)
             .coerceIn(0f, 3f)
         // A stopped finger starts at rest; the previous ease-out injected velocity at release.
-        motion?.start(duration) { MotionTiming.settle(it, speed) }
+        motion?.start(duration) {
+            if (target == Protocol.GESTURE_HOME) MotionTiming.closeWindow(it) else MotionTiming.settle(it, speed)
+        }
     }
     private fun frame(raw: Float) {
         if (endpoint != null || session == null) return
@@ -250,8 +270,10 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                 val right = frameOutput[o + 2]; val bottom = frameOutput[o + 3]
                 track.record(left, top, right, bottom)
                 frameBounds[i].set(left, top, right, bottom)
-                frameAlphas[i] = frameOutput[o + 4]
-                frameRadii[i] = frameOutput[o + 5]
+                frameAlphas[i] = if (destination == Protocol.GESTURE_DRAG) frameOutput[o + 4]
+                    else settleAlphas[i] + (frameOutput[o + 4] - settleAlphas[i]) * p
+                frameRadii[i] = if (destination == Protocol.GESTURE_DRAG) frameOutput[o + 5]
+                    else settleRadii[i] + (frameOutput[o + 5] - settleRadii[i]) * p
             }
             val sessionId = id
             val token = generation
@@ -288,7 +310,8 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
             frameGeometry[offset + 1] = source.top.toFloat()
             frameGeometry[offset + 2] = source.right.toFloat()
             frameGeometry[offset + 3] = source.bottom.toFloat()
-            val start = geometry.getValue(task.id).current
+            val start = if (dragging) geometry.getValue(task.id).current else
+                geometry.getValue(task.id).settlementStart
             val end = if (dragging) cards.getValue(task.id) else settleTargets.getValue(task.id)
             frameGeometry[offset + 4] = start.left; frameGeometry[offset + 5] = start.top
             frameGeometry[offset + 6] = start.right; frameGeometry[offset + 7] = start.bottom
@@ -300,7 +323,8 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
     fun overviewInput(sessionId: Long, action: Int, x: Float, y: Float, down: Long, time: Long) {
         val token = uiGeneration.get()
         animation.post {
-            if (sessionId != id || session == null || destination != Protocol.GESTURE_RECENTS) return@post
+            if (sessionId != id || session == null ||
+                (destination != Protocol.GESTURE_RECENTS && destination != Protocol.GESTURE_HOME)) return@post
             main.post uiInput@ {
                 if (token != uiGeneration.get()) return@uiInput
                 if (action == android.view.MotionEvent.ACTION_DOWN) {
@@ -327,6 +351,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         tasks.forEach { it.leash.release() }; tasks = emptyList()
         taskIds = IntArray(0); frameGeometry = FloatArray(0); frameOutput = FloatArray(0)
         frameBounds = emptyArray(); frameAlphas = FloatArray(0); frameRadii = FloatArray(0)
+        settleAlphas = FloatArray(0); settleRadii = FloatArray(0)
         geometry.clear(); settleTargets.clear(); cards = emptyMap()
         main.post {
             if (token == uiGeneration.get()) {

@@ -1,3 +1,57 @@
+# Verification — 2026-12-07
+
+## 0.1.12-dev / protocol 9 / versionCode 14
+
+Final command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+The final run completed after rebooting the Android 14 / API 34 x86_64 emulator:
+
+* Host CTest **5/5**, no Android SDK required for the native core.
+* JVM: launcher **25**, bridge **27**, hook **4 legacy + 4 modern**; **60 total**, no failures.
+* Android instrumentation: launcher **44/44**, hook **39/39**, configured provider **2/2**.
+* Tooling/installer **11/11**, Android lint with zero errors (existing warnings remain),
+  both hook variants, ARM64/x86_64 native libraries, launcher/provider/config APKs and
+  bridge AAR built successfully.
+* KernelSU ZIP payload checksums, script modes, APK entry-point separation, minimum SDK,
+  matching signing certificates, ZIP alignment and all distribution hashes passed.
+  Output: `dist/Ioncher-0.1.12-dev-kernelsu.zip`.
+
+The overview revision is covered by real View touch streams: empty-space tap and bottom
+HOME swipe exit live/history panels, older cards overlap to the left, front/exposed-card
+selection matches the visible stack, snapping can be interrupted, and upward history
+removal is exactly once. Returning panels reject interception and forwarded consumer
+input reaches an underlying HOME element before the panel is removed. Settled history
+accepts the system HOME request. A FIFO Shell-controller fixture verifies that a new HOME
+launch waits for recents cleanup/admission release; it is not a real merged-transition test.
+
+Window/JNI tests cover independent task clocks, carried pose/velocity on reversal, exact
+terminal icon bounds and compositor acknowledgement gating. Opening uses a 4.1 Hz spring
+and early content reveal; quadratic closure remains 340 ms. Shared backdrop ownership,
+HOME retreat and wallpaper-wrapper scale are applied by SystemUI. These tests establish
+functional/state behavior rather than physical smoothness.
+
+A separate platform-signed, temporary instrumentation probe in the actual SystemUI process
+successfully exercised the private `setBlurRegions` path through real SurfaceControl
+transactions: capped 96px radius remained fixed while smoothstep opacity advanced and
+reversed. The emulator was rebooted afterward. This verifies API invocation and channel
+values, not visual output, GPU cost or frame pacing. A regular hook test APK cannot access
+these hidden methods; that unsuccessful experiment is not counted among the passing tests.
+Probe APKs and platform test keys remain under ignored `out/` only.
+
+The configured Quickstep service, framework config overlay, system payload mounts,
+authenticated versioned endpoint, original input disposal proof and rollback are part of
+this revision. Provider health-dump crash recovery is covered by repeated ActivityManager
+dumps. API 34/35/36/37 wire contracts are instrumented on API 34; API 37 still uses the
+API 36 candidate. Assistant/taskbar/display callbacks remain incomplete.
+
+Only the Android 14 emulator was connected during this final revision; no final APK/ZIP
+was installed on the physical NE2213. Earlier SystemUI harness attempts were keyguard-gated
+and do not validate current production window merges. End-to-end physical LSPosed gestures,
+close/open surface concurrency, frame pacing, OEM/live-wallpaper blur, mount coexistence,
+OTA behavior and Android 15–17 runtime remain unverified. App-origin live targets and HOME
+history are still separate. No iOS/Trebuchet parity or universal gesture support is claimed.
+
+The version-specific records below are historical.
+
 # Verification — 2026-12-05
 
 ## Recents cancellation and handoff safety follow-up

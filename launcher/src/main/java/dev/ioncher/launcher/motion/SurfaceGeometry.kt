@@ -71,6 +71,7 @@ class SurfaceTrack(private val source: MotionRect) {
     private var currentBottom = source.bottom
     val current: MotionRect get() = MotionRect(currentLeft, currentTop, currentRight, currentBottom)
     private var start = source
+    val settlementStart get() = start
 
     fun drag(card: MotionRect, progress: Float): MotionRect {
         return SurfaceGeometry.between(source, card, progress).also(::record)
@@ -80,6 +81,9 @@ class SurfaceTrack(private val source: MotionRect) {
         return SurfaceGeometry.followFinger(source, card, progress, horizontal).also(::record)
     }
     fun beginSettlement() { start = current }
+    fun offsetSettlement(x: Float, y: Float) {
+        start = MotionRect(start.left + x, start.top + y, start.right + x, start.bottom + y)
+    }
     fun record(frame: MotionRect) = record(frame.left, frame.top, frame.right, frame.bottom)
     fun record(left: Float, top: Float, right: Float, bottom: Float) {
         currentLeft = left; currentTop = top; currentRight = right; currentBottom = bottom

@@ -9,6 +9,37 @@ void fail(JNIEnv* env, const char* message) {
 }
 }
 extern "C" JNIEXPORT void JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativeQuadraticFrame(JNIEnv* env, jclass, jdoubleArray initial,
+        jdouble seconds, jdouble duration, jboolean carry_velocity, jdoubleArray output) {
+    if (!initial || !output || env->GetArrayLength(initial) < 3 || env->GetArrayLength(initial) > 24 ||
+        env->GetArrayLength(initial) % 3 || env->GetArrayLength(output) != env->GetArrayLength(initial)) {
+        fail(env, "Invalid quadratic state"); return;
+    }
+    std::array<jdouble, 24> values{}, result{};
+    const auto count = env->GetArrayLength(initial);
+    env->GetDoubleArrayRegion(initial, 0, count, values.data());
+    if (env->ExceptionCheck()) return;
+    try {
+        ioncher::quadratic_frame(std::span<const double>(values.data(), count), seconds, duration,
+            carry_velocity, std::span<double>(result.data(), count));
+        env->SetDoubleArrayRegion(output, 0, count, result.data());
+    } catch (const std::exception& error) { fail(env, error.what()); }
+}
+extern "C" JNIEXPORT void JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativeSpringStep(JNIEnv* env, jclass, jdoubleArray state,
+                                                     jdouble seconds, jdouble frequency) {
+    if (!state || env->GetArrayLength(state) < 3 || env->GetArrayLength(state) > 24 ||
+        env->GetArrayLength(state) % 3) { fail(env, "Invalid spring state"); return; }
+    std::array<jdouble, 24> values{};
+    const auto count = env->GetArrayLength(state);
+    env->GetDoubleArrayRegion(state, 0, count, values.data());
+    if (env->ExceptionCheck()) return;
+    try {
+        ioncher::spring_step(std::span<double>(values.data(), count), seconds, frequency);
+        env->SetDoubleArrayRegion(state, 0, count, values.data());
+    } catch (const std::exception& error) { fail(env, error.what()); }
+}
+extern "C" JNIEXPORT void JNICALL
 Java_dev_ioncher_bridge_NativeMotion_nativeWindow(JNIEnv* env, jclass, jfloatArray input,
                                           jboolean opening, jdouble time, jfloatArray output) {
     if (!input || !output || env->GetArrayLength(input) != 8 || env->GetArrayLength(output) != 7) {

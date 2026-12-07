@@ -1,4 +1,5 @@
 #include "ioncher/motion.hpp"
+#include "ioncher/spring.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -99,6 +100,46 @@ WindowFrame window_frame(Rect source, Rect icon, bool opening, double time) {
     return {bounds, alpha, opening ? p : 1 - p,
             std::min(bounds.width(), bounds.height()) * .22 * (opening ? 1 - p : p)};
 }
+void spring_step(std::span<double> state, double seconds, double frequency) {
+    if (state.empty() || state.size() > 24 || state.size() % 3 ||
+        !std::isfinite(seconds) || seconds < 0 || seconds > 10 ||
+        !std::isfinite(frequency) || frequency < 1 || frequency > 12)
+        throw std::invalid_argument("Invalid spring sample");
+    for (std::size_t i = 0; i < state.size(); ++i)
+        if (!std::isfinite(state[i]) || std::abs(state[i]) > (i % 3 == 1 ? 1000000 : 32768))
+            throw std::invalid_argument("Invalid spring channel");
+    for (std::size_t i = 0; i < state.size(); i += 3) {
+        Spring spring(frequency, 1);
+        spring.reset(state[i], state[i + 1]);
+        spring.target(state[i + 2]);
+        state[i] = spring.step(seconds);
+        state[i + 1] = spring.velocity();
+    }
+}
+double quadratic_curve(double time) {
+    const double t = unit(time);
+    return t * (2 - t);
+}
+void quadratic_frame(std::span<const double> initial, double seconds, double duration,
+                     bool carry_velocity, std::span<double> output) {
+    if (initial.empty() || initial.size() > 24 || initial.size() % 3 || output.size() != initial.size() ||
+        !std::isfinite(seconds) || seconds < 0 || !std::isfinite(duration) ||
+        duration < .1 || duration > 1)
+        throw std::invalid_argument("Invalid quadratic sample");
+    for (std::size_t i = 0; i < initial.size(); ++i)
+        if (!std::isfinite(initial[i]) || std::abs(initial[i]) > (i % 3 == 1 ? 1000000 : 32768))
+            throw std::invalid_argument("Invalid quadratic channel");
+    const double t = unit(seconds / duration), u = 1 - t;
+    for (std::size_t i = 0; i < initial.size(); i += 3) {
+        const double delta = initial[i + 2] - initial[i];
+        const double correction = carry_velocity ? initial[i + 1] * duration - 2 * delta : 0;
+        output[i] = t == 1 ? initial[i + 2] :
+            initial[i] + delta * quadratic_curve(t) + correction * t * u * u;
+        output[i + 1] = t == 1 ? 0 :
+            (2 * delta * u + correction * u * (1 - 3 * t)) / duration;
+        output[i + 2] = initial[i + 2];
+    }
+}
 void recents_frame(std::span<const float> geometry, double progress, Destination destination,
                    int selected, double horizontal, double start_depth, double start_panel,
                    std::span<float> output) {
@@ -124,10 +165,16 @@ void recents_frame(std::span<const float> geometry, double progress, Destination
         const Rect source = rect(i * 12);
         const Rect start = rect(i * 12 + 4);
         const Rect end_rect = rect(i * 12 + 8);
-        const Rect bounds = dragging ? follow_finger(source, p, horizontal) :
+        const auto finger = follow_finger(source, p, horizontal);
+        const auto primary_end = rect(static_cast<std::size_t>(selected) * 12 + 8);
+        const double card_offset = (end_rect.left + end_rect.right - primary_end.left - primary_end.right) / 2;
+        const Rect bounds = dragging ?
+            (static_cast<int>(i) == selected ? finger : Rect{
+                finger.left + card_offset, finger.top, finger.right + card_offset, finger.bottom}) :
             destination == Destination::cancel && static_cast<int>(i) != selected ? start :
             between(start, end_rect, p);
-        const double alpha = destination == Destination::home ? 1 - reveal_curve(p, .65, .97) :
+        const double alpha = dragging && static_cast<int>(i) != selected ? reveal_curve(p, .15, .5) :
+            destination == Destination::home ? 1 - reveal_curve(p, .65, .97) :
             destination == Destination::cancel && static_cast<int>(i) != selected ? 1 - p : 1;
         const double radius = std::clamp(std::min(bounds.width(), bounds.height()) *
             (destination == Destination::home ? .045 + .175 * p : .045 * depth), 0.0, 4096.0);

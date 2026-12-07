@@ -10,7 +10,7 @@ import dev.ioncher.bridge.IHistorySession;
 interface ILauncherAnimation {
     oneway void overviewInput(long id, int action, float x, float y, long downTime, long eventTime);
     oneway void animateWindow(long sessionId, in SurfaceControl leash, in Rect source,
-        in Rect icon, String packageName, boolean opening, in ITransitionFinish finish);
+        in Rect icon, String packageName, int taskId, boolean opening, in ITransitionFinish finish);
     oneway void cancel(long sessionId);
     oneway void recentsStarted(long sessionId, in Bundle[] tasks, in IRecentsSession session);
     oneway void gestureProgress(long sessionId, float progress, int destination,
@@ -20,4 +20,5 @@ interface ILauncherAnimation {
     oneway void historyProgress(long sessionId, float progress, int destination);
     oneway void historyTaskRemoved(long sessionId, int taskId);
     oneway void historyEnded(long sessionId);
+    oneway void retargetWindow(long sessionId, boolean opening);
 }

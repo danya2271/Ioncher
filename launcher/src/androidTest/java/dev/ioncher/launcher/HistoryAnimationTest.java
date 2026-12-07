@@ -50,6 +50,7 @@ public class HistoryAnimationTest {
         @Override public void removeTask(int task) { removed++; }
         @Override public void setOnGeometryChanged(Function0<Unit> callback) {}
         @Override public void input(MotionEvent event) {}
+        @Override public void returningHome() {}
     }
 
     private static final class Commands extends IHistorySession.Stub {
@@ -107,6 +108,20 @@ public class HistoryAnimationTest {
         sync(() -> {
             assertFalse(HistoryAnimation.Companion.getActive());
             assertEquals(1, commands.finishes); assertEquals(1, host.hidden);
+        });
+    }
+    @Test public void systemHomeExitsAlreadySettledHistory() throws Exception {
+        var commands = new Commands();
+        sync(() -> motion.start(17, new Bundle[]{task(4)}, commands));
+        sync(() -> motion.progress(17, 1f, Protocol.GESTURE_RECENTS));
+        Thread.sleep(400);
+        sync(() -> assertTrue(HistoryAnimation.Companion.getActive()));
+        sync(() -> motion.progress(17, 1f, Protocol.GESTURE_HOME));
+        Thread.sleep(400);
+        sync(() -> {
+            assertFalse(HistoryAnimation.Companion.getActive());
+            assertEquals(1, commands.finishes);
+            assertTrue(commands.launches.isEmpty());
         });
     }
 

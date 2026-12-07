@@ -73,9 +73,10 @@ class SystemUiBridgeService : Service() {
         }
         override fun animateWindow(id: Long, surface: android.view.SurfaceControl?,
                                    source: android.graphics.Rect?, icon: android.graphics.Rect?,
-                                   packageName: String?, opening: Boolean, completion: ITransitionFinish?) {
+                                   packageName: String?, taskId: Int, opening: Boolean, completion: ITransitionFinish?) {
             authenticate()
             require(id > 0)
+            require(taskId >= 0)
             requireNotNull(surface)
             android.util.Log.i("IoncherBridge", "Window animation received: id=$id, opening=$opening")
             try {
@@ -92,13 +93,16 @@ class SystemUiBridgeService : Service() {
                     completion.finish(id)
                     return
                 }
-                animator.start(id, surface, source, icon, app, opening, completion)
+                animator.start(id, surface, source, icon, app, opening, completion, taskId)
             } catch (error: RuntimeException) {
                 surface.release()
                 throw error
             }
         }
         override fun cancel(id: Long) { authenticate(); animator.cancel(id) }
+        override fun retargetWindow(id: Long, opening: Boolean) {
+            authenticate(); require(id > 0); animator.retarget(id, opening)
+        }
         override fun recentsStarted(id: Long, tasks: Array<Bundle>?, commands: IRecentsSession?) {
             authenticate()
             try {

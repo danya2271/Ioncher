@@ -54,7 +54,7 @@ def inspect_apk(apk, tools, entry=None, modern=False):
                     f"Instrumentation test leaked into production APK: {apk}")
             require(entry.replace(".", "/").encode() in dex, f"Entry class absent from DEX: {apk}")
             for provider_class in ("StandaloneQuickstep", "StockInputLease", "ProviderInput", "OverviewProvider",
-                                   "HistoryOverview", "TaskCatalogue", "QuickSwitchOrder"):
+                                   "HistoryOverview", "TaskCatalogue", "QuickSwitchOrder", "ConfiguredQuickstep", "ConfiguredEndpoint"):
                 require(f"Ldev/ioncher/hook/{provider_class};".encode() in dex,
                         f"Quickstep provider component absent: {provider_class} in {apk}")
             for abi in ("arm64-v8a", "x86_64"):
@@ -65,6 +65,9 @@ def inspect_apk(apk, tools, entry=None, modern=False):
                 for method in ("beginNative", "updateNative"):
                     require(f"Java_dev_ioncher_bridge_NavigationGesture_{method}".encode() in archive.read(library),
                             f"Native navigation JNI symbol absent: {method} in {library} in {apk}")
+                for method in ("nativeSpringStep", "nativeQuadraticFrame"):
+                    require(f"Java_dev_ioncher_bridge_NativeMotion_{method}".encode() in archive.read(library),
+                            f"Native window JNI symbol absent: {method} in {library} in {apk}")
             require(b"Lde/robv/android/xposed/XposedBridge;" not in dex or not modern,
                     f"Modern APK references legacy API: {apk}")
             require(b"Lio/github/libxposed/api/XposedModule;" not in dex or modern,
@@ -97,6 +100,13 @@ def main():
                  for tool in ("aapt2", "apksigner", "zipalign"))), None)
     require(tools is not None, "Android build-tools (aapt2, apksigner, zipalign) are required")
     launcher_cert = inspect_apk(DIST / "launcher.apk", tools)
+    for name in ("quickstep-provider.apk", "quickstep-config.apk"):
+        require(inspect_apk(DIST / name, tools) == launcher_cert, f"Signer differs from launcher: {name}")
+    provider_manifest = run(tools / "aapt2", "dump", "xmltree", DIST / "quickstep-provider.apk", "--file", "AndroidManifest.xml")
+    require("android.intent.action.QUICKSTEP_SERVICE" in provider_manifest and "STATUS_BAR_SERVICE" in provider_manifest,
+            "Configured Quickstep service missing or unprotected")
+    config_manifest = run(tools / "aapt2", "dump", "xmltree", DIST / "quickstep-config.apk", "--file", "AndroidManifest.xml")
+    require("E: overlay" in config_manifest and '"android"' in config_manifest, "Framework Quickstep overlay absent")
     for name, entry, modern in (
         ("systemui-hook.apk", "dev.ioncher.hook.LegacyIoncherModule", False),
         ("systemui-hook-modern.apk", "dev.ioncher.hook.IoncherModule", True),
@@ -117,6 +127,10 @@ def main():
                 require((archive.getinfo(name).external_attr >> 16) & 0o111, f"Non-executable script: {name}")
         for name in ("launcher.apk", "systemui-hook.apk"):
             require(archive.read(f"apks/{name}") == (DIST / name).read_bytes(), f"Stale payload: {name}")
+        for name, payload in (("quickstep-provider.apk", "system/product/app/IoncherQuickstep/IoncherQuickstep.apk"),
+                              ("quickstep-config.apk", "system/product/overlay/IoncherQuickstepConfig.apk")):
+            require(archive.read(payload) == (DIST / name).read_bytes(), f"Stale system payload: {name}")
+        require("skip_mount" not in archive.namelist(), "System provider cannot be installed with skip_mount")
     print("Verified: legacy/API 82 and modern/API 101 entry points, min SDK 34, matching signers, zipalign and KernelSU payloads")
 
 
