@@ -14,7 +14,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         void frame(int[] tasks, RectF[] bounds, float[] alpha, float[] radius, float depth,
                    int destination, IFrameCommit committed);
         void takeover(Bundle[] poses, float progress, int destination, float velocity, float horizontal);
-        void complete();
+        void complete(boolean home);
         void failed();
     }
     private final Output output;
@@ -26,10 +26,10 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
     private final float[] alpha, radius;
     private float progress, velocity, horizontal;
     private int destination = Protocol.GESTURE_DRAG;
-    private boolean queued, settling;
-    private volatile boolean closed, endpoint, catchRequested;
+    private boolean queued, settling, reopening;
+    private volatile boolean closed, endpoint, catchRequested, reopenRequested;
     private long generation;
-    synchronized boolean canCatch() { return !closed && !endpoint && !catchRequested; }
+    synchronized boolean canCatch() { return !closed && !endpoint && !catchRequested && !reopenRequested; }
     synchronized boolean requestCatch() {
         if (!canCatch()) return false;
         catchRequested = true; return true;
@@ -38,9 +38,28 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         if (closed || endpoint) return;
         generation++;
         catchRequested = false;
-        clock.removeFrameCallback(this); queued = false; settling = false; duration = 0;
+        clock.removeFrameCallback(this); queued = false; settling = reopening = false; duration = 0;
         for (RecentsMotionState state : states) state.rebase();
         progress = velocity = horizontal = 0; destination = Protocol.GESTURE_DRAG;
+    }
+    synchronized boolean requestReopen() {
+        if (!canCatch() || destination != Protocol.GESTURE_HOME) return false;
+        reopenRequested = true; return true;
+    }
+    synchronized boolean reopening() { return reopening || reopenRequested; }
+    synchronized void cancelReopenRequest() {
+        if (!reopenRequested || closed || endpoint) return;
+        reopenRequested = false;
+        if (!queued) { queued = true; clock.postFrameCallback(this); }
+    }
+    synchronized void reopen() {
+        if (closed || endpoint || !reopenRequested) return;
+        generation++; reopenRequested = false;
+        clock.removeFrameCallback(this); queued = false;
+        settling = reopening = true; started = 0;
+        destination = Protocol.GESTURE_CANCEL;
+        for (RecentsMotionState state : states) state.reopen();
+        queued = true; clock.postFrameCallback(this);
     }
     private long started, duration;
     ShellRecentsMotion(List<Bundle> input, Output output) {
@@ -70,7 +89,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
     }
     @Override public synchronized void doFrame(long nanos) {
         queued = false;
-        if (closed || endpoint || catchRequested) return;
+        if (closed || endpoint || catchRequested || reopenRequested) return;
         try {
             if (!settling) {
                 for (RecentsMotionState state : states) state.drag(progress, horizontal, nanos);
@@ -91,18 +110,22 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
                 }
             }
             if (settling) {
+                if (reopening && started == 0) started = nanos;
                 double seconds = Math.max(0, (nanos - started) / 1e9);
-                for (RecentsMotionState state : states) state.closeFrame(seconds);
-                if (seconds >= duration / 1000.0) {
+                for (RecentsMotionState state : states) {
+                    if (reopening) state.reopenFrame(seconds); else state.closeFrame(seconds);
+                }
+                if (seconds >= (reopening ? .38 : duration / 1000.0)) {
                     synchronized (this) {
                         if (catchRequested || closed) return;
                         endpoint = true;
                     }
                     long token = generation;
+                    boolean home = !reopening;
                     java.util.concurrent.atomic.AtomicBoolean acknowledged = new java.util.concurrent.atomic.AtomicBoolean();
                     publish(new IFrameCommit.Stub() {
                         @Override public void committed(long id) {
-                            if (!closed && token == generation && acknowledged.compareAndSet(false, true)) output.complete();
+                            if (!closed && token == generation && acknowledged.compareAndSet(false, true)) output.complete(home);
                         }
                     });
                     return;

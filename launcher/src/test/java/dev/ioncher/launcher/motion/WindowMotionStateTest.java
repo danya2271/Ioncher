@@ -53,6 +53,17 @@ public class WindowMotionStateTest {
         assertEquals(source, launch.getBounds());
         assertEquals(1f, launch.getAlpha(), 0);
     }
+    @Test public void shellAppliedPoseWinsOverAheadOfCompositorLauncherState() {
+        var ahead = new WindowMotionState(source,icon,true,null);ahead.step(.2);
+        double[] snapshot={250,-100,400,-200,830,100,1430,200,.46,.2,.53,.4,24,-10};
+        var adopted=new WindowMotionState(source,icon,true,ahead,snapshot);
+        assertEquals(new MotionRect(250,400,830,1430),adopted.getBounds());
+        assertEquals(.46f,adopted.getAlpha(),.000001f);
+        assertEquals(.53f,adopted.getDepth(),.000001f);
+        assertEquals(24,adopted.getRadius(),0);
+        adopted.step(.38);assertEquals(source,adopted.getBounds());
+        snapshot[0]=999;assertEquals(source,adopted.getBounds());
+    }
     @Test public void repeatedRapidReversalsKeepContinuousValidGeometry() {
         for (double hz : new double[]{60, 90, 120}) {
             WindowMotionState state = new WindowMotionState(source, icon, true, null);

@@ -1,5 +1,63 @@
 # Verification — 2026-12-07
 
+## 0.1.16-dev / protocol 12 / versionCode 18
+
+Final source command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: local ignored `out/quickswitch-recovery/release-check.log`.
+This revision also includes the previously uncommitted 0.1.15 recovery/reopen work.
+
+* Host native CTest **5/5**, with no Android SDK dependency for the math core.
+* JVM: launcher **32**, bridge **31**, hook **12 legacy + 12 modern**; **87 total**,
+  no failures or errors.
+* Android 14 / API 34 x86_64 instrumentation: launcher **48/48**, hook **50/50**,
+  configured provider **2/2**; **100 total**, no failures.
+* Tooling/installer **11/11**, all Android builds/lint, legacy/API 82 and modern/API 101
+  hook variants, ARM64/x86_64 libraries, APK/AAR packaging, signatures, alignment and
+  KernelSU payload/hash checks passed. Existing lint warnings remain.
+* Output: `dist/Ioncher-0.1.16-dev-kernelsu.zip`; final distribution checksums are in
+  `dist/SHA256SUMS`. Artifacts, diagnostic logs, temporary probes and keys are ignored.
+
+The physical Android 14 NE2213's 0.1.15 SystemUI logs show repeated five-second
+configured-provider timeouts and restoration to stock. Its service inventory also
+contains retained Launcher3 RecentsActivity bindings. A live AOSP 14 SystemUI probe
+reproduced the old gate refusing a dormant stock TouchInteractionService record:
+`pid=0`, not started/restarting, one non-auto-create client connection. InputDispatcher
+already reported no competing gesture channel. An initial diagnostic probe bypassed
+only that service gate to isolate the failure; it is not production-path validation.
+
+The final source distinguishes this dormant record from running/started/restarting
+services and still requires the complete bounded InputDispatcher proof. Four new
+Android regression tests cover that distinction. The final platform-signed temporary
+probe loaded the production hook APK into real AOSP 14 SystemUI and passed **three**
+redirect -> endpoint initialization -> stock-service check -> InputDispatcher proof ->
+owned input channel creation -> rollback -> reacquire cycles. No service or input
+proof gate was bypassed in this final run. Output:
+`out/quickswitch-recovery/probe-final.log`. The probe invokes lifecycle methods directly;
+it does not install LSPosed hooks or exercise actual input gestures/root-overlay churn.
+
+Three subsequent automatic-tick probe attempts did not reach redirection. Diagnostics
+confirmed launcher Binder/capabilities, recents readiness, selected HOME, primary user
+and gesture-navigation mode, but the instrumented SystemUI reported
+`KeyguardManager.isKeyguardLocked()=true`, including after shell dismissal. The keyguard
+gate correctly refused ownership. These attempts **did not validate automatic lock/unlock
+recovery**. Their output is in `out/quickswitch-recovery/probe-auto*.log`. The emulator's
+original preference file was restored and it was rebooted after SystemUI instrumentation.
+
+The pending 0.1.15 changes additionally have JVM tests for atomic launch/claim arbitration
+(200 concurrent races), inherited Shell pose and repeated close/reopen curves at
+60/90/120 Hz. Android fixtures cover bound-but-disconnected bridge recovery, repeated
+Shell HOME/open/HOME reversals, rejected reopen claims and endpoint ownership. Synthetic
+fixtures do not establish real compositor continuity or physical frame pacing.
+
+All four 0.1.15 packages (versionCode 17, protocol 12) were previously installed on
+NE2213 and the loaded LSPosed APK path matched. That installed version still exhibited
+the reported timeout loop. During this investigation the phone disconnected from ADB
+before 0.1.16 installation. No claim is made that the current fix is installed or that
+physical gestures are restored. Physical lock/unlock recovery, interrupted app visuals,
+blur cost, root watcher interactions and Android 15–17/OEM behavior remain unverified.
+
+The version-specific records below are historical.
+
 ## 0.1.14-dev / protocol 11 / versionCode 16
 
 Final command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

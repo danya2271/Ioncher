@@ -2,6 +2,7 @@ package dev.ioncher.bridge;
 
 import android.graphics.Rect;
 import android.os.UserHandle;
+import dev.ioncher.bridge.ILaunchClaim;
 
 interface ISystemUiSession {
     oneway void setObservationEnabled(boolean enabled);
@@ -10,4 +11,6 @@ interface ISystemUiSession {
     oneway void cancelLaunch(long uptime);
     oneway void setHomeTargets(in String[] components, in Rect[] icons);
     oneway void showOverview();
+    // Resume the still-owned task by reversing its HOME trajectory; false keeps normal launch.
+    boolean resumeReturningApp(String component, in UserHandle user, long uptime, in ILaunchClaim claim);
 }

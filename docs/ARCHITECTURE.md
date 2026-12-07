@@ -1,6 +1,6 @@
 # Architecture and boundaries
 
-Current revision: 0.1.14-dev, protocol 11. Normal HOME does not depend on root.
+Current revision: 0.1.16-dev, protocol 12. Normal HOME does not depend on root.
 No system_server hook, TransitionPlayer replacement, SELinux-policy change,
 SurfaceFlinger patch or CPU/GPU scheduler modification is included.
 
@@ -21,9 +21,11 @@ taskbar and display callbacks authenticate but are placeholders.
 
 ConfiguredQuickstep validates HOME, user/display/orientation, navigation mode, keyguard,
 Shell readiness and the live client before redirecting the OS Quickstep binding. It
-requires original TouchInteractionService shutdown plus a bounded, complete InputDispatcher
-inventory with no competing swipe-up/overview channels before creating ProviderInput.
-No input channel is destroyed to make room. Loss of eligibility pauses input, closes
+requires no running, started or restarting original TouchInteractionService plus a
+bounded, complete InputDispatcher inventory with no competing swipe-up/overview channels before creating ProviderInput.
+Dormant service records with no process, start request or pending restart do not alone
+block handoff; missing or saturated service inventories refuse ownership. The input
+inventory proof remains mandatory. No input channel is destroyed to make room. Loss of eligibility pauses input, closes
 history, drains Shell, disposes owned channels and restores the original binding.
 Unconfirmed cleanup blocks acquisition. The original provider remains a recovery dependency;
 OEM fallback component discovery is not yet generalized.
@@ -33,6 +35,13 @@ disables it on loss. At boot it clears persisted selection before SystemUI recon
 Provider health dumps expose two booleans. ActivityManager authorizes these dumps before
 calling Service.dump on the app thread; checking an incoming Binder caller there is
 incorrect. Control operations still authenticate independently.
+
+ProviderRecovery distinguishes retryable attach/initialization/heartbeat failures from
+unconfirmed input cleanup. Retries back off from 500 ms to eight seconds and only run
+after rollback completes. Unlock resets the retry delay, not the cleanup safety block.
+Attach/heartbeat/initialize callbacks carry generations so stale work cannot roll back
+a newer connection. BridgeClient releases a bound-but-disconnected launcher service
+before retrying; USER_PRESENT rearms attempts after a long lock period.
 
 Without the system provider the existing Launcher3 relay/StockInputLease path remains.
 It requires Launcher3 scope and verified teardown; the native ownership policy governs
@@ -63,6 +72,9 @@ owned merges. Visual completion removes that member's watchdog immediately. Unkn
 A same-task replacement transfers the current pose; another task can continue closing
 while the newly launched task opens. Shared HOME/wallpaper/blur ownership transfers to
 the latest transition. This path needs real-device merge and compositor validation.
+The replacement passes seven bounded value/velocity channels from Shell's last applied
+pose to the launcher. These override the launcher's possibly-ahead local clock. Visible
+alpha is converted to the reveal clock once at adoption; the completion clock starts anew.
 
 When a gesture interrupts launch, the old owner stops accepting frames on Shell's
 executor. A bounded `GestureHandoff` copies each eligible task's latest applied pose and
@@ -134,6 +146,17 @@ old acknowledgements are generation/once gated. Death, cancellation and timeout 
 converge through the session's existing Shell restore/finish path.
 Frame calculation/publication and a catch request share a lock, so catch cannot rebase
 from a computed terminal pose before that pose's transaction has been submitted.
+
+ISystemUiSession.resumeReturningApp admits only an exact component of one still-owned
+front live task, primary user and current HOME-return session. The launcher supplies an
+authenticated one-use ILaunchClaim. An atomic LaunchAttempt makes the ordinary deadline
+and live resume mutually exclusive. Rejection unfreezes the HOME curve; a successful
+claim reverses the current pose on Shell using native analytic springs. A second HOME
+gesture can catch that reopening trajectory. Completion returns to the app only after
+the fullscreen endpoint commit, with a bounded fallback. Cancellation can notify the
+claim once to retry ordinary launch while HOME is foreground; a later launch generation
+or another deliberate gesture supersedes it. Unknown/multi-task/different-component
+cases retain the ordinary launch/recents-drain path.
 
 RecentsPanel places older cards to the left in an overlapping stack with shared
 position/scale geometry for Views, live windows and hit testing. Pulling right advances

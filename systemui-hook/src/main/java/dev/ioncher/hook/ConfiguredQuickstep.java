@@ -37,10 +37,13 @@ final class ConfiguredQuickstep implements ServiceConnection, ConfiguredEndpoint
     private ComponentName stock;
     private Field component, intent, enabled;
     private Method reconnect, disconnect;
-    private boolean attached, redirected, initialized, draining, failed, connecting, proofPending, heartbeatPending;
+    private boolean attached, redirected, initialized, draining, connecting, proofPending, heartbeatPending;
+    private final ProviderRecovery recovery = new ProviderRecovery();
     private volatile boolean active;
-    private long generation;
+    private volatile long generation;
+    private long connectionGeneration;
     private long deadline, nextCheck;
+    private String startupGate = "idle";
     private IBinder pendingUnbind;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -50,19 +53,29 @@ final class ConfiguredQuickstep implements ServiceConnection, ConfiguredEndpoint
             nextCheck = now + 500;
             publishHeartbeat();
             try {
+                boolean allowed = eligible();
+                recovery.eligibility(allowed);
                 if (active) {
                     history.checkForeground();
-                    if (!eligible() || control == null || !control.asBinder().isBinderAlive()) rollback();
+                    if (!allowed || control == null || !control.asBinder().isBinderAlive()) rollback();
                 } else if (redirected && !draining) {
-                    if (!eligible()) rollback();
-                    else if (now >= deadline) { failed = true; rollback(); }
-                    else if (initialized && stockServiceStopped() && !proofPending) proveReleased();
-                } else if (!failed && !draining && eligible() && overview.service() != null) {
+                    if (!allowed) rollback();
+                    else if (now >= deadline) {
+                        Log.w("IoncherHook", "Configured Quickstep connection timed out at " + startupGate +
+                            "; retry after stock restore");
+                        recovery.retry(now); rollback();
+                    }
+                    else if (initialized && !proofPending) {
+                        boolean stopped = stockServiceStopped();
+                        startupGate = stopped ? "input-disposal-proof" : "stock-service";
+                        if (stopped) proveReleased();
+                    }
+                } else if (!draining && recovery.ready(now) && overview.service() != null) {
                     if (attached) redirect();
                     else if (!connecting) bind();
                 }
             } catch (ReflectiveOperationException | RuntimeException error) {
-                failed = true; Log.e("IoncherHook", "Configured Quickstep refused; restoring original provider", error);
+                recovery.retry(now); Log.e("IoncherHook", "Configured Quickstep refused; restoring original provider", error);
                 rollback();
             }
         }
@@ -97,9 +110,16 @@ final class ConfiguredQuickstep implements ServiceConnection, ConfiguredEndpoint
         if (!attached || target == null || heartbeatPending) return;
         heartbeatPending = true;
         boolean own = active;
+        long expected = generation, connection = connectionGeneration;
         client.worker(() -> {
             try { target.heartbeat(lifetime, own, SystemClock.uptimeMillis()); }
-            catch (android.os.RemoteException | RuntimeException error) { main.post(this::rollback); }
+            catch (android.os.RemoteException | RuntimeException error) { main.post(() -> {
+                if (control == target && generation == expected && connectionGeneration == connection) {
+                    attached = false;
+                    recovery.retry(SystemClock.uptimeMillis());
+                    rollback(); releaseBinding();
+                }
+            }); }
             finally { main.post(() -> heartbeatPending = false); }
         });
     }
@@ -118,21 +138,41 @@ final class ConfiguredQuickstep implements ServiceConnection, ConfiguredEndpoint
     private void bind() {
         connecting = context.bindService(new Intent().setComponent(
             new ComponentName(PACKAGE, PACKAGE + ".ProviderControlService")), this, Context.BIND_AUTO_CREATE);
+        if (!connecting) recovery.retry(SystemClock.uptimeMillis());
     }
     @Override public void onServiceConnected(ComponentName name, IBinder binder) {
         IConfiguredProvider candidate = IConfiguredProvider.Stub.asInterface(binder);
         control = candidate;
+        long connection = ++connectionGeneration;
         client.worker(() -> {
             try {
                 boolean ok = candidate.attach(lifetime, endpoint, Build.VERSION.SDK_INT);
-                main.post(() -> { if (control == candidate) attached = ok; });
+                main.post(() -> {
+                    if (control != candidate || connection != connectionGeneration) return;
+                    attached = ok;
+                    if (!ok) { recovery.retry(SystemClock.uptimeMillis()); rollback(); releaseBinding(); }
+                });
             } catch (android.os.RemoteException | RuntimeException error) {
-                main.post(() -> { failed = true; rollback(); });
+                main.post(() -> {
+                    if (control != candidate || connection != connectionGeneration) return;
+                    recovery.retry(SystemClock.uptimeMillis()); rollback(); releaseBinding();
+                });
             }
         });
     }
     @Override public void onServiceDisconnected(ComponentName name) {
-        attached = false; control = null; rollback();
+        connectionGeneration++; attached = false; control = null;
+        recovery.retry(SystemClock.uptimeMillis()); rollback();
+    }
+    @Override public void onBindingDied(ComponentName name) {
+        onServiceDisconnected(name); releaseBinding();
+    }
+    @Override public void onNullBinding(ComponentName name) {
+        onServiceDisconnected(name); releaseBinding();
+    }
+    private void releaseBinding() {
+        connectionGeneration++; attached = false; control = null;
+        if (connecting) { context.unbindService(this); connecting = false; }
     }
     private void redirect() throws ReflectiveOperationException {
         Object service = overview.service();
@@ -144,6 +184,7 @@ final class ConfiguredQuickstep implements ServiceConnection, ConfiguredEndpoint
         ((Intent) intent.get(service)).setPackage(PACKAGE);
         enabled.setBoolean(service, true);
         redirected = true; initialized = false; generation++;
+        startupGate = "endpoint-initialization";
         deadline = SystemClock.uptimeMillis() + 5000;
         reconnect.invoke(service);
         Log.i("IoncherHook", "Configured Quickstep binding redirected to Ioncher");
@@ -162,7 +203,8 @@ final class ConfiguredQuickstep implements ServiceConnection, ConfiguredEndpoint
                 try {
                     if (initialized && eligible() && stockServiceStopped()) activate();
                 } catch (ReflectiveOperationException | RuntimeException error) {
-                    failed = true; Log.e("IoncherHook", "Configured input start failed", error); rollback();
+                    recovery.retry(SystemClock.uptimeMillis());
+                    Log.e("IoncherHook", "Configured input start failed", error); rollback();
                 }
             });
         });
@@ -170,16 +212,22 @@ final class ConfiguredQuickstep implements ServiceConnection, ConfiguredEndpoint
     @SuppressWarnings("deprecation")
     private boolean stockServiceStopped() {
         var services = context.getSystemService(ActivityManager.class).getRunningServices(256);
-        // The OS destroys the unbound TouchInteractionService; do not acquire while any
-        // known stock input service remains alive. No Launcher3 hook or stock control is used.
-        return services.stream().noneMatch(info -> info.service != null &&
-            info.service.getPackageName().equals(stock.getPackageName()) &&
-            info.service.getClassName().endsWith(".TouchInteractionService"));
+        // Non-auto-create RecentsActivity bindings can leave a dormant ServiceRecord
+        // after onDestroy. It has no service process but still appears in this list.
+        // InputDispatcher disposal proof remains mandatory before acquiring channels.
+        if (stock == null || services == null || services.size() >= 256) return false;
+        return services.stream().noneMatch(info -> stockInputServiceRunning(info, stock));
+    }
+    static boolean stockInputServiceRunning(ActivityManager.RunningServiceInfo info, ComponentName stock) {
+        return info.service != null && info.service.getPackageName().equals(stock.getPackageName()) &&
+            info.service.getClassName().endsWith(".TouchInteractionService") &&
+            (info.pid != 0 || info.started || info.restarting != 0);
     }
     private void activate() throws ReflectiveOperationException {
         input.start();
         overview.configured(true);
         active = true;
+        recovery.connected();
         client.standaloneActive(true); client.publishProviderState(true);
         Log.i("IoncherHook", "Configured Quickstep input active; original service unbound");
     }
@@ -190,6 +238,7 @@ final class ConfiguredQuickstep implements ServiceConnection, ConfiguredEndpoint
         client.standaloneActive(false); client.publishProviderState(false);
         if (!redirected) { acknowledgeUnbind(); return; }
         draining = true;
+        recovery.restoring();
         recents.stopAndDrain(() -> {
             try {
                 input.dispose();
@@ -202,9 +251,10 @@ final class ConfiguredQuickstep implements ServiceConnection, ConfiguredEndpoint
                 acknowledgeUnbind();
                 reconnect.invoke(service);
                 draining = false;
+                recovery.restored();
                 Log.i("IoncherHook", "Configured Quickstep original binding restored");
             } catch (ReflectiveOperationException | RuntimeException error) {
-                failed = true;
+                recovery.block();
                 Log.e("IoncherHook", "Configured input cleanup unconfirmed; restart SystemUI for recovery", error);
             }
         });
@@ -216,7 +266,10 @@ final class ConfiguredQuickstep implements ServiceConnection, ConfiguredEndpoint
                 throw new SecurityException("Configured Ioncher provider UID required");
         } catch (PackageManager.NameNotFoundException error) { throw new SecurityException(error); }
     }
-    @Override public void initialized() { main.post(() -> initialized = true); }
+    @Override public void initialized() {
+        long expected = generation;
+        main.post(() -> { if (generation == expected && redirected && !draining) initialized = true; });
+    }
     @Override public void overview(int action, boolean home) {
         main.post(() -> {
             if (!active) return;

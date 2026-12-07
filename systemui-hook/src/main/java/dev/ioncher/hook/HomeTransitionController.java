@@ -472,7 +472,9 @@ final class HomeTransitionController {
                 candidate.opening() ? 0f : 1f, initialDepth,
                 candidate.opening() ? Math.min(candidate.icon().width(), candidate.icon().height()) * .22f : 0f,
                 null);
+            double[] initialMotion = null;
             if (parent != null) {
+                initialMotion = new double[14];
                 Owned prior = null;
                 for (Owned member : owned.group.members())
                     if (member != owned && member.candidate.taskId() == candidate.taskId()) prior = member;
@@ -487,6 +489,16 @@ final class HomeTransitionController {
                         if (owned.icon != null)
                             owned.icon.frame(start, pose.bounds(), 1f - pose.alpha(), 0, 0,
                                 Math.min(candidate.icon().width(), candidate.icon().height()));
+                        synchronized (prior) {
+                            Owned.Frame before = prior.previousPresented;
+                            double seconds = (prior.presentedTime - prior.previousPresentedTime) / 1e9;
+                            if (before != null && seconds >= .001 && seconds <= .1) {
+                                double[] values = channels(pose), previous = channels(before);
+                                for (int i = 0; i < 7; i++)
+                                    initialMotion[i * 2 + 1] = Math.max(-100000, Math.min(100000,
+                                        (values[i] - previous[i]) / seconds));
+                            }
+                        }
                     }
                     // The same task has changed wrapper; its old artwork is no longer a writer.
                     start.setAlpha(prior.wrapper, 0f);
@@ -496,6 +508,8 @@ final class HomeTransitionController {
                         .getMethod("isSameSurface", SurfaceControl.class).invoke(prior.appLeash, candidate.leash());
                     prior.lease.finish(TransitionLease.Reason.FINISHED);
                 }
+                double[] values = channels(initialFrame);
+                for (int i = 0; i < 7; i++) initialMotion[i * 2] = values[i];
             }
             start.apply();
             synchronized (owned) {
@@ -508,7 +522,7 @@ final class HomeTransitionController {
                     launchedTargets.remove(launchedTargets.keySet().iterator().next());
             }
             if (!client.animate(owned.id, wrapper, candidate.bounds(), candidate.icon(), candidate.app(), candidate.taskId(),
-                candidate.opening(), completion, () -> !session.lease.isDone()))
+                candidate.opening(), completion, initialMotion, () -> !session.lease.isDone()))
                 owned.lease.finish(TransitionLease.Reason.CLIENT_DIED);
             Log.i("IoncherHook", "Window transition owned; opening=" + candidate.opening());
             if (parent != null) {
@@ -526,6 +540,10 @@ final class HomeTransitionController {
             }
             return false;
         }
+    }
+    private static double[] channels(Owned.Frame frame) {
+        return new double[]{frame.bounds().left, frame.bounds().top, frame.bounds().right,
+            frame.bounds().bottom, frame.alpha(), frame.depth(), frame.radius()};
     }
     void clientDied() { for (Owned s : active.values()) s.lease.finish(TransitionLease.Reason.CLIENT_DIED); }
     void finishForGesture(boolean preserve, java.util.function.Consumer<GestureHandoff> completed) {

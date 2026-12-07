@@ -38,5 +38,29 @@ public class RecentsMotionStateTest {
             assertTrue(state.pose[4]>state.pose[0]);assertTrue(state.pose[6]>state.pose[2]);
         }
     }
+    @Test public void repeatedHomeOpenHomeStartsAtTheCurrentPoseAndReachesApp() {
+        for (double hz : new double[]{60,90,120}) {
+            var state = new RecentsMotionState(new float[]{0,0,1080,2400},null);
+            long time = 1_000_000_000L;
+            for (int turn=0;turn<20;turn++) {
+                state.drag(.4f,0,time);
+                state.close(new float[]{80,1900,220,2040},3);
+                state.closeFrame(.06);
+                double[] before = state.pose.clone();
+                state.reopen();state.reopenFrame(0);
+                for (int channel=0;channel<7;channel++) assertEquals(before[channel*2],state.pose[channel*2],0);
+                for (int n=1;n<=6;n++) {
+                    state.reopenFrame(n/hz);
+                    assertTrue(state.pose[4]>state.pose[0]);assertTrue(state.pose[6]>state.pose[2]);
+                    assertTrue(state.pose[8]>=0 && state.pose[8]<=1);
+                }
+                state.rebase();before=state.pose.clone();time+=200_000_000L;
+                state.drag(0,0,time);assertArrayEquals(before,state.pose,0);
+            }
+            state.reopen();assertTrue(state.reopenFrame(.38));
+            assertEquals(0,state.pose[0],0);assertEquals(2400,state.pose[6],0);
+            assertEquals(1,state.pose[8],0);assertEquals(1,state.pose[10],0);assertEquals(0,state.pose[12],0);
+        }
+    }
 
 }

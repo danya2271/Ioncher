@@ -1,4 +1,4 @@
-# Current revision: 0.1.14-dev / protocol 11
+# Current revision: 0.1.16-dev / protocol 12
 
 Update the complete KernelSU ZIP and reboot to load matching launcher, hook and system
 provider payloads. Configured takeover requires SystemUI scope; the legacy relay without
@@ -13,6 +13,25 @@ APKs were installed before the first reboot. Verify LSPosed's loaded APK path ag
 `pm path dev.ioncher.hook`, not only `versionName`. PackageManager can also retain old
 provider/overlay version metadata after RAM-mirror mount updates; compare file hashes
 and use a same-signer `adb install -r` to refresh scan metadata if needed.
+
+For 0.1.16, first open stock RecentsActivity, return to Ioncher and repeat takeover.
+An unbound stock TouchInteractionService record with pid=0, not started and not restarting
+must not permanently block takeover. A live/started/restarting stock service or competing
+InputDispatcher channel must still prevent acquisition. Inspect timeout gate diagnostics
+without recording channel tokens or surface handles.
+
+Then lock for more than the five-second initialization deadline, unlock, and
+verify provider `active=true` returns automatically with one input monitor. Repeat
+short locks, long sleep, bridge process death and null/binding-death recovery. Transient
+timeouts must log retry/stock restoration; unconfirmed disposal must remain blocked.
+During app -> HOME, tap the same icon before settlement ends: expect
+`Returning live task resumed without a second launch`, then `shell-reopen-commit` (or
+its fallback). Swipe HOME again during reopen and verify continuity and one completion.
+Repeat with an expired/rejected launch claim, another icon, canceled input and lockscreen.
+Different-app recents launches still drain; record their gap rather than claim concurrency.
+Use only apps launched from their matching HOME component; aliases/multiple live targets
+may deliberately use ordinary launch. Verify no duplicate LauncherApps dispatch when
+the claim races the launcher's 120 ms deadline.
 
 Check app -> HOME -> same app, app -> HOME -> another app, opening -> immediate close,
 close -> immediate reopen, repeated retargets, input cancellation, client death, lockscreen
@@ -50,9 +69,10 @@ Check preview detail at full card size, leftward overlap, memory after browsing 
 tasks and a protected or absent snapshot. Only cached platform images are used; Binder
 must transfer immutable shared memory without multi-megabyte inline pixel payloads.
 
-The final motion revision was built and instrumented on Android 14 x86_64, then installed
-on the Android 14 NE2213. Its APK hashes and final LSPosed injection path match; the phone
-was keyguard-locked after the final reboot, so this is not end-to-end gesture validation.
+The 0.1.16 revision passed Android 14 x86_64 instrumentation and three direct live
+SystemUI provider lifecycle cycles. The phone disconnected before 0.1.16 installation.
+The earlier 0.1.15 APKs and LSPosed injection path were verified on the Android 14 NE2213,
+but that is not verification of the current fix or end-to-end gestures.
 Earlier 0.1.14 physical HOME logs predate the final follow-up. Contract tests for 35–37
 do not replace device runs. The earlier real WMShell harness was keyguard-gated and did
 not validate merged animation ownership. Preserve these distinctions when recording results.

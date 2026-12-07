@@ -26,9 +26,9 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
     private inner class Animation(
         val id: Long, val leash: SurfaceControl, val source: Rect,
         val destination: Rect, val opening: Boolean, val finish: ITransitionFinish, val app: String, val taskId: Int,
-        previous: WindowMotionState?,
+        previous: WindowMotionState?, initialMotion: DoubleArray?,
     ) : Choreographer.FrameCallback {
-        var state = WindowMotionState(source.motionRect(), destination.motionRect(), opening, previous)
+        var state = WindowMotionState(source.motionRect(), destination.motionRect(), opening, previous, initialMotion)
         private val choreographer = Choreographer.getInstance()
         private var time = System.nanoTime()
         @Volatile var done = false
@@ -114,14 +114,14 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
     }
     @JvmOverloads
     fun start(id: Long, leash: SurfaceControl, source: Rect, launchIcon: Rect?, packageName: String,
-              opening: Boolean, completion: ITransitionFinish, taskId: Int = -1) {
+              opening: Boolean, completion: ITransitionFinish, taskId: Int = -1, initialMotion: DoubleArray? = null) {
         if (launchIcon == null) {
             main.post {
                 val icon = target?.invoke(packageName)
                 if (icon == null) {
                     leash.release()
                     runCatching { completion.finish(id) }
-                } else start(id, leash, source, icon, packageName, opening, completion, taskId)
+                } else start(id, leash, source, icon, packageName, opening, completion, taskId, initialMotion)
             }
             return
         }
@@ -141,8 +141,8 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
                 it.app == packageName && it.taskId == taskId && !it.done
             }
             val next = Animation(id, leash, Rect(source), Rect(launchIcon), opening, completion,
-                packageName, taskId, prior?.state)
-            if (prior == null) running.values.lastOrNull()?.let { next.state.inheritDepth(it.state) }
+                packageName, taskId, prior?.state, initialMotion)
+            if (prior == null && initialMotion == null) running.values.lastOrNull()?.let { next.state.inheritDepth(it.state) }
             // Same task transfers its pose; unrelated app animations continue concurrently.
             running[id] = next
             active = true

@@ -1,9 +1,13 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.14-dev, protocol 11, versionCode 16**.
+adapter. Current development build: **0.1.16-dev, protocol 12, versionCode 18**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
+
+The 0.1.16 recovery fix stops dormant Trebuchet service records from blocking Quickstep
+reconnection. Live-service and InputDispatcher ownership checks remain mandatory.
+Physical recovery after lock/unlock still needs device verification.
 
 ## Components
 
@@ -43,7 +47,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.14-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.16-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror
@@ -58,6 +62,9 @@ first redirects the Quickstep binding, verifies the old input channels are gone 
 then creates its own channels. The root watcher enables the config overlay only while
 the provider reports fresh active ownership. Loss of eligibility drains Shell and
 restores the original binding.
+Temporary initialization/heartbeat failures retry after confirmed input restoration,
+with backoff up to eight seconds. Unlock rearms the connection attempt. A failed input
+cleanup still blocks acquisition; reconnect never bypasses disposal proof.
 
 Without the system provider, install `dist/launcher.apk` and `dist/systemui-hook.apk`.
 The legacy relay also needs `com.android.launcher3` scope. The ZIP does not install
@@ -66,7 +73,7 @@ LSPosed or an injection runtime, and does not configure their scopes.
 `systemui-hook-modern.apk` requires libxposed API 101+. Install one hook variant.
 Zygisk release numbers are a different version namespace.
 
-Protocol 11 rejects older companion APKs. Update launcher, hook and module together,
+Protocol 12 rejects older companion APKs. Update launcher, hook and module together,
 then reboot to reload injected code and system payloads. To recover, disable the
 Ioncher module and/or LSPosed hook, reboot and select the previous HOME. Installed
 launcher/hook updates remain until explicitly uninstalled.
@@ -91,6 +98,15 @@ is limited so a returning icon cannot fly away from its target. A second eligibl
 can catch a HOME return before its endpoint. Completion still waits for a compositor
 acknowledgement, with a recovery timeout. Icon artwork is prepared off Shell and appears
 near the target at a bounded icon size instead of becoming a large flying square.
+
+A tap on the same returning live task can reverse its HOME curve directly on Shell,
+without waiting for closure or issuing a second LauncherApps launch. A one-use claim
+excludes the ordinary launch deadline; rejected claims resume the original HOME curve.
+The reopening task accepts another eligible HOME swipe. This path currently requires one
+live task and an exact front-task component match. Launching a different app still drains
+the old recents controller; it is not a fully concurrent recents-to-other-app handoff.
+Merged window animators now receive the last Shell-applied numeric pose rather than
+starting from a launcher frame which may not yet have reached the compositor.
 
 An in-flight launch interrupted by a HOME gesture transfers the latest Shell-applied
 bounds, estimated velocity, alpha, corners and depth into the recents controller. The

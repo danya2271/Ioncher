@@ -15,6 +15,8 @@ final class RecentsMotionState {
     private long time;
     private float progress, originProgress, originHorizontal;
     private boolean rebased;
+    private final double[] opening = new double[21];
+    private double openingElapsed;
     void rebase() {
         System.arraycopy(pose, 0, inherited, 0, pose.length);
         originProgress = progress; originHorizontal = horizontal; rebased = true; time = 0;
@@ -63,5 +65,28 @@ final class RecentsMotionState {
         for (int i = 0; i < 7; i++) { pose[i*2] = frame[i*3]; pose[i*2+1] = frame[i*3+1]; }
         float progress = (float)Math.max(0, Math.min(1, seconds * 1000 / closeDuration));
         pose[8] = closingAlpha * (1 - NativeMotion.reveal(NativeMotion.quadratic(progress), .65f, .97f));
+    }
+    void reopen() {
+        openingElapsed = 0;
+        for (int i = 0; i < 7; i++) {
+            double target = i < 4 ? source[i] : i < 6 ? 1 : 0;
+            double delta = target - pose[i * 2];
+            double velocity = pose[i * 2 + 1];
+            double limit = 2 * Math.PI * 5.2 * delta;
+            opening[i * 3] = pose[i * 2];
+            opening[i * 3 + 1] = Math.max(Math.min(0, limit), Math.min(Math.max(0, limit), velocity));
+            opening[i * 3 + 2] = target;
+        }
+    }
+    boolean reopenFrame(double seconds) {
+        double delta = Math.max(0, seconds - openingElapsed);
+        openingElapsed = Math.max(openingElapsed, seconds);
+        NativeMotion.springStep(opening, Math.min(10, delta), 5.2);
+        boolean finished = seconds >= .38;
+        for (int i = 0; i < 7; i++) {
+            pose[i * 2] = finished ? opening[i * 3 + 2] : opening[i * 3];
+            pose[i * 2 + 1] = finished ? 0 : opening[i * 3 + 1];
+        }
+        return finished;
     }
 }

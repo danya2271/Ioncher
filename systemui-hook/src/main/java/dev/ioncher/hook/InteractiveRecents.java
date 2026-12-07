@@ -63,7 +63,8 @@ final class InteractiveRecents {
             if (lifetime == null) return 0;
             Session current = active;
             boolean catching = current != null && current.shellOwnsMotion && !current.done.get() &&
-                current.destination == Protocol.GESTURE_HOME && current.localMotion != null &&
+                current.localMotion != null && (current.destination == Protocol.GESTURE_HOME ||
+                    current.localMotion.reopening()) &&
                 current.localMotion.canCatch() && current.lifetime == lifetime;
             if ((current != null && !catching) || !eligible(!catching)) return 0;
             Rect bounds = context.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
@@ -74,6 +75,8 @@ final class InteractiveRecents {
                 ShellRecentsMotion caughtMotion = current.localMotion;
                 if (!caughtMotion.requestCatch()) return 0;
                 synchronized (current) {
+                    // A deliberate new finger gesture supersedes the resumed icon launch.
+                    current.resumeClaim = null;
                     current.inputOrder = new GestureInput(time);
                     current.gesture.begin(x, y, time, bounds.height(), ViewConfiguration.get(context).getScaledTouchSlop());
                     current.destination = Protocol.GESTURE_DRAG;
@@ -228,6 +231,47 @@ final class InteractiveRecents {
         try { return drained.await(90, java.util.concurrent.TimeUnit.MILLISECONDS); }
         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return false; }
     }
+    boolean resumeReturningApp(ComponentName component, long uptime, dev.ioncher.bridge.ILaunchClaim claim) {
+        if (!eligible(false)) return false;
+        Session session;
+        ShellRecentsMotion motion;
+        synchronized (InteractiveRecents.this) {
+            session = active;
+            if (session == null || session.done.get() || !session.published || !session.shellOwnsMotion ||
+                session.taskIds.size() != 1 || session.destination != Protocol.GESTURE_HOME ||
+                !session.taskComponents.contains(component)) return false;
+            motion = session.localMotion;
+            if (motion == null || !motion.requestReopen()) return false;
+        }
+        // The launch deadline and this synchronous claim compete on the launcher's atomic
+        // gate. Never call foreign Binder while holding the session/admission monitor.
+        try {
+            if (!claim.claim(uptime)) {
+                access.executor.execute(motion::cancelReopenRequest); return false;
+            }
+        } catch (android.os.RemoteException | RuntimeException error) {
+            access.executor.execute(motion::cancelReopenRequest); return false;
+        }
+        synchronized (session) { session.resumeClaim = claim; session.resumeUptime = uptime; }
+        try {
+            access.executor.execute(() -> {
+                if (session.done.get()) { session.resolveResume(false); return; }
+                session.destination = Protocol.GESTURE_CANCEL;
+                motion.reopen();
+                session.focusRequested = false;
+            });
+            Log.i("IoncherHook", "Returning live task resumed without a second launch");
+            return true;
+        } catch (RuntimeException unavailable) {
+            session.resolveResume(false); session.finish(false); return true;
+        }
+    }
+    private void abortLaunch(dev.ioncher.bridge.ILaunchClaim claim, long uptime) {
+        client.motion(() -> {
+            try { claim.aborted(uptime); }
+            catch (android.os.RemoteException | RuntimeException error) { /* Launcher/ordinary HOME owns recovery. */ }
+        });
+    }
     void stopAndDrain(Runnable completed) {
         main.post(() -> {
             if (history != null) history.close();
@@ -284,12 +328,24 @@ final class InteractiveRecents {
         final AtomicBoolean controllerFinished = new AtomicBoolean();
         final AtomicBoolean cleaned = new AtomicBoolean();
         final RecentsGesture gesture = new RecentsGesture();
+        dev.ioncher.bridge.ILaunchClaim resumeClaim;
+        long resumeUptime;
+        void resolveResume(boolean success) {
+            dev.ioncher.bridge.ILaunchClaim claim;
+            long uptime;
+            synchronized (this) { claim = resumeClaim; uptime = resumeUptime; resumeClaim = null; }
+            if (!success && claim != null) abortLaunch(claim, uptime);
+        }
         GestureHandoff handoff = new GestureHandoff();
         volatile ShellRecentsMotion localMotion;
         volatile boolean shellOwnsMotion;
         Method corners;
         Rect display;
-        final Runnable endpointFallback = () -> finish(true);
+        volatile boolean endpointToHome = true;
+        final Runnable endpointFallback = () -> {
+            endReason = endpointToHome ? "shell-home-fallback" : "shell-reopen-fallback";
+            finish(endpointToHome);
+        };
         IBinder lifetime;
         IBinder.DeathRecipient inputDeath;
         GestureInput inputOrder;
@@ -384,6 +440,7 @@ final class InteractiveRecents {
             }
         };
         final List<Integer> taskIds = new ArrayList<>();
+        final List<ComponentName> taskComponents = new java.util.concurrent.CopyOnWriteArrayList<>();
         final Binder runner = new Binder();
         Session(long id) { this.id = id; }
         void drainInput() {
@@ -643,6 +700,11 @@ final class InteractiveRecents {
                     task.putInt("taskId", (Integer) field(app, "taskId"));
                     taskIds.add(task.getInt("taskId"));
                     task.putString("package", info.baseActivity.getPackageName());
+                    // Only the front live task can be resumed by reversing this controller.
+                    if (taskIds.size() == 1) {
+                        taskComponents.add(info.baseActivity);
+                        if (info.topActivity != null) taskComponents.add(info.topActivity);
+                    }
                     Rect icon = client.iconTarget(info.baseActivity.getPackageName());
                     if (icon != null) {
                         task.putParcelable("icon", icon);
@@ -667,15 +729,20 @@ final class InteractiveRecents {
                 localMotion = new ShellRecentsMotion(tasks, new ShellRecentsMotion.Output() {
                     @Override public void frame(int[] ids, android.graphics.RectF[] bounds, float[] alpha,
                             float[] radius, float depth, int destination, dev.ioncher.bridge.IFrameCommit commit) {
-                        if (commit != null) main.postDelayed(endpointFallback, 120);
+                        if (commit != null) {
+                            endpointToHome = destination == Protocol.GESTURE_HOME;
+                            main.postDelayed(endpointFallback, 120);
+                        }
                         localFrame(ids, bounds, alpha, radius, depth, destination, commit);
                     }
                     @Override public void takeover(Bundle[] poses, float value, int target, float speed, float offset) {
                         synchronized (Session.this) { shellOwnsMotion = false; }
                         client.recentsTakeover(id, poses, value, target, speed, offset);
                     }
-                    @Override public void complete() { main.post(() -> {
-                        if (shellOwnsMotion && !done.get()) { endReason = "shell-home-commit"; finish(true); }
+                    @Override public void complete(boolean home) { main.post(() -> {
+                        if (shellOwnsMotion && !done.get()) {
+                            endReason = home ? "shell-home-commit" : "shell-reopen-commit"; finish(home);
+                        }
                     }); }
                     @Override public void failed() { main.post(() -> finish(false)); }
                 });
@@ -777,6 +844,7 @@ final class InteractiveRecents {
         void cancelled() {
             shellCancelled.set(true);
             done.set(true);
+            resolveResume(false);
             if (!cancelCleanupQueued.compareAndSet(false, true)) return;
             endReason = "shell-cancel";
             access.executor.execute(() -> {
@@ -790,6 +858,8 @@ final class InteractiveRecents {
         }
         void finish(boolean home, Runnable after) {
             if (!done.compareAndSet(false, true)) return;
+            resolveResume(!home && ("shell-reopen-commit".equals(endReason) ||
+                "shell-reopen-fallback".equals(endReason)));
             access.executor.execute(() -> {
                 restore(home);
                 try {

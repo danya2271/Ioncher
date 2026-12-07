@@ -74,7 +74,8 @@ class SystemUiBridgeService : Service() {
         }
         override fun animateWindow(id: Long, surface: android.view.SurfaceControl?,
                                    source: android.graphics.Rect?, icon: android.graphics.Rect?,
-                                   packageName: String?, taskId: Int, opening: Boolean, completion: ITransitionFinish?) {
+                                   packageName: String?, taskId: Int, opening: Boolean, completion: ITransitionFinish?,
+                                   initialMotion: DoubleArray?) {
             authenticate()
             require(id > 0)
             require(taskId >= 0)
@@ -83,6 +84,7 @@ class SystemUiBridgeService : Service() {
             try {
                 requireNotNull(source)
                 requireNotNull(completion)
+                initialMotion?.let(dev.ioncher.bridge.MotionSnapshot::validate)
                 val app = Protocol.bounded(packageName, 256)
                 require(source.width() in 1..16384 && source.height() in 1..16384)
                 require(source.left in -16384..16384 && source.top in -16384..16384)
@@ -94,7 +96,7 @@ class SystemUiBridgeService : Service() {
                     completion.finish(id)
                     return
                 }
-                animator.start(id, surface, source, icon, app, opening, completion, taskId)
+                animator.start(id, surface, source, icon, app, opening, completion, taskId, initialMotion)
             } catch (error: RuntimeException) {
                 surface.release()
                 throw error

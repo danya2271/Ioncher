@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-07. Version 0.1.14-dev, protocol 11, versionCode 16.
+Updated: 2026-12-07. Version 0.1.16-dev, protocol 12, versionCode 18.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,57 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.14 configured provider and motion
+## Current 0.1.16 configured-provider recovery
+
+Physical Android 14 logs on 0.1.15 show repeated redirect -> five-second timeout ->
+stock restore. A live AOSP 14 SystemUI probe reproduced a blocking condition: Launcher3
+RecentsActivity leaves a non-auto-create binding record for TouchInteractionService
+with `pid=0`, not started and not restarting, after its service process has gone.
+The old gate treated every record as a live service and never attempted input proof.
+
+The service gate now distinguishes this dormant record from a running, started or
+restarting service. Missing or saturated (256-entry) inventories refuse ownership.
+A complete bounded InputDispatcher dump without competing gesture/recents channels
+is still required, followed by another service check before acquiring channels.
+Timeout diagnostics name the pending initialization/service/input-proof stage.
+No stock package, channel or binding is forcibly destroyed to pass these gates.
+
+Four Android regressions cover dormant/live/restarting/unrelated services. The final
+0.1.16 code passed three live SystemUI redirect -> initialize -> service/input proof ->
+channel creation -> rollback -> reacquire cycles on AOSP 14 x86_64. An earlier diagnostic
+probe skipped only the faulty service gate to isolate it; that run is not production
+validation. The final run did not bypass it. Subsequent automatic-tick probes remained
+keyguard-gated inside instrumented SystemUI despite shell dismissal; they did not
+validate automatic lock/unlock recovery. Real gestures, root-overlay watcher churn and
+frame pacing remain unverified. The physical phone disconnected before the new build
+could be installed;
+0.1.16 physical and Android 15–17/OEM behavior remain unverified.
+
+## 0.1.15 recovery and interruption follow-up
+
+Configured-provider attach, initialization and heartbeat failures now retry after
+confirmed rollback rather than setting a permanent timeout failure. Unlock rearms the
+backoff. Stale connection callbacks are generation-checked; unconfirmed channel cleanup
+still blocks input acquisition until SystemUI restarts. The launcher bridge also releases
+a stale Android service binding before reconnecting, and listens for USER_PRESENT.
+
+Same-app reopen during a Shell-owned HOME return can reverse the live window without a
+second activity launch. This requires one live task, exact component/primary-user match,
+unlocked selected HOME and the current authenticated client. A one-use launch claim
+excludes the ordinary deadline; another HOME gesture may catch the reopening pose.
+The new window animator also adopts Shell's last applied pose on compatible merges.
+Protocol 12 rejects old companion APIs. Update every payload and reload SystemUI.
+
+Host/JVM tests cover bounded retry, unlock rearming versus a cleanup block, launch-deadline
+arbitration, snapshot adoption and repeated close/reopen curves at 60/90/120 Hz. Android
+tests use synthetic targets for repeated Shell reversals/rejected claims and verify a
+bound-but-disconnected bridge can release/rebind. These do not prove actual physical
+lock/unlock recovery or interrupted SurfaceControl visuals. Different-app launches still
+drain recents and are not a complete parallel recents handoff. App-origin history and
+interactive two-live-window horizontal switch remain incomplete. Android 15–17 runtime,
+OEM behavior and physical frame pacing remain unverified.
+
+## 0.1.14 configured provider and motion baseline
 
 The KernelSU ZIP now includes a system Quickstep service package and mutable recents
 configuration overlay. Configured takeover needs only SystemUI scope; Launcher3 scope
@@ -73,7 +123,7 @@ system_server hook, SELinux modification or scheduler boost is included.
 Snapshot quality now uses cached high-resolution platform snapshots and card-sized
 immutable shared-memory bitmaps, bounded to 2048px per edge / 2,097,152 pixels. A 32 MiB
 LRU limits retained images and only three visible cards bind bitmaps. Missing/small Android
-snapshots remain missing/small. No new screenshot capture is requested. Protocol 11 rejects
+snapshots remain missing/small. No new screenshot capture is requested. Protocol 12 rejects
 older companion APKs; update the complete ZIP and reboot injected processes together.
 
 The 0.1.14 change moves live finger/HOME frames into SystemUI's Shell looper and C++

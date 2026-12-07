@@ -54,7 +54,7 @@ public class ShellRecentsMotionTest {
                             }catch(Throwable error){failure.set(error);moving.countDown();endpoint.countDown();}
                         }
                         @Override public void takeover(Bundle[] poses,float p,int d,float v,float h){failure.set(new AssertionError("Unexpected launcher handoff"));}
-                        @Override public void complete(){completions.incrementAndGet();finished.countDown();}
+                        @Override public void complete(boolean home){completions.incrementAndGet();finished.countDown();}
                         @Override public void failed(){failure.set(new AssertionError("Local motion failed"));moving.countDown();endpoint.countDown();}
                     });
                     owner.set(motion);motion.update(.4f,Protocol.GESTURE_DRAG,3,0);
@@ -87,7 +87,7 @@ public class ShellRecentsMotionTest {
                             try{assertTrue(release.await(1,TimeUnit.SECONDS));}catch(InterruptedException e){Thread.currentThread().interrupt();throw new AssertionError(e);}
                         }
                         @Override public void takeover(Bundle[] p,float v,int d,float s,float h){}
-                        @Override public void complete(){failure.set(new AssertionError("Unexpected finish"));}
+                        @Override public void complete(boolean home){failure.set(new AssertionError("Unexpected finish"));}
                         @Override public void failed(){failure.set(new AssertionError("Publish failed"));}
                     });
                     owner.set(motion);motion.update(.4f,Protocol.GESTURE_HOME,3,0);motion.doFrame(System.nanoTime());
@@ -116,7 +116,7 @@ public class ShellRecentsMotionTest {
                 var motion=new ShellRecentsMotion(List.of(task()),new ShellRecentsMotion.Output(){
                     @Override public void frame(int[] ids,RectF[] b,float[] a,float[] r,float d,int target,IFrameCommit c){last.set(new RectF(b[0]));}
                     @Override public void takeover(Bundle[] p,float v,int d,float s,float h){}
-                    @Override public void complete(){ended.incrementAndGet();}
+                    @Override public void complete(boolean home){ended.incrementAndGet();}
                     @Override public void failed(){throw new AssertionError("Catch motion failed");}
                 });
                 long now=System.nanoTime();motion.update(.4f,Protocol.GESTURE_HOME,3,0);motion.doFrame(now);
@@ -143,13 +143,71 @@ public class ShellRecentsMotionTest {
                         assertEquals(last.get(),new RectF((float)pose[0],(float)pose[2],(float)pose[4],(float)pose[6]));
                         assertEquals(Protocol.GESTURE_RECENTS,d);handoffs.incrementAndGet();
                     }
-                    @Override public void complete(){fail("Unexpected HOME finish");}
+                    @Override public void complete(boolean home){fail("Unexpected HOME finish");}
                     @Override public void failed(){fail("Motion failed");}
                 });
                 motion.update(.5f,Protocol.GESTURE_RECENTS,0,0);
                 motion.doFrame(System.nanoTime());int before=frames.get();
                 motion.update(.8f,Protocol.GESTURE_HOME,4,0);motion.doFrame(System.nanoTime()+20_000_000);
                 assertEquals(before,frames.get());assertEquals(1,handoffs.get());motion.close();
+            }catch(Throwable error){failure.set(error);}finally{finished.countDown();}
+        });
+        try{assertTrue(finished.await(2,TimeUnit.SECONDS));if(failure.get()!=null)throw new AssertionError(failure.get());}
+        finally{thread.quitSafely();thread.join(1000);}
+    }
+    @Test public void reopeningAndClosingCanAlternateBeforeEitherEndpoint() throws Exception {
+        HandlerThread thread=new HandlerThread("ShellReopenTest");thread.start();Handler shell=new Handler(thread.getLooper());
+        var finished=new CountDownLatch(1);var failure=new AtomicReference<Throwable>();
+        shell.post(()->{
+            try {
+                var last=new AtomicReference<RectF>();var ack=new AtomicReference<IFrameCommit>();
+                var completions=new AtomicInteger();
+                var motion=new ShellRecentsMotion(List.of(task()),new ShellRecentsMotion.Output(){
+                    @Override public void frame(int[] ids,RectF[] b,float[] a,float[] r,float depth,int target,IFrameCommit commit){last.set(new RectF(b[0]));if(commit!=null)ack.set(commit);}
+                    @Override public void takeover(Bundle[] p,float v,int d,float s,float h){fail("Unexpected takeover");}
+                    @Override public void complete(boolean home){assertFalse("Reopen finished HOME",home);completions.incrementAndGet();}
+                    @Override public void failed(){fail("Reopen failed");}
+                });
+                long now=System.nanoTime();
+                for(int turn=0;turn<20;turn++){
+                    motion.update(.4f,Protocol.GESTURE_HOME,3,0);motion.doFrame(now);
+                    motion.doFrame(now+50_000_000L);RectF before=new RectF(last.get());
+                    assertTrue(motion.requestReopen());motion.reopen();motion.doFrame(now+60_000_000L);
+                    assertEquals("Reopen jumped to icon/fullscreen",before,last.get());
+                    motion.doFrame(now+120_000_000L);
+                    before=new RectF(last.get());assertTrue(motion.requestCatch());motion.catchGesture();
+                    motion.update(0,Protocol.GESTURE_DRAG,0,0);motion.doFrame(now+130_000_000L);
+                    assertEquals("Reclosing jumped",before,last.get());assertEquals(0,completions.get());now+=200_000_000L;
+                }
+                motion.update(.4f,Protocol.GESTURE_HOME,3,0);motion.doFrame(now);
+                assertTrue(motion.requestReopen());motion.reopen();motion.doFrame(now+1);
+                motion.doFrame(now+400_000_001L);assertEquals(new RectF(0,0,1080,1920),last.get());
+                assertNotNull(ack.get());assertFalse(motion.requestReopen());
+                ack.get().committed(1);ack.get().committed(1);assertEquals(1,completions.get());motion.close();
+            }catch(Throwable error){failure.set(error);}finally{finished.countDown();}
+        });
+        try{assertTrue(finished.await(2,TimeUnit.SECONDS));if(failure.get()!=null)throw new AssertionError(failure.get());}
+        finally{thread.quitSafely();thread.join(1000);}
+    }
+    @Test public void rejectedLaunchClaimUnfreezesTheExistingHomeReturn() throws Exception {
+        HandlerThread thread=new HandlerThread("ShellResumeRejectTest");thread.start();Handler shell=new Handler(thread.getLooper());
+        var finished=new CountDownLatch(1);var failure=new AtomicReference<Throwable>();
+        shell.post(()->{
+            try {
+                var frames=new AtomicInteger();var completed=new AtomicInteger();
+                var ack=new AtomicReference<IFrameCommit>();
+                var motion=new ShellRecentsMotion(List.of(task()),new ShellRecentsMotion.Output(){
+                    @Override public void frame(int[] ids,RectF[] b,float[] a,float[] r,float d,int target,IFrameCommit c){frames.incrementAndGet();if(c!=null)ack.set(c);}
+                    @Override public void takeover(Bundle[] p,float v,int d,float s,float h){fail("Unexpected handoff");}
+                    @Override public void complete(boolean home){assertTrue(home);completed.incrementAndGet();}
+                    @Override public void failed(){fail("Rejected claim broke HOME");}
+                });
+                long now=System.nanoTime();motion.update(.4f,Protocol.GESTURE_HOME,3,0);motion.doFrame(now);
+                assertTrue(motion.requestReopen());int before=frames.get();motion.doFrame(now+30_000_000L);
+                assertEquals(before,frames.get());motion.cancelReopenRequest();
+                motion.doFrame(now+50_000_000L);assertTrue(frames.get()>before);
+                motion.doFrame(now+300_000_000L);assertNotNull(ack.get());
+                ack.get().committed(1);assertEquals(1,completed.get());motion.close();
             }catch(Throwable error){failure.set(error);}finally{finished.countDown();}
         });
         try{assertTrue(finished.await(2,TimeUnit.SECONDS));if(failure.get()!=null)throw new AssertionError(failure.get());}

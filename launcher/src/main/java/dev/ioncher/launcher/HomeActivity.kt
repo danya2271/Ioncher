@@ -80,7 +80,7 @@ class HomeActivity : Activity() {
     private var drawerOpen = false
     private var pendingWidget = -1
     private val iconViews = LinkedHashMap<String, MutableList<View>>()
-    private var launchGeneration = 0
+    @Volatile private var launchGeneration = 0
     private var wallpaperPage = .5f
     private var visualDepth = 0f
     private val stableIconBounds = LinkedHashMap<String, Rect>()
@@ -719,18 +719,49 @@ class HomeActivity : Activity() {
         // Binder admission completes before launching. A deadline preserves ordinary HOME if
         // SystemUI stops answering; never block the UI looper on privileged IPC.
         val requestTime = android.os.SystemClock.uptimeMillis()
-        val launched = java.util.concurrent.atomic.AtomicBoolean()
-        val dispatch = Runnable { if (launched.compareAndSet(false, true)) start() }
+        val attempt = dev.ioncher.launcher.motion.LaunchAttempt()
+        val dispatch = Runnable { if (attempt.dispatch()) start() }
         val deadline = Runnable {
-            if (launched.compareAndSet(false, true)) {
+            if (attempt.dispatch()) {
                 start()
                 launchIpc.execute { runCatching { bridge.cancelLaunch(requestTime) } }
             }
         }
         main.postDelayed(deadline, 120)
+        val claim = object : dev.ioncher.bridge.ILaunchClaim.Stub() {
+            private fun authenticate(uptime: Long) {
+                check(uptime == requestTime)
+                val uid = android.os.Binder.getCallingUid()
+                check(uid == packageManager.getPackageUid(dev.ioncher.bridge.Protocol.SYSTEM_UI_PACKAGE, 0) &&
+                    packageManager.checkSignatures("android", dev.ioncher.bridge.Protocol.SYSTEM_UI_PACKAGE) ==
+                    android.content.pm.PackageManager.SIGNATURE_MATCH)
+            }
+            override fun claim(uptime: Long): Boolean {
+                authenticate(uptime)
+                if (token != launchGeneration || !attempt.claimResume()) return false
+                main.removeCallbacks(deadline)
+                return true
+            }
+            override fun aborted(uptime: Long) {
+                authenticate(uptime)
+                if (attempt.abortResume()) main.post {
+                    if (HomeSurfaceAnimator.foreground) start()
+                }
+            }
+        }
         launchIpc.execute {
-            if (!launched.get()) runCatching { bridge.prepareLaunch(app.component.flattenToString(),
-                app.user, bounds, requestTime) }
+            if (attempt.pending()) {
+                val resumed = runCatching { bridge.resumeReturningApp(app.component.flattenToString(),
+                    app.user, requestTime, claim) }.getOrDefault(false)
+                if (resumed || attempt.resumeHandled()) {
+                    // Shell already owns the live task; a second LauncherApps request would
+                    // replace this reversal with an unrelated platform transition.
+                    main.removeCallbacks(deadline)
+                    return@execute
+                }
+                if (attempt.pending()) runCatching { bridge.prepareLaunch(app.component.flattenToString(),
+                    app.user, bounds, requestTime) }
+            }
             main.post(dispatch)
         }
     }

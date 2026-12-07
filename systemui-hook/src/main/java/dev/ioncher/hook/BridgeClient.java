@@ -86,6 +86,18 @@ final class BridgeClient implements ServiceConnection {
             HomeTransitionController controller = windows;
             if (controller != null) controller.cancelLaunch(uptime);
         }
+        @Override public boolean resumeReturningApp(String component, android.os.UserHandle user, long uptime,
+                                                    dev.ioncher.bridge.ILaunchClaim claim) {
+            authenticateLauncher();
+            Protocol.bounded(component, 512);
+            ComponentName app = ComponentName.unflattenFromString(component);
+            long now = android.os.SystemClock.uptimeMillis();
+            if (app == null || user == null || claim == null || uptime < 1 || uptime > now || now - uptime > 1000)
+                throw new IllegalArgumentException("Invalid return reversal");
+            if (!user.equals(android.os.Process.myUserHandle()) || !canRecents()) return false;
+            InteractiveRecents recents = interactive;
+            return recents != null && recents.resumeReturningApp(app, uptime, claim);
+        }
         @Override public void setObservationEnabled(boolean value) {
             int uid = android.os.Binder.getCallingUid();
             try {
@@ -108,9 +120,11 @@ final class BridgeClient implements ServiceConnection {
         main.post(() -> {
             if (started) return;
             started = true;
+            IntentFilter unlocked = new IntentFilter(Intent.ACTION_USER_UNLOCKED);
+            unlocked.addAction(Intent.ACTION_USER_PRESENT);
             context.registerReceiver(new BroadcastReceiver() {
                 @Override public void onReceive(Context ignored, Intent event) { attempts = 0; bind(); }
-            }, new IntentFilter(Intent.ACTION_USER_UNLOCKED), Context.RECEIVER_EXPORTED);
+            }, unlocked, Context.RECEIVER_EXPORTED);
             IntentFilter packages = new IntentFilter();
             packages.addAction(Intent.ACTION_PACKAGE_ADDED);
             packages.addAction(Intent.ACTION_PACKAGE_REPLACED);
@@ -274,12 +288,12 @@ final class BridgeClient implements ServiceConnection {
     }
     boolean animate(long id, android.view.SurfaceControl leash, android.graphics.Rect bounds,
                     android.graphics.Rect icon, String app, int taskId, boolean opening,
-                    ITransitionFinish completion, java.util.function.BooleanSupplier alive) {
+                    ITransitionFinish completion, double[] initialMotion, java.util.function.BooleanSupplier alive) {
         ILauncherAnimation target = animation;
         if (!canAnimate() || target == null) return false;
         // Parcel in the worker. SystemUI bounds compatible merged HOME transitions to eight.
         return motionWorker().post(() -> {
-            try { if (alive.getAsBoolean()) target.animateWindow(id, leash, bounds, icon, app, taskId, opening, completion); }
+            try { if (alive.getAsBoolean()) target.animateWindow(id, leash, bounds, icon, app, taskId, opening, completion, initialMotion); }
             catch (RemoteException | RuntimeException error) { onDeath.run(); }
         });
     }
@@ -324,7 +338,10 @@ final class BridgeClient implements ServiceConnection {
         worker.post(() -> {
             try {
                 IIoncherBridge bridge = IIoncherBridge.Stub.asInterface(binder);
-                if (bridge.getProtocolVersion() != Protocol.VERSION) return;
+                if (bridge.getProtocolVersion() != Protocol.VERSION) {
+                    Log.w("IoncherHook", "Bridge protocol mismatch; reconnect after companion update");
+                    disconnect(); return;
+                }
                 IBinder.DeathRecipient recipient = () -> {
                     if (remote != null && remote.asBinder() == binder) disconnect();
                 };
@@ -352,6 +369,7 @@ final class BridgeClient implements ServiceConnection {
                 Log.i("IoncherHook", "Authenticated observation bridge connected");
             } catch (RemoteException | RuntimeException e) {
                 Log.w("IoncherHook", "Protocol negotiation failed; stock transitions retained", e);
+                disconnect();
             }
         });
     }
@@ -384,15 +402,19 @@ final class BridgeClient implements ServiceConnection {
         depth(0f);
         HomeTransitionController controller = windows;
         if (controller != null) controller.clearTargets();
+        // A failed capability poll need not kill the Android binding. Leaving it bound
+        // makes bind() a permanent no-op after the next unlock.
+        main.post(() -> {
+            if (remote != null) return;
+            if (bound) { context.unbindService(this); bound = false; }
+            retry();
+        });
     }
     @Override public void onServiceDisconnected(ComponentName name) { disconnect(); }
     @Override public void onNullBinding(ComponentName name) {
         disconnect();
-        if (bound) { context.unbindService(this); bound = false; }
     }
     @Override public void onBindingDied(ComponentName name) {
         disconnect();
-        if (bound) { context.unbindService(this); bound = false; }
-        main.postDelayed(this::bind, 5000);
     }
 }
