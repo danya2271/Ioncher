@@ -1,6 +1,6 @@
 # Architecture and boundaries
 
-Current revision: 0.1.13-dev, protocol 10. Normal HOME does not depend on root.
+Current revision: 0.1.14-dev, protocol 11. Normal HOME does not depend on root.
 No system_server hook, TransitionPlayer replacement, SELinux-policy change,
 SurfaceFlinger patch or CPU/GPU scheduler modification is included.
 
@@ -81,27 +81,59 @@ frames. The SystemUI HOME wrapper owns live-recents depth; the View tree does no
 that scale a second time. Missing pose contracts retain ordinary Shell endpoint recovery.
 This is not a guarantee of seamless behavior on every optimized/OEM Shell implementation.
 
-C++ computes analytic spring samples as triples of value/velocity/target. Retargeting
-preserves both value and speed. Closing uses a finite quadratic ease-out trajectory,
-`1 - (1-t)^2`, over 340 ms. Reversals add an endpoint-flat momentum correction to match
-the incoming speed. Alpha/depth/radius share the clock. Kotlin retains frame scheduling,
-Binder and surface ownership. Java math provides bounded fallback if JNI is missing.
+C++ computes analytic spring samples as triples of value/velocity/target. Opening uses
+5.2 Hz and an explicit 380 ms bound to eliminate the invisible tail. Window closure is
+capped at 260 ms. Gesture HOME uses CloseMotion with native distance/speed timing between
+140 and 260 ms; a finite quadratic base plus endpoint-flat velocity correction preserves
+useful momentum. Opposing speed is removed, per-channel speed is bounded by target distance,
+and extent derivatives are limited to prevent inverted rectangles. These limits intentionally
+supersede unconditional velocity carry, which produced long icon excursions. Alpha/depth/radius
+share the clock; app opacity stays high until the final icon crossfade. Java supplies a
+bounded math fallback when JNI is absent. Surface capabilities never enter the math core.
+
+Completion callbacks for window groups are deferred directly onto the current Shell
+looper instead of taking a second trip through the motion IPC worker. The returning icon
+is prepared on a separate artwork worker; a copied parent capability is released after use
+and late artwork is removed if the session ended. Icon artwork is capped at 1.12 times
+target size and revealed near the icon rather than scaled to the window's large bounds.
 
 HOME retreats to scale .88 and wallpaper wrappers enlarge to 1.085, both centered.
 A fixed capped blur kernel uses the platform blur-region alpha with smoothstep depth;
 ROMs without setBlurRegions use the radius path. Region arrays are reused, and reflection
 is resolved at session creation. This removes radius changes on the preferred path;
 it does not prove faster GPU execution on physical hardware. Content reveal is short,
-while geometry and depth continue together on a 4.1 Hz opening spring.
+while geometry and depth continue together on the bounded opening spring.
 
 ## Overview
 
-RecentsAnimation runs surface frames independently from the main ViewRoot. It coalesces
-gesture samples, snapshots card geometry on main and publishes UI depth without a FIFO
-backlog. The current presented pose and visual channels carry across destination changes.
-A single pager position drives both card Views and live surface bounds. Overview can be
-scrolled during entry; scrolling translates settlement geometry rather than waiting for
-the entry animation to finish. Nonprimary windows are offset to their actual card positions.
+ShellRecentsMotion now owns direct finger tracking and HOME on Shell's Choreographer.
+Every ordered input sample still reaches gesture policy; rendering coalesces to the latest
+sample. Native geometry uses reused buffers. App surfaces no longer depend on launcher
+Binder frame replies, its Choreographer, or main-thread card creation.
+Local Shell frames apply their transaction synchronously on that same looper without
+copying the geometry arrays or posting a second Shell queue entry. Binder frames still
+copy their inputs and coalesce through the Shell queue; caller-owned arrays are never
+retained by the local fast path. SystemUI resolves corner methods/display geometry once
+per session. The first applied transaction logs only
+admission latency and ownership state, never handles. This timing is diagnostic, not proof
+of physical performance.
+
+Launcher bundles mark Shell-driven motion. RecentsAnimation renders panel state but cannot
+submit app frames or finish the Shell session until an explicit recentsTakeover supplies
+bounded task IDs and current poses. On RECENTS/CANCEL, Shell publishes its last pose then
+stops writing; the launcher adopts it and settles to current card/fullscreen geometry. A
+finished gesture invalidates pending main-thread setup so a blocked UI cannot show stale
+cards after HOME. Ordinary launcher-side motion remains available for tests/fallback.
+Early takeover is tagged with its session ID: completion of an older session cannot erase
+the handoff pending for the next one. Velocity sampling resets at adoption.
+
+A new eligible gesture using the same input lifetime can catch a still-running HOME return.
+An atomic request stops its terminal frame, Shell rebases to the current pose, and the next
+finger trajectory begins there. Completion/catch are mutually exclusive at the endpoint;
+old acknowledgements are generation/once gated. Death, cancellation and timeout still
+converge through the session's existing Shell restore/finish path.
+Frame calculation/publication and a catch request share a lock, so catch cannot rebase
+from a computed terminal pose before that pose's transaction has been submitted.
 
 RecentsPanel places older cards to the left in an overlapping stack with shared
 position/scale geometry for Views, live windows and hit testing. Pulling right advances

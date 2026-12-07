@@ -5,7 +5,7 @@ import dev.ioncher.bridge.NativeMotion
 /** Analytic opening springs and finite quadratic closure; every channel carries its velocity. */
 class WindowMotionState(source: MotionRect, icon: MotionRect, opening: Boolean,
                         previous: WindowMotionState? = null) {
-    companion object { const val CLOSE_MILLIS = 340L }
+    companion object { const val CLOSE_MILLIS = 260L; const val OPEN_MILLIS = 380L }
     private val state = DoubleArray(24)
     private val closing = !opening
     private val carryVelocity = previous != null
@@ -36,13 +36,20 @@ class WindowMotionState(source: MotionRect, icon: MotionRect, opening: Boolean,
         // Completion is a clock channel, not part of the carried visual pose.
         state[21] = 0.0; state[22] = 0.0
         initial = state.clone()
+        if (closing) for (i in state.indices step 3) {
+            val limit = 3 * (initial[i + 2] - initial[i]) / (CLOSE_MILLIS / 1000.0)
+            initial[i + 1] = initial[i + 1].coerceIn(minOf(0.0, limit), maxOf(0.0, limit))
+        }
     }
     fun step(seconds: Double) {
         val dt = seconds.coerceIn(0.0, 10.0)
+        elapsed += dt
         if (closing) {
-            elapsed += dt
             NativeMotion.quadraticFrame(initial, elapsed, CLOSE_MILLIS / 1000.0, carryVelocity, state)
-        } else NativeMotion.springStep(state, dt, 4.1)
+        } else {
+            NativeMotion.springStep(state, dt, 5.2)
+            if (elapsed >= OPEN_MILLIS / 1000.0) terminal()
+        }
     }
     fun inheritDepth(previous: WindowMotionState) {
         state[15] = previous.state[15]; state[16] = previous.state[16]

@@ -12,7 +12,7 @@ public class WindowMotionStateTest {
         assertEquals(1f, launch.getAlpha(), 0f);
         assertTrue(launch.getDepth() < .7f);
         var close = new WindowMotionState(source, icon, false, null);
-        close.step(.17);
+        close.step(WindowMotionState.CLOSE_MILLIS / 2000.0);
         assertEquals(1f, close.getAlpha(), 0f);
         assertTrue(close.getBounds().getWidth() < source.getWidth() * .5f);
     }
@@ -24,10 +24,10 @@ public class WindowMotionStateTest {
         assertEquals(opening.getAlpha(), reverse.getAlpha(), 0f);
         assertEquals(opening.getDepth(), reverse.getDepth(), 0f);
         assertEquals(opening.getRadius(), reverse.getRadius(), 0f);
-        // Momentum is carried, not replaced by a rest-to-rest curve.
+        // Opposing launch momentum must not carry the window away from its HOME target.
         float before = reverse.getBounds().getWidth();
         reverse.step(.00001);
-        assertTrue(reverse.getBounds().getWidth() > before);
+        assertTrue(reverse.getBounds().getWidth() <= before);
         reverse.step(.8);
         reverse.terminal();
         assertEquals(icon, reverse.getBounds());
@@ -45,6 +45,13 @@ public class WindowMotionStateTest {
         a.terminal();
         assertEquals(source, a.getBounds());
         assertEquals(1f, a.getAlpha(), 0f);
+    }
+    @Test public void openingHasNoInvisibleSpringTailBeyond380Millis() {
+        var launch = new WindowMotionState(source, icon, true, null);
+        launch.step(.38);
+        assertTrue(launch.settled());
+        assertEquals(source, launch.getBounds());
+        assertEquals(1f, launch.getAlpha(), 0);
     }
     @Test public void repeatedRapidReversalsKeepContinuousValidGeometry() {
         for (double hz : new double[]{60, 90, 120}) {

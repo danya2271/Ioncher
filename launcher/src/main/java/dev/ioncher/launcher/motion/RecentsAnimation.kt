@@ -34,11 +34,14 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
     }
     private data class Task(val id: Int, val leash: SurfaceControl, val bounds: Rect, val icon: Rect?, val inherited: GestureMotionState?)
     private data class Gesture(val progress: Float, val destination: Int, val velocity: Float, val horizontal: Float)
+    private data class Takeover(val sessionId: Long, val poses: Array<Bundle>, val gesture: Gesture)
     private val main = Handler(Looper.getMainLooper())
     private val thread = HandlerThread("IoncherRecentsMotion").apply { start() }
     private val animation = Handler(thread.looper)
     private val uiGeneration = AtomicLong()
     @Volatile private var startingId = 0L
+    private var shellDriven = false
+    private var earlyTakeover: Takeover? = null
     private var generation = 0L
     private var id = 0L
     private var session: IRecentsSession? = null
@@ -83,7 +86,11 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                 horizontal = next.horizontal
                 frame(next.progress)
             }
-            if (next.destination != Protocol.GESTURE_DRAG) settle(next.destination, next.velocity)
+            if (next.destination != Protocol.GESTURE_DRAG && !shellDriven) settle(next.destination, next.velocity)
+            else if (shellDriven && next.destination == Protocol.GESTURE_HOME) {
+                val token = generation
+                main.post { if (token == uiGeneration.get()) host?.returningHome() }
+            }
         }
     }
     // Only main touches MotionEvent/View state. Progress is coalesced, never a FIFO backlog.
@@ -162,6 +169,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                 generation = token
                 id = sessionId
                 session = commands
+                shellDriven = input.all { it.getBoolean("shellMotion", false) }
                 tasks = prepared
                 taskIds = IntArray(tasks.size) { tasks[it].id }
                 frameGeometry = FloatArray(tasks.size * 12)
@@ -188,6 +196,9 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                 active = true
                 frame(0f)
                 if (early != null) enqueueGesture(early)
+                val takeover = earlyTakeover
+                earlyTakeover = null
+                if (takeover?.sessionId == sessionId) adopt(takeover)
             }
             ui.setOnGeometryChanged {
                 val updated = snapshot()
@@ -220,12 +231,42 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
             if (endpoint == null) enqueueGesture(next)
         }
     }
+    fun takeover(sessionId: Long, poses: Array<Bundle>, progress: Float, target: Int,
+                 velocity: Float, offsetX: Float) {
+        animation.post {
+            val next = Takeover(sessionId, poses, Gesture(progress, target, velocity, offsetX))
+            if (sessionId == id && session != null) adopt(next)
+            else if (sessionId == startingId) earlyTakeover = next
+        }
+    }
+    private fun adopt(next: Takeover) {
+        if (next.sessionId != id || session == null || !shellDriven) return
+        val poses = next.poses
+        if (poses.map { it.getInt("taskId") }.toSet() != tasks.map { it.id }.toSet()) {
+            closeCurrent(true)
+            return
+        }
+        pendingGesture = null
+        choreographer.removeFrameCallback(gestureFrame); gestureQueued = false
+        tasks.forEachIndexed { i, task ->
+            val pose = poses.first { it.getInt("taskId") == task.id }.getDoubleArray("motion")!!
+            geometry.getValue(task.id).record(pose[0].toFloat(), pose[2].toFloat(), pose[4].toFloat(), pose[6].toFloat())
+            frameBounds[i].set(pose[0].toFloat(), pose[2].toFloat(), pose[4].toFloat(), pose[6].toFloat())
+            frameAlphas[i] = pose[8].toFloat(); frameRadii[i] = pose[12].toFloat()
+            for (channel in 0..6) velocities[i][channel] = pose[channel * 2 + 1]
+        }
+        sampleTime = 0L
+        renderedProgress = poses[0].getDoubleArray("motion")!![10].toFloat()
+        panelProgress = next.gesture.progress; horizontal = next.gesture.horizontal; shellDriven = false
+        destination = Protocol.GESTURE_DRAG
+        settle(next.gesture.destination, next.gesture.velocity)
+    }
     private fun enqueueGesture(next: Gesture) {
         pendingGesture = next
         if (!gestureQueued) { gestureQueued = true; choreographer.postFrameCallback(gestureFrame) }
     }
     private fun settle(target: Int, velocity: Float = 0f) {
-        if (target == destination || endpoint != null || session == null) return
+        if (target == destination || endpoint != null || session == null || shellDriven) return
         motion?.close()
         frameAlphas.copyInto(settleAlphas)
         frameRadii.copyInto(settleRadii)
@@ -254,7 +295,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         packGeometry(false)
         val end = if (target == Protocol.GESTURE_CANCEL) 0f else 1f
         val remaining = kotlin.math.abs(end - settleDepth).coerceAtLeast(.15f)
-        val duration = if (target == Protocol.GESTURE_HOME) WindowMotionState.CLOSE_MILLIS else 360L
+        var duration = if (target == Protocol.GESTURE_HOME) WindowMotionState.CLOSE_MILLIS else 280L
         val speed = ((if (target == Protocol.GESTURE_CANCEL) -velocity else velocity) * duration / 1000f / remaining)
             .coerceIn(0f, 3f)
         if (target == Protocol.GESTURE_HOME) {
@@ -269,6 +310,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                         frameRadii[i], velocities[i], settleTargets.getValue(task.id))
                 }
             }
+            duration = closing.maxOf { it.durationMillis }
         }
         // A stopped finger starts at rest; the previous ease-out injected velocity at release.
         motion?.start(duration) {
@@ -308,7 +350,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                     radius = it.initial[12].toFloat() + (radius - it.initial[12].toFloat()) * p
                 }
                 if (destination == Protocol.GESTURE_HOME && closing.size == tasks.size) {
-                    val sample = closing[i].close(p * WindowMotionState.CLOSE_MILLIS / 1000.0)
+                    val sample = closing[i].close(p * closing.maxOf { it.durationMillis } / 1000.0)
                     bounds = MotionRect(sample[0].toFloat(), sample[3].toFloat(), sample[6].toFloat(), sample[9].toFloat())
                     // Preserve the inherited visible alpha at the handoff; fade only near the icon.
                     alpha = settleAlphas[i] * (1f - NativeMotion.reveal(MotionTiming.closeWindow(p), .65f, .97f))
@@ -330,7 +372,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
             publishPanel(panelProgress)
             val sessionId = id
             val token = generation
-            val terminal = raw == 1f && (destination == Protocol.GESTURE_HOME || destination == Protocol.GESTURE_CANCEL)
+            val terminal = !shellDriven && raw == 1f && (destination == Protocol.GESTURE_HOME || destination == Protocol.GESTURE_CANCEL)
             val gate = if (terminal) FrameCompletion { timeout ->
                 if (generation == token && session != null) {
                     android.util.Log.i("IoncherBridge", "Recents endpoint committed: id=$id, fallback=$timeout")
@@ -350,7 +392,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                     }
                 }
             }
-            session?.frame(id, taskIds, frameBounds, frameAlphas, frameRadii,
+            if (!shellDriven) session?.frame(id, taskIds, frameBounds, frameAlphas, frameRadii,
                 renderedProgress, destination, ack)
         } catch (_: RuntimeException) { closeCurrent(true) }
         catch (_: android.os.RemoteException) { closeCurrent(true) }
@@ -372,7 +414,24 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
             frameGeometry[offset + 10] = end.right; frameGeometry[offset + 11] = end.bottom
         }
     }
-    fun ended(sessionId: Long) { animation.post { if (id == sessionId) closeCurrent(false) } }
+    fun ended(sessionId: Long) {
+        if (sessionId == startingId) {
+            startingId = 0L
+            val token = uiGeneration.incrementAndGet()
+            main.post {
+                if (token == uiGeneration.get()) {
+                    inputDown = 0L
+                    host?.setOnGeometryChanged(null); host?.hide(); environment?.invoke(0f)
+                    active = false
+                }
+            }
+        }
+        animation.post {
+            if (earlyGesture?.first == sessionId) earlyGesture = null
+            if (earlyTakeover?.sessionId == sessionId) earlyTakeover = null
+            if (sessionId == id) closeCurrent(false)
+        }
+    }
     fun overviewInput(sessionId: Long, action: Int, x: Float, y: Float, down: Long, time: Long) {
         val token = uiGeneration.get()
         animation.post {
@@ -396,6 +455,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         val token = generation
         if (notify) runCatching { session?.finish(id, false) }
         session = null
+        shellDriven = false
         endpoint?.cancel(); endpoint = null
         animation.removeCallbacks(commitTimeout)
         pendingGesture = null; gestureQueued = false
@@ -418,7 +478,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
     override fun close() {
         val token = uiGeneration.incrementAndGet()
         startingId = 0L
-        animation.post { earlyGesture = null; closeCurrent(true) }
+        animation.post { earlyGesture = null; earlyTakeover = null; closeCurrent(true) }
         main.post {
             if (token == uiGeneration.get()) {
                 inputDown = 0L

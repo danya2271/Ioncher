@@ -41,8 +41,8 @@ public class GestureMotionStateTest {
             assertEquals(b.getLeft(), initial[0], 0);
             assertEquals(b.getTop(), initial[3], 0);
             assertEquals(opening.getDepth(), initial[15], 0);
-            assertEquals(-400, initial[1], 1e-9);
-            assertTrue("Reversal discarded opening momentum", gesture.close(.00001)[0] < initial[0]);
+            assertEquals(0, initial[1], 1e-9);
+            assertTrue("Closing continued away from the icon", gesture.close(.00001)[0] >= initial[0]);
             for (double hz : new double[]{60, 90, 120}) {
                 for (int frame = 0; frame / hz < .34; frame++) {
                     double[] output = gesture.close(frame / hz);

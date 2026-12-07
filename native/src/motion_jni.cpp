@@ -8,6 +8,11 @@ void fail(JNIEnv* env, const char* message) {
     env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"), message);
 }
 }
+extern "C" JNIEXPORT jlong JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativeSettlementMillis(JNIEnv* env, jclass, jfloat remaining, jfloat speed) {
+    try { return static_cast<jlong>(ioncher::settlement_millis(remaining, speed)); }
+    catch (const std::exception& error) { fail(env, error.what()); return 0; }
+}
 extern "C" JNIEXPORT void JNICALL
 Java_dev_ioncher_bridge_NativeMotion_nativeQuadraticFrame(JNIEnv* env, jclass, jdoubleArray initial,
         jdouble seconds, jdouble duration, jboolean carry_velocity, jdoubleArray output) {

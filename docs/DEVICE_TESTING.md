@@ -1,4 +1,4 @@
-# Current revision: 0.1.13-dev / protocol 10
+# Current revision: 0.1.14-dev / protocol 11
 
 Update the complete KernelSU ZIP and reboot to load matching launcher, hook and system
 provider payloads. Configured takeover requires SystemUI scope; the legacy relay without
@@ -6,14 +6,31 @@ a mounted system provider also needs Launcher3 scope. Select Ioncher as HOME and
 Собственный Quickstep. Health flags can be checked with
 `dumpsys activity service dev.ioncher.quickstep/.ProviderControlService`.
 
+The ZIP's `service.sh` installs the launcher and hook **after boot completes**. That first
+SystemUI may have already injected the previous hook. Wait for `launcher: Success` and
+`systemui-hook: Success` in the module install log, then reboot again unless the matching
+APKs were installed before the first reboot. Verify LSPosed's loaded APK path against
+`pm path dev.ioncher.hook`, not only `versionName`. PackageManager can also retain old
+provider/overlay version metadata after RAM-mirror mount updates; compare file hashes
+and use a same-signer `adb install -r` to refresh scan metadata if needed.
+
 Check app -> HOME -> same app, app -> HOME -> another app, opening -> immediate close,
 close -> immediate reopen, repeated retargets, input cancellation, client death, lockscreen
 and timeout. Verify only the latest transition controls depth/blur, endpoint commits occur
-and no Ioncher wrappers remain. Closing should use quadratic ease-out over 340 ms.
+and no Ioncher wrappers remain. Window closure is capped at 260 ms; gesture HOME should settle in 140–260 ms based on remaining travel/speed.
 Verify tapping empty space and a bottom HOME gesture exit both overview modes. Older
 cards must be to the left; pulling right reveals them, and tapping their exposed edge
 must select the correct task. During close-to-HOME, tap another icon before settlement
 ends; ensure it launches, recents finishes once and no input consumer remains parked.
+Catch the HOME return with a second swipe before it ends: the current pose must be
+preserved, stale endpoint callbacks must not finish the new gesture, and the input panel
+must accept input again. Block/load the launcher UI while swiping HOME: app surfaces must
+continue on Shell. RECENTS/CANCEL must transfer their current pose exactly once before
+launcher frames resume. Verify a fast gesture which finishes before UI initialization
+does not show a stale overview later. Icons must remain near target size during crossfade.
+Measure DOWN/admission -> first surface using `First recents surface frame: admissionMs=...`
+plus Perfetto/FrameTimeline; the diagnostic excludes time before admission and is not
+an end-to-end touch-latency measurement. Never log surface capabilities.
 Measure frame pacing with blur enabled/disabled on physical hardware; fixed-radius blur
 opacity is not by itself proof of lower GPU cost.
 Test card snapping in both directions, touch takeover during entry/snap, cancellation,
@@ -33,10 +50,12 @@ Check preview detail at full card size, leftward overlap, memory after browsing 
 tasks and a protected or absent snapshot. Only cached platform images are used; Binder
 must transfer immutable shared memory without multi-megabyte inline pixel payloads.
 
-The final motion revision was built and instrumented on Android 14 x86_64. The physical
-phone was not connected for final testing. Contract tests for 35–37 do not replace device
-runs. The real WMShell harness was keyguard-gated and did not validate merged animation
-ownership. Preserve this distinction when recording results.
+The final motion revision was built and instrumented on Android 14 x86_64, then installed
+on the Android 14 NE2213. Its APK hashes and final LSPosed injection path match; the phone
+was keyguard-locked after the final reboot, so this is not end-to-end gesture validation.
+Earlier 0.1.14 physical HOME logs predate the final follow-up. Contract tests for 35–37
+do not replace device runs. The earlier real WMShell harness was keyguard-gated and did
+not validate merged animation ownership. Preserve these distinctions when recording results.
 
 The earlier version-specific procedure below remains useful for legacy relay validation;
 its scope, protocol and timing statements are historical.

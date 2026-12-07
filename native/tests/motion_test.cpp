@@ -11,6 +11,12 @@ static void check(bool condition, const char* message) {
     if (!condition) { std::cerr << message << '\n'; std::exit(1); }
 }
 int main() {
+    check(ioncher::settlement_millis(.1, 0) < ioncher::settlement_millis(1, 0), "Short return was not faster");
+    check(ioncher::settlement_millis(.5, 5) < ioncher::settlement_millis(.5, 0), "Fling did not shorten return");
+    for (double remaining : {0., .1, .5, 1.}) for (double speed : {0., 1., 4., 8.}) {
+        double duration = ioncher::settlement_millis(remaining, speed);
+        check(duration >= 140 && duration <= 260, "Settlement budget exceeded");
+    }
     check(ioncher::quadratic_curve(.5) == .75, "Close is not quadratic ease-out");
     const std::array<double, 3> closing{1, -1.3, 0};
     std::array<double, 3> closed{};

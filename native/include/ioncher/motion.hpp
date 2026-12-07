@@ -30,6 +30,7 @@ WindowFrame window_frame(Rect source, Rect icon, bool opening, double time);
 // Analytic critically damped samples, independent of the frame rate.
 void spring_step(std::span<double> state, double seconds, double frequency);
 double quadratic_curve(double time);
+double settlement_millis(double remaining, double speed);
 // Finite ease-out closure, with optional endpoint-flat momentum correction at retarget.
 void quadratic_frame(std::span<const double> initial, double seconds, double duration,
                      bool carry_velocity, std::span<double> output);

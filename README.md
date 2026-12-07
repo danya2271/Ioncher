@@ -1,7 +1,7 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.13-dev, protocol 10, versionCode 15**.
+adapter. Current development build: **0.1.14-dev, protocol 11, versionCode 16**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
@@ -43,7 +43,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.13-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.14-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror
@@ -66,7 +66,7 @@ LSPosed or an injection runtime, and does not configure their scopes.
 `systemui-hook-modern.apk` requires libxposed API 101+. Install one hook variant.
 Zygisk release numbers are a different version namespace.
 
-Protocol 10 rejects older companion APKs. Update launcher, hook and module together,
+Protocol 11 rejects older companion APKs. Update launcher, hook and module together,
 then reboot to reload injected code and system payloads. To recover, disable the
 Ioncher module and/or LSPosed hook, reboot and select the previous HOME. Installed
 launcher/hook updates remain until explicitly uninstalled.
@@ -77,20 +77,27 @@ Opening uses independent analytic spring states per task. Same-task reversals ca
 position, velocity, alpha, corners and depth from the preceding motion. Compatible
 Shell merges share a bounded group and retain completion/watchdog recovery; unrelated
 tasks may move concurrently. Only the latest transition controls the shared backdrop.
-Opening uses a 4.1 Hz critically damped spring with early app-content reveal. HOME
+Opening uses a 5.2 Hz critically damped spring with a 380 ms endpoint bound with early app-content reveal. HOME
 retreats by up to 12%; wallpaper wrappers enlarge by up to 8.5%. Blur regions keep a
 fixed, capped radius and smoothly vary opacity, with a radius fallback where the
 region API is absent. Physical performance still needs measurement.
-Closing uses **quadratic ease-out over 340 ms**, previously 420 ms; retargeted closure
-adds a velocity-preserving correction. Finger tracking is direct, with time curves
-applied after release. SystemUI owns SurfaceControl transactions and the final commit.
+HOME gesture motion now runs on Shell's Choreographer in SystemUI, using the C++ math
+backend. Input no longer makes a SystemUI -> launcher -> SystemUI round trip before the
+window can follow the finger. Launcher UI prepares in parallel and cannot submit competing
+frames. Recents/CANCEL receive an explicit numeric-pose handoff to the launcher animator.
+Closing uses a velocity-corrected finite curve over **140–260 ms**, selected from remaining
+travel and speed; a normal window close is capped at 260 ms. Opposing/excessive momentum
+is limited so a returning icon cannot fly away from its target. A second eligible swipe
+can catch a HOME return before its endpoint. Completion still waits for a compositor
+acknowledgement, with a recovery timeout. Icon artwork is prepared off Shell and appears
+near the target at a bounded icon size instead of becoming a large flying square.
 
 An in-flight launch interrupted by a HOME gesture transfers the latest Shell-applied
 bounds, estimated velocity, alpha, corners and depth into the recents controller. The
 outgoing final transaction retains that pose instead of displaying the fullscreen launch
 endpoint. A validated `TransitionUtil.newTarget` adapter seeds the incoming transaction;
 unknown contracts retain the platform endpoint/recovery path. HOME settlement uses the
-same 340 ms native velocity-corrected curve. This path has A14 emulator regression and
+bounded native velocity-corrected curve. This path has A14 emulator regression and
 SystemUI contract/transaction coverage; physical LSPosed pacing remains unverified.
 
 Overview uses an overlapping stack: older cards sit to the left, retreat in scale,

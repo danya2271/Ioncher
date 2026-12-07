@@ -1,6 +1,6 @@
 id=ioncher
 name=Ioncher Launcher (development)
-version=0.1.13-dev
-versionCode=15
+version=0.1.14-dev
+versionCode=16
 author=danya2271
-description=Ioncher launcher, legacy/API 82 bridge and opt-in system Quickstep provider. Android 14-17 target; protocol 10. Experimental SystemUI gestures, concurrent window motion and quadratic 340ms return. OEM compatibility and physical frame pacing require device tests.
+description=Ioncher launcher, legacy/API 82 bridge and opt-in system Quickstep provider. Android 14-17 target; protocol 11. Experimental SystemUI gestures, Shell-local gestures and bounded 140-260ms return. OEM compatibility and physical frame pacing require device tests.

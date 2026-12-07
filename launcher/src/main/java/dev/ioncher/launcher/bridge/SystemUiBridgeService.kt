@@ -137,6 +137,17 @@ class SystemUiBridgeService : Service() {
             require(velocity.isFinite() && velocity in -8f..8f && horizontal.isFinite() && horizontal in -1f..1f)
             recents.progress(id, progress, destination, velocity, horizontal)
         }
+        override fun recentsTakeover(id: Long, poses: Array<Bundle>?, progress: Float,
+                                     destination: Int, velocity: Float, horizontal: Float) {
+            authenticate()
+            require(id > 0 && poses != null && poses.size in 1..32)
+            require(poses.map { it.getInt("taskId", -1) }.toSet().size == poses.size)
+            require(poses.all { it.getInt("taskId", -1) >= 0 && it.getDoubleArray("motion")?.let { motion ->
+                dev.ioncher.bridge.MotionSnapshot.validate(motion); true } == true })
+            require(progress.isFinite() && progress in 0f..1f && destination in 2..3)
+            require(velocity.isFinite() && velocity in -8f..8f && horizontal.isFinite() && horizontal in -1f..1f)
+            recents.takeover(id, poses, progress, destination, velocity, horizontal)
+        }
         override fun recentsEnded(id: Long, cancelled: Boolean) { authenticate(); recents.ended(id) }
     }
     private fun clientCapabilities(): Int {

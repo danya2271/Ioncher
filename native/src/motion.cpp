@@ -116,6 +116,14 @@ void spring_step(std::span<double> state, double seconds, double frequency) {
         state[i + 1] = spring.velocity();
     }
 }
+double settlement_millis(double remaining, double speed) {
+    if (!std::isfinite(remaining) || remaining < 0 || remaining > 1 ||
+        !std::isfinite(speed) || speed < 0 || speed > 8)
+        throw std::invalid_argument("Invalid settlement timing");
+    double milliseconds = 160 + 100 * std::sqrt(remaining);
+    if (speed > .1) milliseconds = std::min(milliseconds, 1800 * remaining / speed);
+    return std::clamp(milliseconds, 140.0, 260.0);
+}
 double quadratic_curve(double time) {
     const double t = unit(time);
     return t * (2 - t);

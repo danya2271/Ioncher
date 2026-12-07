@@ -285,7 +285,10 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
         val xy = IntArray(2); getLocationOnScreen(xy)
         return screenBounds(card).apply { offset(xy[0], xy[1]) }
     }
-    override fun progress(value: Float) { alpha = MotionTiming.reveal(value, .15f, .85f) }
+    override fun progress(value: Float) {
+        if (value == 0f && returningHome) returningHome = false
+        alpha = MotionTiming.reveal(value, .15f, .85f)
+    }
     private fun publishVisible() {
         val first = position.toInt()
         val next = slots.drop((first - 1).coerceAtLeast(0)).take(3).map { it.id }

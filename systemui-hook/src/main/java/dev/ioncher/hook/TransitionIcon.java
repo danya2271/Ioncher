@@ -22,6 +22,7 @@ final class TransitionIcon {
         Object b = builder.getConstructor().newInstance();
         builder.getMethod("setName", String.class).invoke(b, "Ioncher transition icon");
         builder.getMethod("setParent", SurfaceControl.class).invoke(b, parent);
+        builder.getMethod("setHidden", boolean.class).invoke(b, true);
         builder.getMethod("setBufferSize", int.class, int.class).invoke(b, SIZE, SIZE);
         builder.getMethod("setFormat", int.class).invoke(b, PixelFormat.TRANSLUCENT);
         SurfaceControl layer = (SurfaceControl) builder.getMethod("build").invoke(b);
@@ -49,7 +50,15 @@ final class TransitionIcon {
         } finally { if (surface != null) surface.release(); }
     }
     void frame(SurfaceControl.Transaction tx, RectF bounds, float alpha, int originX, int originY) {
-        float size = Math.min(bounds.width(), bounds.height());
+        frame(tx, bounds, alpha, originX, originY, Float.POSITIVE_INFINITY);
+    }
+    void frame(SurfaceControl.Transaction tx, RectF bounds, float alpha, int originX, int originY,
+               float targetSize) {
+        float frameSize = Math.min(bounds.width(), bounds.height());
+        float size = Math.min(frameSize, targetSize * 1.12f);
+        float remaining = Float.isFinite(targetSize) ? Math.max(0f, Math.min(1f,
+            (frameSize / Math.max(1f, targetSize) - 1f) / 1.5f)) : 0f;
+        alpha *= 1f - remaining * remaining * (3f - 2f * remaining);
         tx.setScale(layer, size / SIZE, size / SIZE)
             .setPosition(layer, bounds.centerX() - size / 2 - originX,
                 bounds.centerY() - size / 2 - originY)

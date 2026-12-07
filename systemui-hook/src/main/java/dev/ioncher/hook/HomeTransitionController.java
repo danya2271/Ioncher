@@ -74,6 +74,7 @@ final class HomeTransitionController {
     HomeTransitionController(Context context, Handler main, BridgeClient client) {
         this.context = context; this.main = main; this.client = client;
     }
+    boolean animating() { return !active.isEmpty(); }
     void ready() { lifecycleHooksReady = true; }
     void mergeLifecycleReady() { mergeLifecycleReady = true; }
     void mergedFinish(IBinder token, SurfaceControl.Transaction finish) {
@@ -201,7 +202,8 @@ final class HomeTransitionController {
                 try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
                     if (wrapper.isValid()) SurfaceFrames.apply(tx, wrapper, candidate.bounds(),
                         frame.bounds(), frame.alpha(), frame.radius(), 0, 0, corners);
-                    if (icon != null) icon.frame(tx, frame.bounds(), 1f - frame.alpha(), 0, 0);
+                    if (icon != null) icon.frame(tx, frame.bounds(), 1f - frame.alpha(), 0, 0,
+                        Math.min(candidate.icon().width(), candidate.icon().height()));
                     if (homeWrapper != null && homeWrapper.isValid()) {
                         Rect home = candidate.homeBounds();
                         float scale = 1f - .12f * d;
@@ -351,12 +353,13 @@ final class HomeTransitionController {
             builderType.getMethod("setName", String.class).invoke(builder, "Ioncher window animation");
             builderType.getMethod("setParent", SurfaceControl.class).invoke(builder, candidate.root());
             builderType.getMethod("setContainerLayer").invoke(builder);
+            android.os.Looper shellLooper = android.os.Looper.myLooper();
+            if (shellLooper == null) return false;
             wrapper = (SurfaceControl) builderType.getMethod("build").invoke(builder);
             // Always enqueue completion, even if called on Shell's main looper during admission.
+            Handler shellQueue = new Handler(shellLooper);
             Executor deferredShell = command -> {
-                // Delay only inline callbacks during admission. Never route frame/commit work
-                // through SystemUI's ViewRoot looper.
-                client.motion(() -> shell.execute(command));
+                if (!shellQueue.post(command)) throw new java.util.concurrent.RejectedExecutionException("Shell looper stopped");
             };
             owned = new Owned((IBinder) args[0], ids.incrementAndGet(), candidate, wrapper,
                 remove, callback, finish, finishTx, deferredShell, shell);
@@ -482,7 +485,8 @@ final class HomeTransitionController {
                         SurfaceFrames.apply(start, wrapper, candidate.bounds(), pose.bounds(),
                             pose.alpha(), pose.radius(), 0, 0, owned.corners);
                         if (owned.icon != null)
-                            owned.icon.frame(start, pose.bounds(), 1f - pose.alpha(), 0, 0);
+                            owned.icon.frame(start, pose.bounds(), 1f - pose.alpha(), 0, 0,
+                                Math.min(candidate.icon().width(), candidate.icon().height()));
                     }
                     // The same task has changed wrapper; its old artwork is no longer a writer.
                     start.setAlpha(prior.wrapper, 0f);

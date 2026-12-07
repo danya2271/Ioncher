@@ -1,42 +1,25 @@
 package dev.ioncher.launcher.motion
 
 import dev.ioncher.bridge.MotionSnapshot
-import dev.ioncher.bridge.NativeMotion
+import dev.ioncher.bridge.CloseMotion
 
 /** Carries the actual window pose into drag/settle; all settlement integration runs in C++. */
 class GestureMotionState(snapshot: DoubleArray) {
     val initial = snapshot.clone().also(MotionSnapshot::validate)
-    private val closing = DoubleArray(21)
-    private val output = DoubleArray(21)
+    private var closing: CloseMotion? = null
+    val durationMillis get() = closing?.durationMillis() ?: WindowMotionState.CLOSE_MILLIS
     fun beginClose(bounds: MotionRect, alpha: Float, depth: Float, radius: Float,
                    velocity: DoubleArray, target: MotionRect) {
         val values = doubleArrayOf(bounds.left.toDouble(), bounds.top.toDouble(), bounds.right.toDouble(),
             bounds.bottom.toDouble(), alpha.toDouble(), depth.toDouble(), radius.toDouble())
-        val end = doubleArrayOf(target.left.toDouble(), target.top.toDouble(), target.right.toDouble(),
-            target.bottom.toDouble(), 0.0, 0.0, minOf(target.width, target.height) * .22)
-        for (i in values.indices) {
-            closing[i * 3] = values[i]
-            closing[i * 3 + 1] = velocity[i].coerceIn(-100000.0, 100000.0)
-            closing[i * 3 + 2] = end[i]
-        }
-        // Cubic Hermite width/height stay >= 1 if their initial derivatives are
-        // >= -3 * (extent - 1) / duration. Preserve the centre's incoming velocity.
-        for ((first, last) in arrayOf(0 to 2, 1 to 3)) {
-            val minimum = -3 * (values[last] - values[first] - 1).coerceAtLeast(0.0) /
-                (WindowMotionState.CLOSE_MILLIS / 1000.0)
-            val difference = closing[last * 3 + 1] - closing[first * 3 + 1]
-            if (difference < minimum) {
-                val centre = (closing[last * 3 + 1] + closing[first * 3 + 1]) / 2
-                closing[first * 3 + 1] = centre - minimum / 2
-                closing[last * 3 + 1] = centre + minimum / 2
-            }
-        }
+        val pose = DoubleArray(14) { i -> if (i % 2 == 0) values[i / 2] else velocity[i / 2] }
+        closing = CloseMotion(pose, doubleArrayOf(target.left.toDouble(), target.top.toDouble(),
+            target.right.toDouble(), target.bottom.toDouble(), 0.0, 0.0, minOf(target.width, target.height) * .22),
+            maxOf(bounds.width, bounds.height, target.width, target.height).toDouble(), 0.0)
     }
-    fun close(seconds: Double): DoubleArray {
-        NativeMotion.quadraticFrame(closing, seconds, WindowMotionState.CLOSE_MILLIS / 1000.0, true, output)
-        return output
-    }
+    fun close(seconds: Double): DoubleArray = requireNotNull(closing).sample(seconds)
     fun drag(source: MotionRect, normal: MotionRect, progress: Float): MotionRect {
+        if (progress == 0f) return MotionRect(initial[0].toFloat(), initial[2].toFloat(), initial[4].toFloat(), initial[6].toFloat())
         val remaining = 1 - progress.coerceIn(0f, 1f)
         return MotionRect(normal.left + (initial[0].toFloat() - source.left) * remaining,
             normal.top + (initial[2].toFloat() - source.top) * remaining,

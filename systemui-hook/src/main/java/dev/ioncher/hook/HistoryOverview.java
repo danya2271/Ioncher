@@ -35,7 +35,7 @@ final class HistoryOverview {
     boolean allowed() { return allowed.getAsBoolean(); }
     void checkForeground() { if (active != null && !catalogue.homeOnTop()) close(); }
     long begin() {
-        if (active != null || !allowed.getAsBoolean() || !catalogue.homeOnTop()) return 0;
+        if (active != null || !catalogue.homeOnTop() || !allowed.getAsBoolean()) return 0;
         Session session = new Session(ids.incrementAndGet());
         if (!main.postDelayed(session.timeout, 1500)) return 0;
         active = session;

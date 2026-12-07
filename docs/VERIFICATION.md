@@ -1,5 +1,47 @@
 # Verification — 2026-12-07
 
+## 0.1.14-dev / protocol 11 / versionCode 16
+
+Final command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: local ignored `out/shell-motion-followup-release.log`.
+
+* Host native CTest **5/5**, without an Android SDK dependency for the math core.
+* JVM: launcher **28**, bridge **31**, hook **8 legacy + 8 modern**; **75 total**.
+* Android 14 / API 34 x86_64 instrumentation: launcher **48/48**, hook **43/43**,
+  configured provider **2/2**; **93 total**, no failures.
+* Tooling/installer **11/11**, all Android builds/lint, both hook entry-point variants,
+  ARM64/x86_64 libraries, APK/AAR packaging, signatures, alignment and payload/hash checks
+  passed. Existing lint warnings remain.
+* Output: `dist/Ioncher-0.1.14-dev-kernelsu.zip` (**4,899,185 bytes**).
+
+Shell now owns finger/HOME motion without launcher frame replies. Tests cover local
+movement while no launcher frames are supplied, one-time explicit RECENTS takeover,
+exact inherited first pose, catch of an in-progress return, serialization of catch with
+frame publication, duplicate endpoint acknowledgements, and no competing launcher writer.
+Blocked UI tests verify that a finished session cannot later show stale overview and that
+an older completion cannot erase its successor's pending takeover. Native/JVM tests
+cover directional HOME velocity bounds, non-inverted geometry, 140–260 ms native timing
+and the 380 ms opening bound. These checks use synthetic targets and controller fixtures;
+they do not establish actual compositor pixels, sustained frame pacing or iOS parity.
+
+The final ZIP was installed successfully on NE2213 / Android 14 / API 34 via KernelSU
+Next. Launcher/hook installed hashes match the final artifacts. The first boot injected
+the preceding hook before `service.sh` updated its APK. After a second reboot, LSPosed's
+load path matched the final hook. Same-signer `adb install -r` refreshed stale PackageManager
+provider/overlay metadata; all four active packages report 0.1.14 / versionCode 16.
+HOME selection and workspace were preserved. Local installation output is saved in
+`out/shell-motion-phone-install.log`.
+
+Real physical HOME events observed after the first boot used the earlier 0.1.14 hook:
+`shellMotion=true`, first frame **56–104 ms after admission**, and completion through
+`shell-home-commit`. These diagnostics exclude input before admission and are not
+end-to-end touch-latency measurements. They predate the final direct-frame/catch/handoff
+follow-up and must not be presented as its runtime validation. After final injection the
+phone was keyguard-locked. Final unlocked gestures, interrupted launch/return visuals,
+blur cost, sustained pacing and Android 15–17/OEM runtime remain unverified.
+
+The version-specific records below are historical.
+
 ## 0.1.13-dev / protocol 10 / versionCode 15
 
 Final command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

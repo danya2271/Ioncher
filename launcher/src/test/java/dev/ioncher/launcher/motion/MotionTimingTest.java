@@ -8,7 +8,7 @@ public class MotionTimingTest {
         assertEquals(0f, MotionTiming.INSTANCE.closeWindow(0), 0f);
         assertEquals(.75f, MotionTiming.INSTANCE.closeWindow(.5f), 0f);
         assertEquals(1f, MotionTiming.INSTANCE.closeWindow(1), 0f);
-        assertEquals(340L, WindowMotionState.CLOSE_MILLIS);
+        assertEquals(260L, WindowMotionState.CLOSE_MILLIS);
         assertTrue(WindowMotionState.CLOSE_MILLIS < 420);
     }
     @Test public void windowCurveStartsFromRestAndUsesItsWholeDuration() {

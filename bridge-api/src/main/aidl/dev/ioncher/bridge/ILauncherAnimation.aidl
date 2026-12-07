@@ -21,4 +21,6 @@ interface ILauncherAnimation {
     oneway void historyTaskRemoved(long sessionId, int taskId);
     oneway void historyEnded(long sessionId);
     oneway void retargetWindow(long sessionId, boolean opening);
+    oneway void recentsTakeover(long sessionId, in Bundle[] poses, float progress,
+        int destination, float velocity, float horizontal);
 }

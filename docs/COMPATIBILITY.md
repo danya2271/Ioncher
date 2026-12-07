@@ -1,7 +1,7 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-07. Version 0.1.13-dev, protocol 10, versionCode 15.
-Minimum SDK 34, target/compile SDK 37. Both APKs must be updated together.
+Updated: 2026-12-07. Version 0.1.14-dev, protocol 11, versionCode 16.
+Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
 |---|---|---|---|
@@ -11,7 +11,7 @@ Minimum SDK 34, target/compile SDK 37. Both APKs must be updated together.
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.13 configured provider and motion
+## Current 0.1.14 configured provider and motion
 
 The KernelSU ZIP now includes a system Quickstep service package and mutable recents
 configuration overlay. Configured takeover needs only SystemUI scope; Launcher3 scope
@@ -26,8 +26,11 @@ metamodule required post-mount RAM mirrors of product app/overlay directories. T
 preserve existing entries, but coexistence with other mount modules, OTA and OEM behavior
 need separate validation. The initial health watcher exposed a Service.dump caller-check
 crash; it is fixed and covered by repeated real ActivityManager dumps on the emulator.
-The final motion revision has not been installed/tested on the physical phone: only the
-Android 14 emulator was connected during this work.
+The final 0.1.14 APK hashes and LSPosed injection path were verified on the physical
+Android 14 phone after installation and a second reboot. Real HOME logs from the earlier
+0.1.14 hook show Shell-local frames and committed completion, but predate the final
+direct-frame/catch/handoff changes. The phone was keyguard-locked after final injection;
+those final paths still need an unlocked end-to-end device run.
 
 Overview wire dispatch is instrumented for SDK 34/35/36/37, including int/long/display
 widths and modern unbind callback handles. This is contract evidence, not a runtime test
@@ -37,13 +40,13 @@ component if the boot resource already points to Ioncher; other OEM defaults are
 
 Motion now has independent task states, compatible merged-transition groups, continuity
 on reversal and a single owner for shared depth/blur. Close-to-icon uses quadratic ease-out
-at 340 ms rather than 420 ms, with momentum correction for in-flight retargets. Overview
+with a 260 ms cap; gesture returns use native 140–260 ms timing and bounded directional momentum. Overview
 has an overlapping older-on-left stack, snapping, catchable settlement and upward
 HOME-history dismissal. Empty-space taps and HOME exit both overview modes. During HOME
 return the panel releases touch interception and forwarded overview input can reach the
 workspace. New icon launches drain the recents controller before window admission.
 
-The current visual revision uses a 4.1 Hz opening spring, a short icon/content crossfade,
+The current visual revision uses a 5.2 Hz opening spring bounded to 380 ms, a short icon/content crossfade,
 12% HOME retreat and 8.5% wallpaper-wrapper enlargement. Blur-region opacity with a fixed
 capped radius replaces per-frame radius changes when the private API exists; the radius
 fallback remains for unknown ROMs. No physical frame-time improvement is claimed.
@@ -70,8 +73,29 @@ system_server hook, SELinux modification or scheduler boost is included.
 Snapshot quality now uses cached high-resolution platform snapshots and card-sized
 immutable shared-memory bitmaps, bounded to 2048px per edge / 2,097,152 pixels. A 32 MiB
 LRU limits retained images and only three visible cards bind bitmaps. Missing/small Android
-snapshots remain missing/small. No new screenshot capture is requested. Protocol 10 rejects
+snapshots remain missing/small. No new screenshot capture is requested. Protocol 11 rejects
 older companion APKs; update the complete ZIP and reboot injected processes together.
+
+The 0.1.14 change moves live finger/HOME frames into SystemUI's Shell looper and C++
+math. Launcher replies are not part of that frame loop. Only RECENTS/CANCEL transfer to
+the launcher animator with the current pose. The launcher suppresses competing frames and
+invalidates delayed UI setup after Shell finishes. Eligible repeated gestures can catch a
+HOME return before its endpoint, using the same input lifetime; late commit/catch ordering
+is guarded. Artwork loading runs off Shell and large flying-icon scaling is limited.
+
+Android 14 emulator tests verify local motion without launcher frames, exact overview
+handoff, capture of a returning pose, one endpoint acknowledgement, no concurrent launcher
+writer and no late overview after main-thread blockage. These tests run the production
+motion classes with synthetic targets; they do not verify actual LSPosed input -> WMShell
+ownership, OEM scheduling or pixel output. No measured improvement to physical latency,
+frame pacing, blur GPU cost or parity with iOS is claimed. App-origin inventory/interactive
+two-live-window quick switch remain limited as above. Android 15–17 still need devices.
+
+Local Shell transactions now apply directly on the frame callback instead of copying
+arrays and posting another Shell task. Catch requests serialize with frame publication.
+Early takeover is session-tagged, so completion of a previous session cannot erase a
+successor's pending takeover. Instrumentation covers these ordering cases; physical
+frame-time/latency and the visual continuity of the final revision remain unmeasured.
 
 The sections below record earlier behavior and limitations; current installation and
 motion differences above supersede their version-specific details.

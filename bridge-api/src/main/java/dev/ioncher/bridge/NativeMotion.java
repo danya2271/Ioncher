@@ -9,6 +9,19 @@ public final class NativeMotion {
     }
     private NativeMotion() {}
     public static boolean available() { return loaded; }
+    public static long settlementMillis(float remaining, float speed) {
+        finite(remaining); finite(speed);
+        if (remaining < 0 || remaining > 1 || speed < 0 || speed > 8)
+            throw new IllegalArgumentException("Invalid settlement timing");
+        if (loaded) {
+            try { return nativeSettlementMillis(remaining, speed); }
+            catch (LinkageError unavailable) { loaded = false; }
+        }
+        double duration = 160 + 100 * Math.sqrt(remaining);
+        if (speed > .1) duration = Math.min(duration, 1800 * remaining / speed);
+        return (long) Math.max(140, Math.min(260, duration));
+    }
+    private static native long nativeSettlementMillis(float remaining, float speed);
     public static float quadratic(float time) {
         finite(time);
         float t = Math.max(0, Math.min(1, time));

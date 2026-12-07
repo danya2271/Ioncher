@@ -1,0 +1,158 @@
+package dev.ioncher.hook;
+
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.view.Choreographer;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import dev.ioncher.bridge.IFrameCommit;
+import dev.ioncher.bridge.Protocol;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import static org.junit.Assert.*;
+
+@RunWith(AndroidJUnit4.class)
+public class ShellRecentsMotionTest {
+    private Bundle task() {
+        Bundle task = new Bundle(); task.putInt("taskId",42);
+        task.putParcelable("bounds",new Rect(0,0,1080,1920));
+        task.putParcelable("icon",new Rect(80,1600,220,1740));
+        return task;
+    }
+    @Test public void homeMovesAndCompletesOnShellWithoutLauncherOrUiFrames() throws Exception {
+        HandlerThread thread = new HandlerThread("ShellMotionTest"); thread.start();
+        Handler shell = new Handler(thread.getLooper());
+        CountDownLatch moving=new CountDownLatch(1),endpoint=new CountDownLatch(1),finished=new CountDownLatch(1);
+        AtomicInteger frames=new AtomicInteger(),completions=new AtomicInteger();
+        AtomicReference<Throwable> failure=new AtomicReference<>();
+        AtomicReference<ShellRecentsMotion> owner=new AtomicReference<>();
+        AtomicReference<IFrameCommit> ack=new AtomicReference<>();
+        try {
+            shell.post(()->{
+                try {
+                    var motion=new ShellRecentsMotion(List.of(task()),new ShellRecentsMotion.Output(){
+                        @Override public void frame(int[] tasks,RectF[] bounds,float[] alpha,float[] radius,
+                                float depth,int destination,IFrameCommit commit) {
+                            try {
+                                assertSame(thread.getLooper(),android.os.Looper.myLooper());
+                                frames.incrementAndGet();
+                                if(destination==Protocol.GESTURE_DRAG){
+                                    assertTrue(bounds[0].width()<1080);moving.countDown();
+                                }
+                                if(commit!=null){
+                                    assertEquals(new RectF(80,1600,220,1740),bounds[0]);
+                                    assertEquals(0,alpha[0],0);assertEquals(0,depth,0);
+                                    ack.set(commit);endpoint.countDown();
+                                }
+                            }catch(Throwable error){failure.set(error);moving.countDown();endpoint.countDown();}
+                        }
+                        @Override public void takeover(Bundle[] poses,float p,int d,float v,float h){failure.set(new AssertionError("Unexpected launcher handoff"));}
+                        @Override public void complete(){completions.incrementAndGet();finished.countDown();}
+                        @Override public void failed(){failure.set(new AssertionError("Local motion failed"));moving.countDown();endpoint.countDown();}
+                    });
+                    owner.set(motion);motion.update(.4f,Protocol.GESTURE_DRAG,3,0);
+                }catch(Throwable error){failure.set(error);moving.countDown();endpoint.countDown();}
+            });
+            assertTrue(moving.await(1,TimeUnit.SECONDS));
+            long released=android.os.SystemClock.uptimeMillis();
+            shell.post(()->owner.get().update(.4f,Protocol.GESTURE_HOME,3,0));
+            assertTrue(endpoint.await(1,TimeUnit.SECONDS));
+            assertTrue("HOME retained a long tail",android.os.SystemClock.uptimeMillis()-released<450);
+            assertTrue(frames.get()>=3);assertEquals(0,completions.get());
+            if(failure.get()!=null)throw new AssertionError(failure.get());
+            ack.get().committed(1);
+            assertTrue(finished.await(1,TimeUnit.SECONDS));assertEquals(1,completions.get());
+            ack.get().committed(1);assertEquals("Duplicate commit completed HOME twice",1,completions.get());
+        }finally{shell.post(()->{if(owner.get()!=null)owner.get().close();thread.quitSafely();});thread.join(1000);}
+    }
+    @Test public void catchCannotOvertakePublicationOfThePoseItWillInherit() throws Exception {
+        HandlerThread thread=new HandlerThread("ShellPublishTest");thread.start();Handler shell=new Handler(thread.getLooper());
+        var publishing=new CountDownLatch(1);var release=new CountDownLatch(1);var requested=new CountDownLatch(1);
+        var caught=new CountDownLatch(1);var failure=new AtomicReference<Throwable>();
+        var owner=new AtomicReference<ShellRecentsMotion>();var last=new AtomicReference<RectF>();
+        var worker=java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            shell.post(()->{
+                try {
+                    var motion=new ShellRecentsMotion(List.of(task()),new ShellRecentsMotion.Output(){
+                        @Override public void frame(int[] ids,RectF[] b,float[] a,float[] r,float d,int target,IFrameCommit c){
+                            last.set(new RectF(b[0]));publishing.countDown();
+                            try{assertTrue(release.await(1,TimeUnit.SECONDS));}catch(InterruptedException e){Thread.currentThread().interrupt();throw new AssertionError(e);}
+                        }
+                        @Override public void takeover(Bundle[] p,float v,int d,float s,float h){}
+                        @Override public void complete(){failure.set(new AssertionError("Unexpected finish"));}
+                        @Override public void failed(){failure.set(new AssertionError("Publish failed"));}
+                    });
+                    owner.set(motion);motion.update(.4f,Protocol.GESTURE_HOME,3,0);motion.doFrame(System.nanoTime());
+                    Choreographer.getInstance().removeFrameCallback(motion);
+                }catch(Throwable error){failure.set(error);publishing.countDown();}
+            });
+            assertTrue(publishing.await(1,TimeUnit.SECONDS));
+            var result=worker.submit(()->{requested.countDown();return owner.get().requestCatch();});
+            assertTrue(requested.await(1,TimeUnit.SECONDS));
+            try{result.get(80,TimeUnit.MILLISECONDS);fail("Catch overtook publication of its inherited pose");}
+            catch(java.util.concurrent.TimeoutException expected){}
+            RectF before=new RectF(last.get());release.countDown();assertTrue(result.get(1,TimeUnit.SECONDS));
+            shell.post(()->{
+                try{owner.get().catchGesture();owner.get().update(0,Protocol.GESTURE_DRAG,0,0);owner.get().doFrame(System.nanoTime());assertEquals(before,last.get());}
+                catch(Throwable error){failure.set(error);}finally{owner.get().close();caught.countDown();}
+            });
+            assertTrue(caught.await(1,TimeUnit.SECONDS));if(failure.get()!=null)throw new AssertionError(failure.get());
+        }finally{release.countDown();worker.shutdownNow();shell.post(()->{if(owner.get()!=null)owner.get().close();thread.quitSafely();});thread.join(1000);}
+    }
+    @Test public void caughtHomeKeepsPoseAndDoesNotFinishTheOldTrajectory() throws Exception {
+        HandlerThread thread=new HandlerThread("ShellCatchTest");thread.start();Handler shell=new Handler(thread.getLooper());
+        CountDownLatch finished=new CountDownLatch(1);AtomicReference<Throwable> failure=new AtomicReference<>();
+        shell.post(()->{
+            try {
+                AtomicReference<RectF> last=new AtomicReference<>();AtomicInteger ended=new AtomicInteger();
+                var motion=new ShellRecentsMotion(List.of(task()),new ShellRecentsMotion.Output(){
+                    @Override public void frame(int[] ids,RectF[] b,float[] a,float[] r,float d,int target,IFrameCommit c){last.set(new RectF(b[0]));}
+                    @Override public void takeover(Bundle[] p,float v,int d,float s,float h){}
+                    @Override public void complete(){ended.incrementAndGet();}
+                    @Override public void failed(){throw new AssertionError("Catch motion failed");}
+                });
+                long now=System.nanoTime();motion.update(.4f,Protocol.GESTURE_HOME,3,0);motion.doFrame(now);
+                motion.doFrame(now+60_000_000);RectF before=new RectF(last.get());
+                assertTrue(motion.requestCatch());motion.catchGesture();
+                motion.update(0,Protocol.GESTURE_DRAG,0,0);motion.doFrame(now+70_000_000);
+                assertEquals(before,last.get());assertEquals(0,ended.get());motion.close();
+            }catch(Throwable error){failure.set(error);}finally{finished.countDown();}
+        });
+        try{assertTrue(finished.await(2,TimeUnit.SECONDS));if(failure.get()!=null)throw new AssertionError(failure.get());}
+        finally{thread.quitSafely();thread.join(1000);}
+    }
+    @Test public void overviewTransfersTheLastPoseExactlyOnceAndStopsLocalWriting() throws Exception {
+        HandlerThread thread=new HandlerThread("ShellTakeoverTest");thread.start();Handler shell=new Handler(thread.getLooper());
+        CountDownLatch finished=new CountDownLatch(1);AtomicReference<Throwable> failure=new AtomicReference<>();
+        AtomicInteger handoffs=new AtomicInteger(),frames=new AtomicInteger();
+        shell.post(()->{
+            try{
+                AtomicReference<RectF> last=new AtomicReference<>();
+                var motion=new ShellRecentsMotion(List.of(task()),new ShellRecentsMotion.Output(){
+                    @Override public void frame(int[] ids,RectF[] bounds,float[] a,float[] r,float d,int target,IFrameCommit c){last.set(new RectF(bounds[0]));frames.incrementAndGet();}
+                    @Override public void takeover(Bundle[] poses,float p,int d,float v,float h){
+                        double[] pose=poses[0].getDoubleArray("motion");
+                        assertEquals(last.get(),new RectF((float)pose[0],(float)pose[2],(float)pose[4],(float)pose[6]));
+                        assertEquals(Protocol.GESTURE_RECENTS,d);handoffs.incrementAndGet();
+                    }
+                    @Override public void complete(){fail("Unexpected HOME finish");}
+                    @Override public void failed(){fail("Motion failed");}
+                });
+                motion.update(.5f,Protocol.GESTURE_RECENTS,0,0);
+                motion.doFrame(System.nanoTime());int before=frames.get();
+                motion.update(.8f,Protocol.GESTURE_HOME,4,0);motion.doFrame(System.nanoTime()+20_000_000);
+                assertEquals(before,frames.get());assertEquals(1,handoffs.get());motion.close();
+            }catch(Throwable error){failure.set(error);}finally{finished.countDown();}
+        });
+        try{assertTrue(finished.await(2,TimeUnit.SECONDS));if(failure.get()!=null)throw new AssertionError(failure.get());}
+        finally{thread.quitSafely();thread.join(1000);}
+    }
+}

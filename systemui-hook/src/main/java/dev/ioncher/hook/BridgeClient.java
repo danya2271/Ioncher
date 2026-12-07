@@ -27,7 +27,7 @@ final class BridgeClient implements ServiceConnection {
     private final Context context;
     private final Handler main;
     private final Handler worker;
-    private Handler motionWorker, snapshotWorker;
+    private Handler motionWorker, snapshotWorker, artworkWorker;
     private final String adapter;
     private volatile IIoncherBridge remote;
     private volatile boolean enabled = true;
@@ -55,6 +55,7 @@ final class BridgeClient implements ServiceConnection {
     private final WallpaperDepth wallpaperDepth;
     void depth(float value) { wallpaperDepth.frame(value); }
     void windowController(HomeTransitionController controller) { windows = controller; }
+    boolean windowAnimating() { HomeTransitionController controller = windows; return controller != null && controller.animating(); }
     android.graphics.Rect iconTarget(String app) {
         HomeTransitionController controller = windows;
         return controller == null ? null : controller.iconTarget(app);
@@ -193,6 +194,13 @@ final class BridgeClient implements ServiceConnection {
         }
         return motionWorker;
     }
+    synchronized void artwork(Runnable action) {
+        if (artworkWorker == null) {
+            var thread = new android.os.HandlerThread("IoncherArtwork");
+            thread.start(); artworkWorker = new Handler(thread.getLooper());
+        }
+        artworkWorker.post(action);
+    }
     void motion(Runnable action) { motionWorker().post(action); }
     synchronized void snapshot(Runnable action) {
         if (snapshotWorker == null) {
@@ -236,6 +244,15 @@ final class BridgeClient implements ServiceConnection {
             try {
                 ILauncherAnimation target = animation;
                 if (target != null) target.gestureProgress(id, progress, destination, velocity, horizontal);
+            } catch (RemoteException | RuntimeException error) { onDeath.run(); }
+        });
+    }
+    void recentsTakeover(long id, android.os.Bundle[] poses, float progress, int destination,
+                         float velocity, float horizontal) {
+        motion(() -> {
+            try {
+                ILauncherAnimation target = animation;
+                if (target != null) target.recentsTakeover(id, poses, progress, destination, velocity, horizontal);
             } catch (RemoteException | RuntimeException error) { onDeath.run(); }
         });
     }

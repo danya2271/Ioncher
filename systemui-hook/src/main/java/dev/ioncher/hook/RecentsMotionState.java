@@ -1,0 +1,67 @@
+package dev.ioncher.hook;
+
+import dev.ioncher.bridge.CloseMotion;
+import dev.ioncher.bridge.MotionSnapshot;
+import dev.ioncher.bridge.NativeMotion;
+
+/** Host-testable task pose. No Android handles, ViewRoot, Binder or per-frame heap allocation. */
+final class RecentsMotionState {
+    final double[] pose;
+    private final float[] source, geometry = new float[8], bounds = new float[4], originBounds = new float[4];
+    private final double[] inherited;
+    private CloseMotion close;
+    private float closingAlpha;
+    private long closeDuration;
+    private long time;
+    private float progress, originProgress, originHorizontal;
+    private boolean rebased;
+    void rebase() {
+        System.arraycopy(pose, 0, inherited, 0, pose.length);
+        originProgress = progress; originHorizontal = horizontal; rebased = true; time = 0;
+    }
+    private float horizontal;
+
+    RecentsMotionState(float[] source, double[] initial) {
+        if (source == null || source.length != 4) throw new IllegalArgumentException("Source required");
+        this.source = source.clone();
+        pose = initial == null ? new double[]{source[0],0,source[1],0,source[2],0,source[3],0,1,0,0,0,0,0} : initial.clone();
+        MotionSnapshot.validate(pose);
+        inherited = pose.clone();
+        System.arraycopy(source, 0, geometry, 0, 4); System.arraycopy(source, 0, geometry, 4, 4);
+    }
+    void drag(float progress, float horizontal, long nanos) {
+        NativeMotion.rect(geometry, rebased ? Math.max(0, Math.min(1, originProgress + (1-originProgress)*progress)) : progress,
+            true, rebased ? Math.max(-1, Math.min(1, originHorizontal + horizontal)) : horizontal, bounds);
+        if (progress == 0) {
+            System.arraycopy(inherited, 0, pose, 0, pose.length);
+            time = nanos; this.progress = originProgress; this.horizontal = originHorizontal;
+            return;
+        }
+        double seconds = (nanos - time) / 1e9;
+        if (rebased) NativeMotion.rect(geometry, originProgress, true, originHorizontal, originBounds);
+        for (int i = 0; i < 7; i++) {
+            double value = i < 4 ? bounds[i] + (inherited[i * 2] - (rebased ? originBounds[i] : source[i])) * (1 - progress) :
+                i == 4 ? inherited[8] + (1 - inherited[8]) * progress :
+                i == 5 ? inherited[10] + (1 - inherited[10]) * progress :
+                inherited[12] + (Math.min(bounds[2]-bounds[0], bounds[3]-bounds[1]) * .045 * progress - inherited[12]) * progress;
+            if (time != 0 && seconds >= .001 && seconds <= .1 && !(this.progress == 0 && progress == 0))
+                pose[i * 2 + 1] = Math.max(-100000, Math.min(100000, (value - pose[i * 2]) / seconds));
+            pose[i * 2] = value;
+        }
+        time = nanos; this.progress = rebased ? Math.max(0, Math.min(1, originProgress + (1-originProgress)*progress)) : progress;
+        this.horizontal = rebased ? Math.max(-1, Math.min(1, originHorizontal + horizontal)) : horizontal;
+    }
+    long close(float[] target, float speed) {
+        double size = Math.min(target[2]-target[0], target[3]-target[1]);
+        close = new CloseMotion(pose, new double[]{target[0],target[1],target[2],target[3],0,0,size*.22},
+            Math.max(source[2]-source[0], source[3]-source[1]), speed);
+        closingAlpha = (float)pose[8]; closeDuration = close.durationMillis();
+        return closeDuration;
+    }
+    void closeFrame(double seconds) {
+        double[] frame = close.sample(seconds);
+        for (int i = 0; i < 7; i++) { pose[i*2] = frame[i*3]; pose[i*2+1] = frame[i*3+1]; }
+        float progress = (float)Math.max(0, Math.min(1, seconds * 1000 / closeDuration));
+        pose[8] = closingAlpha * (1 - NativeMotion.reveal(NativeMotion.quadratic(progress), .65f, .97f));
+    }
+}
