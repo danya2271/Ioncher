@@ -13,7 +13,9 @@ import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
+import android.util.LruCache
 import dev.ioncher.bridge.NativeMotion
+import dev.ioncher.bridge.ThumbnailSpec
 import dev.ioncher.launcher.motion.FrameMotion
 import dev.ioncher.launcher.motion.HistoryAnimation
 import dev.ioncher.launcher.motion.MotionRect
@@ -35,6 +37,9 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
     private var dismissAction: ((Int) -> Unit)? = null
     private var visibleTasks: ((List<Int>) -> Unit)? = null
     private var lastVisible = emptyList<Int>()
+    private val thumbnails = object : LruCache<Int, Bitmap>(ThumbnailSpec.CACHE_BYTES) {
+        override fun sizeOf(key: Int, value: Bitmap) = value.allocationByteCount
+    }
     private var position = 0f
     private var axis = 0 // 0 undecided, 1 horizontal, 2 dismiss, 3 HOME
     private var bottomGesture = false
@@ -284,14 +289,23 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
     private fun publishVisible() {
         val first = position.toInt()
         val next = slots.drop((first - 1).coerceAtLeast(0)).take(3).map { it.id }
-        if (next != lastVisible) { lastVisible = next; visibleTasks?.invoke(next) }
+        if (next != lastVisible) {
+            lastVisible = next
+            slots.forEach { it.image.setImageBitmap(if (it.id in next) thumbnails[it.id] else null) }
+            visibleTasks?.invoke(next.filter { thumbnails[it] == null })
+        }
     }
-    override fun thumbnail(taskId: Int, image: Bitmap?) { slots.find { it.id == taskId }?.image?.setImageBitmap(image) }
+    override fun thumbnail(taskId: Int, image: Bitmap?) {
+        val card = slots.find { it.id == taskId } ?: return
+        if (image != null) thumbnails.put(taskId, image)
+        if (taskId in lastVisible) card.image.setImageBitmap(image)
+    }
     override fun removeTask(taskId: Int) {
         val card = slots.find { it.id == taskId } ?: return
         val index = slots.indexOf(card)
         cardMotions.remove(taskId)?.close()
         card.image.setImageDrawable(null); removeView(card.column); slots.remove(card)
+        thumbnails.remove(taskId)
         dismissed.remove(taskId)
         if (index < position) position = (position - 1).coerceAtLeast(0f)
         empty.visibility = if (slots.isEmpty()) VISIBLE else GONE
@@ -301,6 +315,7 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
         snap?.close(); snap = null; cardMotions.values.forEach { it.close() }; cardMotions.clear(); releaseTouch()
         visibility = GONE; slots.forEach { it.image.setImageDrawable(null); removeView(it.column) }
         slots.clear(); dismissed.clear(); position = 0f
+        thumbnails.evictAll()
         returningHome = false
         homeAction = null; dismissAction = null; visibleTasks = null; lastVisible = emptyList()
     }

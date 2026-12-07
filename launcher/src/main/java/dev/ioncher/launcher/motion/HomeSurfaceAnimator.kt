@@ -43,11 +43,15 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
             }
         }
         fun retarget(opening: Boolean) {
-            if (done || endpoint != null) return
+            if (done) return
+            endpoint?.cancel(); endpoint = null
+            animation.removeCallbacks(commitTimeout)
             state = WindowMotionState(source.motionRect(), destination.motionRect(), opening, state)
             time = System.nanoTime()
             animation.removeCallbacks(watchdog)
             animation.postDelayed(watchdog, 750)
+            choreographer.removeFrameCallback(this)
+            choreographer.postFrameCallback(this)
         }
         override fun doFrame(frameTimeNanos: Long) {
             if (done || endpoint != null) return
@@ -134,7 +138,7 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
                 leash.release(); runCatching { completion.finish(id) }; return@post
             }
             val prior = running.values.lastOrNull {
-                it.app == packageName && it.taskId == taskId && !it.done && it.endpoint == null
+                it.app == packageName && it.taskId == taskId && !it.done
             }
             val next = Animation(id, leash, Rect(source), Rect(launchIcon), opening, completion,
                 packageName, taskId, prior?.state)

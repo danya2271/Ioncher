@@ -36,6 +36,7 @@ object BridgeState {
 /** STATUS_BAR_SERVICE restricts binding; verify platform-signed SystemUI on every call. */
 class SystemUiBridgeService : Service() {
     private val lock = Any()
+    @Volatile private var systemUiUid = -1
     private var session: ISystemUiSession? = null
     private var death: IBinder.DeathRecipient? = null
     private var lastSequence = 0L
@@ -109,6 +110,7 @@ class SystemUiBridgeService : Service() {
                 require(id > 0 && commands != null && tasks != null && tasks.size in 1..32)
                 require((clientCapabilities() and Protocol.CAP_INTERACTIVE_RECENTS) != 0)
                 require(tasks.all {
+                    it.getDoubleArray("motion")?.let(dev.ioncher.bridge.MotionSnapshot::validate)
                     val bounds = it.getParcelable("bounds", android.graphics.Rect::class.java)
                     it.getInt("taskId", -1) >= 0 && bounds != null &&
                         bounds.width() in 1..16384 && bounds.height() in 1..16384 &&
@@ -151,9 +153,14 @@ class SystemUiBridgeService : Service() {
 
     private fun authenticate() {
         val uid = Binder.getCallingUid()
-        val packages = packageManager.getPackagesForUid(uid)?.toSet().orEmpty()
-        if (Protocol.SYSTEM_UI_PACKAGE !in packages ||
-            packageManager.checkSignatures("android", Protocol.SYSTEM_UI_PACKAGE) != PackageManager.SIGNATURE_MATCH)
+        var expected = systemUiUid
+        if (expected < 0) {
+            if (packageManager.checkSignatures("android", Protocol.SYSTEM_UI_PACKAGE) != PackageManager.SIGNATURE_MATCH)
+                throw SecurityException("Platform-signed SystemUI required")
+            expected = packageManager.getPackageUid(Protocol.SYSTEM_UI_PACKAGE, 0)
+            systemUiUid = expected
+        }
+        if (uid != expected)
             throw SecurityException("Platform-signed SystemUI required")
     }
     private fun clearSession() {

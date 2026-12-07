@@ -1,7 +1,7 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.12-dev, protocol 9, versionCode 14**.
+adapter. Current development build: **0.1.13-dev, protocol 10, versionCode 15**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
@@ -43,7 +43,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.12-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.13-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror
@@ -66,7 +66,7 @@ LSPosed or an injection runtime, and does not configure their scopes.
 `systemui-hook-modern.apk` requires libxposed API 101+. Install one hook variant.
 Zygisk release numbers are a different version namespace.
 
-Protocol 9 rejects older companion APKs. Update launcher, hook and module together,
+Protocol 10 rejects older companion APKs. Update launcher, hook and module together,
 then reboot to reload injected code and system payloads. To recover, disable the
 Ioncher module and/or LSPosed hook, reboot and select the previous HOME. Installed
 launcher/hook updates remain until explicitly uninstalled.
@@ -85,12 +85,23 @@ Closing uses **quadratic ease-out over 340 ms**, previously 420 ms; retargeted c
 adds a velocity-preserving correction. Finger tracking is direct, with time curves
 applied after release. SystemUI owns SurfaceControl transactions and the final commit.
 
+An in-flight launch interrupted by a HOME gesture transfers the latest Shell-applied
+bounds, estimated velocity, alpha, corners and depth into the recents controller. The
+outgoing final transaction retains that pose instead of displaying the fullscreen launch
+endpoint. A validated `TransitionUtil.newTarget` adapter seeds the incoming transaction;
+unknown contracts retain the platform endpoint/recovery path. HOME settlement uses the
+same 340 ms native velocity-corrected curve. This path has A14 emulator regression and
+SystemUI contract/transaction coverage; physical LSPosed pacing remains unverified.
+
 Overview uses an overlapping stack: older cards sit to the left, retreat in scale,
 and move under the centered card. Pull right to browse older tasks. The stack uses
 velocity-based snapping, edge resistance and immediate touch takeover during settlement.
 Tapping empty space or performing HOME exits to the desktop. During HOME return the
 panel passes touches through, and forwarded overview input is routed to the workspace. HOME history supports
-swipe-up dismissal and bounded lazy thumbnails. Live window coordinates follow the
+swipe-up dismissal and bounded lazy thumbnails. Cached high-resolution platform snapshots
+are scaled to card size (at most 2048px per edge / 2,097,152 pixels), transferred as
+immutable shared-memory bitmaps and retained in a 32 MiB LRU cache. Android can still
+supply a small or missing snapshot; no new capture or protected-buffer access is requested. Live window coordinates follow the
 same pager geometry, including during entry. Selection expands only the chosen task. New HOME icon launches drain any remaining
 recents controller on Shell's queue before admission. Launch IPC and LauncherApps run
 on dedicated executors, separate from app/icon loading.

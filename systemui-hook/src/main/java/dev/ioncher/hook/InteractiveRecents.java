@@ -113,7 +113,7 @@ final class InteractiveRecents {
             session.pendingHorizontal = session.gesture.horizontal();
             if (!session.inputQueued) {
                 session.inputQueued = true;
-                client.worker(session::drainInput);
+                client.motion(session::drainInput);
             }
         }
     }
@@ -263,6 +263,7 @@ final class InteractiveRecents {
         final AtomicBoolean controllerFinished = new AtomicBoolean();
         final AtomicBoolean cleaned = new AtomicBoolean();
         final RecentsGesture gesture = new RecentsGesture();
+        GestureHandoff handoff = new GestureHandoff();
         IBinder lifetime;
         IBinder.DeathRecipient inputDeath;
         GestureInput inputOrder;
@@ -388,6 +389,14 @@ final class InteractiveRecents {
                     Method corners = SurfaceControlMethods.transaction(
                         "setCornerRadius", SurfaceControl.class, float.class);
                     try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
+                        if (homeSurface != null && homeSurface.wrapper().isValid()) {
+                            float scale = 1f - .12f * d;
+                            Rect display = context.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
+                            tx.setScale(homeSurface.wrapper(), scale, scale)
+                                .setPosition(homeSurface.wrapper(), display.width() * (1f - scale) / 2,
+                                    display.height() * (1f - scale) / 2)
+                                .setAlpha(homeSurface.wrapper(), 1f - .18f * d);
+                        }
                         for (int i = 0; i < frame.ids().length; i++) {
                             int index = taskIds.indexOf(frame.ids()[i]);
                             if (index < 0 || index >= surfaces.size()) throw new IllegalArgumentException("Unknown task");
@@ -465,9 +474,20 @@ final class InteractiveRecents {
         }
         void start() {
             Log.i("IoncherHook", "Requesting interactive Shell recents transition");
-            access.start(homeIntent(), runner, () -> !done.get(), error -> {
-                Log.w("IoncherHook", "Shell recents start failed; stock retained", error);
-                main.post(() -> finish(false));
+            client.beforeGesture(access.poseReady(), inherited -> {
+                handoff = inherited;
+                if (done.get()) { inherited.restore(); return; }
+                try {
+                    access.handoff(runner, inherited);
+                    access.start(homeIntent(), runner, () -> !done.get(), error -> {
+                        Log.w("IoncherHook", "Shell recents start failed; stock retained", error);
+                        main.post(() -> finish(false));
+                    });
+                } catch (RuntimeException error) {
+                    Log.w("IoncherHook", "Gesture handoff failed; restoring platform state", error);
+                    inherited.restore();
+                    main.post(() -> finish(false));
+                }
             });
         }
         void started(Object control, Object[] apps, Object[] wallpaperTargets) {
@@ -533,8 +553,16 @@ final class InteractiveRecents {
                                     .setAlpha(blurLayer, 1f).setVisibility(blurLayer, true);
                                 blur = new BackdropBlur(new Rect(0, 0, display.width(), display.height()),
                                     context.getResources().getDisplayMetrics().density);
+                                blur.apply(tx, blurLayer, handoff.depth());
                             }
-                            tx.setAlpha(leash, 1f).setVisibility(leash, true).apply();
+                            float d = handoff.depth(), scale = 1f - .12f * d;
+                            Rect bounds = (Rect) field(app, "screenSpaceBounds");
+                            tx.setScale(leash, 1f, 1f).setPosition(leash, bounds.left, bounds.top)
+                                .setAlpha(leash, 1f).setVisibility(leash, true);
+                            tx.setScale(homeSurface.wrapper(), scale, scale)
+                                .setPosition(homeSurface.wrapper(), bounds.width() * (1f - scale) / 2,
+                                    bounds.height() * (1f - scale) / 2)
+                                .setAlpha(homeSurface.wrapper(), 1f - .18f * d).apply();
                         }
                         continue;
                     }
@@ -547,8 +575,21 @@ final class InteractiveRecents {
                     if (bounds.isEmpty()) throw new IllegalStateException("Empty target");
                     SurfaceControl taskLeash = originalLeash(leashMap, leash);
                     if (taskLeash == null || !taskLeash.isValid()) throw new IllegalStateException("Unknown app leash");
+                    double[] inherited = handoff.claim((Integer) field(app, "taskId"), taskLeash);
                     Owned owned = wrap(taskLeash, leash, "Ioncher recents animation");
                     surfaces.add(owned);
+                    if (inherited != null) {
+                        try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
+                            Method corners = SurfaceControlMethods.transaction(
+                                "setCornerRadius", SurfaceControl.class, float.class);
+                            SurfaceFrames.apply(tx, owned.wrapper(), bounds, GestureHandoff.bounds(inherited),
+                                (float) inherited[8], (float) inherited[12], bounds.left, bounds.top, corners);
+                            tx.setScale(leash, 1f, 1f).setPosition(leash, bounds.left, bounds.top)
+                                .setAlpha(leash, 1f).setCrop(leash, (Rect) null);
+                            corners.invoke(tx, leash, 0f);
+                            tx.apply();
+                        }
+                    }
                     taskBounds.add(new Rect(bounds));
                     Bundle task = new Bundle();
                     task.putInt("taskId", (Integer) field(app, "taskId"));
@@ -569,10 +610,13 @@ final class InteractiveRecents {
                         }
                     }
                     task.putParcelable("bounds", new Rect(bounds));
+                    if (inherited != null) task.putDoubleArray("motion", inherited);
                     task.putParcelable("local", new Rect(0, 0, local.width(), local.height()));
                     task.putParcelable("leash", owned.wrapper());
                     tasks.add(task);
                 }
+                access.clearHandoff(runner);
+                handoff.restoreUnclaimed();
                 if (tasks.isEmpty() || !client.canRecents()) throw new IllegalStateException("No eligible app");
                 main.post(() -> {
                     if (done.get()) return;
@@ -695,6 +739,8 @@ final class InteractiveRecents {
         }
         void restore() { restore(false); }
         void restore(boolean toHome) {
+            access.clearHandoff(runner);
+            handoff.restore();
             List<Owned> all = new ArrayList<>(surfaces);
             if (homeSurface != null) all.add(homeSurface);
             for (Backdrop backdrop : wallpapers) all.add(backdrop.surface());

@@ -38,6 +38,92 @@ public class RecentsEndpointTest {
         } finally { parcel.recycle(); }
     }
 
+    @Test public void midLaunchHomeStartsAtInheritedPoseAndReachesIconBeforeFinishing() throws Exception {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var surface = new AtomicReference<SurfaceView>();
+        var animator = new AtomicReference<RecentsAnimation>();
+        var inherited = new CountDownLatch(1);
+        var layoutRefreshed = new CountDownLatch(1);
+        var geometryChanged = new AtomicReference<kotlin.jvm.functions.Function0<kotlin.Unit>>();
+        var endpoint = new CountDownLatch(1);
+        var finished = new CountDownLatch(1);
+        var failure = new AtomicReference<Throwable>();
+        Rect source = new Rect(0, 0, 1080, 1920), icon = new Rect(780, 1580, 940, 1740);
+        RectF pose = new RectF(250, 400, 830, 1430);
+        var host = new RecentsAnimation.Host() {
+            @Override public void show(List<Bundle> tasks,
+                    kotlin.jvm.functions.Function1<? super Integer, kotlin.Unit> choose,
+                    kotlin.jvm.functions.Function0<kotlin.Unit> home) {}
+            @Override public Rect cardBounds(int id) { return new Rect(130, 280, 950, 1680); }
+            @Override public void progress(float value) {}
+            @Override public void hide() {}
+            @Override public void setOnGeometryChanged(kotlin.jvm.functions.Function0<kotlin.Unit> callback) {
+                geometryChanged.set(callback);
+            }
+            @Override public void input(MotionEvent event) {}
+            @Override public void returningHome() {}
+        };
+        instrumentation.runOnMainSync(() -> {
+            var view = new SurfaceView(activity.getActivity()); surface.set(view);
+            ((FrameLayout) activity.getActivity().findViewById(android.R.id.content))
+                .addView(view, new FrameLayout.LayoutParams(2, 2));
+        });
+        instrumentation.waitForIdleSync();
+        try {
+            RecentsAnimation.Companion.setHost(host);
+            var motion = new RecentsAnimation(() -> kotlin.Unit.INSTANCE); animator.set(motion);
+            Bundle task = new Bundle();
+            task.putInt("taskId", 42); task.putString("package", "test.app");
+            task.putParcelable("leash", copySurface(surface.get()));
+            task.putParcelable("bounds", source); task.putParcelable("icon", icon);
+            task.putDoubleArray("motion", new double[]{250, -200, 400, -300, 830, 200, 1430, 300,
+                1, 0, .53, .4, 24, -10});
+            motion.start(97, new Bundle[]{task}, new IRecentsSession.Stub() {
+                @Override public void frame(long id, int[] ids, RectF[] bounds, float[] alpha,
+                        float[] radius, float depth, int destination, IFrameCommit committed) {
+                    try {
+                        if (inherited.getCount() != 0) {
+                            assertEquals("Gesture jumped to fullscreen", pose, bounds[0]);
+                            assertEquals(1f, alpha[0], 0); assertEquals(.53f, depth, .00001f);
+                            assertEquals(24f, radius[0], 0); inherited.countDown();
+                            new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                                geometryChanged.get().invoke());
+                        } else if (layoutRefreshed.getCount() != 0) {
+                            assertEquals("Layout refresh confused depth with finger travel", pose, bounds[0]);
+                            assertEquals(.53f, depth, .00001f);
+                            layoutRefreshed.countDown();
+                            motion.progress(id, 0, Protocol.GESTURE_HOME, 0, 0);
+                        }
+                        if (committed != null) {
+                            assertEquals(new RectF(icon), bounds[0]);
+                            assertEquals(0f, alpha[0], 0); assertEquals(0f, depth, 0);
+                            endpoint.countDown(); committed.committed(id);
+                        }
+                    } catch (Throwable error) { failure.set(error); inherited.countDown(); endpoint.countDown(); }
+                }
+                @Override public void finish(long id, boolean home) {
+                    if (!home || endpoint.getCount() != 0)
+                        failure.set(new AssertionError("Transition finished before reaching HOME icon"));
+                    finished.countDown();
+                }
+                @Override public void launchTask(long id, int taskId) { failure.set(new AssertionError("Unexpected launch")); }
+            });
+            assertTrue(inherited.await(2, TimeUnit.SECONDS));
+            assertTrue(layoutRefreshed.await(2, TimeUnit.SECONDS));
+            assertTrue(endpoint.await(2, TimeUnit.SECONDS));
+            assertTrue(finished.await(1, TimeUnit.SECONDS));
+            if (failure.get() != null) throw new AssertionError(failure.get());
+            motion.ended(97);
+        } finally {
+            if (animator.get() != null) animator.get().destroy();
+            instrumentation.runOnMainSync(() -> {
+                RecentsAnimation.Companion.setHost(null);
+                ((FrameLayout) activity.getActivity().findViewById(android.R.id.content)).removeView(surface.get());
+            });
+            instrumentation.waitForIdleSync();
+        }
+    }
+
     @Test public void windowFramesContinueAndFinishWhileMainLooperIsBlocked() throws Exception {
         var instrumentation = InstrumentationRegistry.getInstrumentation();
         var surface = new AtomicReference<SurfaceView>();

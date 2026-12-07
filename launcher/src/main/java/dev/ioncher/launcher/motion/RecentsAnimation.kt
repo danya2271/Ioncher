@@ -32,7 +32,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         var environment: ((Float) -> Unit)? = null
         @Volatile var active = false
     }
-    private data class Task(val id: Int, val leash: SurfaceControl, val bounds: Rect, val icon: Rect?)
+    private data class Task(val id: Int, val leash: SurfaceControl, val bounds: Rect, val icon: Rect?, val inherited: GestureMotionState?)
     private data class Gesture(val progress: Float, val destination: Int, val velocity: Float, val horizontal: Float)
     private val main = Handler(Looper.getMainLooper())
     private val thread = HandlerThread("IoncherRecentsMotion").apply { start() }
@@ -51,12 +51,17 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
     private var frameRadii = FloatArray(0)
     private var settleAlphas = FloatArray(0)
     private var settleRadii = FloatArray(0)
+    private var previousSamples = emptyArray<DoubleArray>()
+    private var velocities = emptyArray<DoubleArray>()
+    private var sampleTime = 0L
+    private var closing = emptyList<GestureMotionState>()
     private var cards = emptyMap<Int, MotionRect>()
     private val geometry = mutableMapOf<Int, SurfaceTrack>()
     private val settleTargets = mutableMapOf<Int, MotionRect>()
     private var motion: FrameMotion? = null
     private var destination = Protocol.GESTURE_DRAG
     private var renderedProgress = 0f
+    private var dragProgress = 0f
     private var settlementProgress = 0f
     private var settleDepth = 0f
     private var panelProgress = 0f
@@ -85,19 +90,20 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
     private var inputDown = 0L
     private var inputTime = 0L
     private val uiLock = Any()
-    private var uiFrame: Pair<Long, Float>? = null
+    private data class UiFrame(val generation: Long, val panel: Float, val depth: Float)
+    private var uiFrame: UiFrame? = null
     private var uiQueued = false
     private fun publishPanel(value: Float) {
         synchronized(uiLock) {
-            uiFrame = generation to value
+            uiFrame = UiFrame(generation, value, renderedProgress)
             if (uiQueued) return
             uiQueued = true
         }
         main.post {
             val latest = synchronized(uiLock) { uiQueued = false; uiFrame.also { uiFrame = null } }
-            latest?.takeIf { it.first == uiGeneration.get() }?.let {
-                host?.progress(it.second)
-                environment?.invoke(it.second)
+            latest?.takeIf { it.generation == uiGeneration.get() }?.let {
+                host?.progress(it.panel)
+                environment?.invoke(it.depth)
             }
         }
     }
@@ -120,7 +126,8 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                     leash.release(); return@mapNotNull null
                 }
                 val icon = task.getParcelable("icon", Rect::class.java) ?: iconTarget?.invoke(task.getString("package").orEmpty())
-                Task(task.getInt("taskId"), leash, Rect(bounds), icon?.let(::Rect))
+                Task(task.getInt("taskId"), leash, Rect(bounds), icon?.let(::Rect),
+                    task.getDoubleArray("motion")?.let(::GestureMotionState))
             }
             if (ui == null || prepared.isEmpty()) {
                 prepared.forEach { it.leash.release() }
@@ -130,7 +137,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
             }
             ui.setOnGeometryChanged(null)
             ui.hide()
-            environment?.invoke(0f)
+            environment?.invoke(prepared.firstOrNull()?.inherited?.initial?.get(10)?.toFloat() ?: 0f)
             ui.show(input.toList(), { selected ->
                 animation.post {
                     if (generation == token && tasks.any { it.id == selected }) {
@@ -164,9 +171,15 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                 frameRadii = FloatArray(tasks.size)
                 settleAlphas = FloatArray(tasks.size)
                 settleRadii = FloatArray(tasks.size)
+                previousSamples = Array(tasks.size) { DoubleArray(7) }
+                velocities = Array(tasks.size) { i ->
+                    DoubleArray(7) { channel -> tasks[i].inherited?.initial?.get(channel * 2 + 1) ?: 0.0 }
+                }
+                sampleTime = 0L
+                closing = emptyList()
                 cards = initialCards
                 destination = Protocol.GESTURE_DRAG
-                renderedProgress = 0f; settlementProgress = 0f; panelProgress = 0f
+                renderedProgress = 0f; dragProgress = 0f; settlementProgress = 0f; panelProgress = 0f
                 settleDepth = 0f; panelStart = 0f
                 horizontal = 0f; selectedTask = null
                 tasks.forEach { geometry[it.id] = SurfaceTrack(it.bounds.motionRect()) }
@@ -184,7 +197,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                     cards = updated
                     if (destination == Protocol.GESTURE_DRAG) {
                         packGeometry(true)
-                        frame(renderedProgress)
+                        frame(dragProgress)
                     } else if (destination == Protocol.GESTURE_RECENTS) {
                         updated.forEach { (task, bounds) -> previous[task]?.let { before ->
                             geometry[task]?.offsetSettlement(bounds.left - before.left, bounds.top - before.top)
@@ -244,14 +257,28 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         val duration = if (target == Protocol.GESTURE_HOME) WindowMotionState.CLOSE_MILLIS else 360L
         val speed = ((if (target == Protocol.GESTURE_CANCEL) -velocity else velocity) * duration / 1000f / remaining)
             .coerceIn(0f, 3f)
+        if (target == Protocol.GESTURE_HOME) {
+            closing = tasks.mapIndexed { i, task ->
+                val b = frameBounds[i]
+                val snapshot = doubleArrayOf(b.left.toDouble(), 0.0, b.top.toDouble(), 0.0,
+                    b.right.toDouble(), 0.0, b.bottom.toDouble(), 0.0,
+                    frameAlphas[i].toDouble(), 0.0, settleDepth.toDouble(), 0.0,
+                    frameRadii[i].toDouble(), 0.0)
+                GestureMotionState(snapshot).also {
+                    it.beginClose(MotionRect(b.left, b.top, b.right, b.bottom), frameAlphas[i], settleDepth,
+                        frameRadii[i], velocities[i], settleTargets.getValue(task.id))
+                }
+            }
+        }
         // A stopped finger starts at rest; the previous ease-out injected velocity at release.
         motion?.start(duration) {
-            if (target == Protocol.GESTURE_HOME) MotionTiming.closeWindow(it) else MotionTiming.settle(it, speed)
+            if (target == Protocol.GESTURE_HOME) it else MotionTiming.settle(it, speed)
         }
     }
     private fun frame(raw: Float) {
         if (endpoint != null || session == null) return
         val p = raw.coerceIn(0f, 1f)
+        if (destination == Protocol.GESTURE_DRAG) dragProgress = p
         settlementProgress = p
         try {
             val selectedIndex = taskIds.indexOf(selectedTask ?: taskIds.firstOrNull() ?: -1)
@@ -260,21 +287,47 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                 horizontal, settleDepth, panelStart, frameOutput)
             renderedProgress = frameOutput[tasks.size * 6].coerceIn(0f, 1f)
             panelProgress = frameOutput[tasks.size * 6 + 1]
-            publishPanel(panelProgress)
+            val inheritedDepth = tasks.firstOrNull()?.inherited?.initial?.get(10)?.toFloat()
+            if (destination == Protocol.GESTURE_DRAG && inheritedDepth != null)
+                renderedProgress = inheritedDepth + (1f - inheritedDepth) * p
+            val now = System.nanoTime()
+            val dt = (now - sampleTime) / 1e9
             for (i in tasks.indices) {
                 val task = tasks[i]
                 if (!task.leash.isValid) { closeCurrent(true); return }
                 val track = geometry.getValue(task.id)
                 val o = i * 6
-                val left = frameOutput[o]; val top = frameOutput[o + 1]
-                val right = frameOutput[o + 2]; val bottom = frameOutput[o + 3]
-                track.record(left, top, right, bottom)
-                frameBounds[i].set(left, top, right, bottom)
-                frameAlphas[i] = if (destination == Protocol.GESTURE_DRAG) frameOutput[o + 4]
+                var bounds = MotionRect(frameOutput[o], frameOutput[o + 1], frameOutput[o + 2], frameOutput[o + 3])
+                var alpha = if (destination == Protocol.GESTURE_DRAG) frameOutput[o + 4]
                     else settleAlphas[i] + (frameOutput[o + 4] - settleAlphas[i]) * p
-                frameRadii[i] = if (destination == Protocol.GESTURE_DRAG) frameOutput[o + 5]
+                var radius = if (destination == Protocol.GESTURE_DRAG) frameOutput[o + 5]
                     else settleRadii[i] + (frameOutput[o + 5] - settleRadii[i]) * p
+                if (destination == Protocol.GESTURE_DRAG) task.inherited?.let {
+                    bounds = it.drag(task.bounds.motionRect(), bounds, p)
+                    alpha = it.initial[8].toFloat() + (alpha - it.initial[8].toFloat()) * p
+                    radius = it.initial[12].toFloat() + (radius - it.initial[12].toFloat()) * p
+                }
+                if (destination == Protocol.GESTURE_HOME && closing.size == tasks.size) {
+                    val sample = closing[i].close(p * WindowMotionState.CLOSE_MILLIS / 1000.0)
+                    bounds = MotionRect(sample[0].toFloat(), sample[3].toFloat(), sample[6].toFloat(), sample[9].toFloat())
+                    // Preserve the inherited visible alpha at the handoff; fade only near the icon.
+                    alpha = settleAlphas[i] * (1f - NativeMotion.reveal(MotionTiming.closeWindow(p), .65f, .97f))
+                    renderedProgress = sample[15].toFloat().coerceIn(0f, 1f)
+                    radius = sample[18].toFloat().coerceIn(0f, 4096f)
+                }
+                track.record(bounds)
+                frameBounds[i].set(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                frameAlphas[i] = alpha.coerceIn(0f, 1f)
+                frameRadii[i] = radius
+                val values = doubleArrayOf(bounds.left.toDouble(), bounds.top.toDouble(), bounds.right.toDouble(),
+                    bounds.bottom.toDouble(), frameAlphas[i].toDouble(), renderedProgress.toDouble(), radius.toDouble())
+                if (sampleTime != 0L && dt >= .001 && dt <= .1 &&
+                    !(destination == Protocol.GESTURE_DRAG && p == 0f && task.inherited != null)) for (channel in values.indices)
+                    velocities[i][channel] = ((values[channel] - previousSamples[i][channel]) / dt).coerceIn(-100000.0, 100000.0)
+                values.copyInto(previousSamples[i])
             }
+            sampleTime = now
+            publishPanel(panelProgress)
             val sessionId = id
             val token = generation
             val terminal = raw == 1f && (destination == Protocol.GESTURE_HOME || destination == Protocol.GESTURE_CANCEL)
@@ -353,6 +406,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         frameBounds = emptyArray(); frameAlphas = FloatArray(0); frameRadii = FloatArray(0)
         settleAlphas = FloatArray(0); settleRadii = FloatArray(0)
         geometry.clear(); settleTargets.clear(); cards = emptyMap()
+        previousSamples = emptyArray(); velocities = emptyArray(); closing = emptyList(); sampleTime = 0L
         main.post {
             if (token == uiGeneration.get()) {
                 inputDown = 0L

@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-07. Version 0.1.12-dev, protocol 9, versionCode 14.
+Updated: 2026-12-07. Version 0.1.13-dev, protocol 10, versionCode 15.
 Minimum SDK 34, target/compile SDK 37. Both APKs must be updated together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,7 @@ Minimum SDK 34, target/compile SDK 37. Both APKs must be updated together.
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.12 configured provider and motion
+## Current 0.1.13 configured provider and motion
 
 The KernelSU ZIP now includes a system Quickstep service package and mutable recents
 configuration overlay. Configured takeover needs only SystemUI scope; Launcher3 scope
@@ -56,6 +56,22 @@ A real WMShell harness connected, but its test SystemUI reported keyguard locked
 correctly refused ownership; this run does not validate production merged transitions.
 Physical input pacing, end-to-end merged surface behavior, OEM blur/live wallpapers and
 Android 15–17 runtime remain unverified. No iOS smoothness or Trebuchet parity is claimed.
+
+The launch-to-gesture handoff no longer deliberately presents the fullscreen launch
+endpoint. It retains Shell-applied geometry and estimates channel velocities before
+passing bounded numeric state to live recents. Adoption requires an exact surface match
+and the known `TransitionUtil.newTarget` signature. Missing/unknown contracts use the
+old platform endpoint/recovery path. Only the Android 14 x86_64 SystemUI contract and
+transaction path have been probed; actual LSPosed hook execution of this handoff, complete
+WMShell launch/gesture ownership, background continuity and physical frame pacing are
+unverified. Android 15–17 and OEM variants remain unverified. No replacement TransitionPlayer,
+system_server hook, SELinux modification or scheduler boost is included.
+
+Snapshot quality now uses cached high-resolution platform snapshots and card-sized
+immutable shared-memory bitmaps, bounded to 2048px per edge / 2,097,152 pixels. A 32 MiB
+LRU limits retained images and only three visible cards bind bitmaps. Missing/small Android
+snapshots remain missing/small. No new screenshot capture is requested. Protocol 10 rejects
+older companion APKs; update the complete ZIP and reboot injected processes together.
 
 The sections below record earlier behavior and limitations; current installation and
 motion differences above supersede their version-specific details.

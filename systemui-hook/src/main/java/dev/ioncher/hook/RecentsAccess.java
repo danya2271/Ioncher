@@ -19,6 +19,14 @@ final class RecentsAccess {
     private int recentsSource;
     private PendingRecentsCancel pendingCancel;
     private volatile boolean recoveryFailed;
+    private boolean poseReady;
+    private final java.util.Map<IBinder, GestureHandoff> handoffs = new java.util.concurrent.ConcurrentHashMap<>();
+    boolean poseReady() { return poseReady; }
+    void handoff(IBinder runner, GestureHandoff value) {
+        if (handoffs.size() >= 1) throw new IllegalStateException("Gesture handoff already pending");
+        handoffs.put(runner, value);
+    }
+    void clearHandoff(IBinder runner) { handoffs.remove(runner); }
 
     void install(HookRuntime hooks, ClassLoader loader) {
         try {
@@ -26,6 +34,26 @@ final class RecentsAccess {
             Class<?> handlerType = Class.forName("com.android.wm.shell.transition.Transitions$TransitionHandler", false, loader);
             Class<?> recentsType = Class.forName("com.android.wm.shell.recents.RecentsTransitionHandler", false, loader);
             runner = Class.forName("android.view.IRecentsAnimationRunner", false, loader);
+            try {
+                Class<?> change = Class.forName("android.window.TransitionInfo$Change", false, loader);
+                Class<?> info = Class.forName("android.window.TransitionInfo", false, loader);
+                Class<?> tx = android.view.SurfaceControl.Transaction.class;
+                Class<?> util = Class.forName("com.android.wm.shell.util.TransitionUtil", false, loader);
+                Method target = util.getMethod("newTarget", change, int.class, info, tx, android.util.ArrayMap.class);
+                hooks.afterSuccess(target, (receiver, args) -> {
+                    for (GestureHandoff value : java.util.List.copyOf(handoffs.values())) {
+                        try { value.target(args[0], (android.view.SurfaceControl.Transaction) args[3],
+                            (java.util.Map<?, ?>) args[4]); }
+                        catch (Exception error) {
+                            recoveryFailed = true;
+                            android.util.Log.w("IoncherHook", "Pose transfer unavailable; disabling gesture adapter", error);
+                        }
+                    }
+                });
+                poseReady = true;
+            } catch (ReflectiveOperationException unavailable) {
+                Log.w("IoncherHook", "No atomic gesture pose contract; stock handoff retained", unavailable);
+            }
             pendingCancel = new PendingRecentsCancel(recentsType,
                 Class.forName(recentsType.getName() + "$RecentsController", false, loader), runner);
             asInterface = Class.forName("android.view.IRecentsAnimationRunner$Stub", false, loader)

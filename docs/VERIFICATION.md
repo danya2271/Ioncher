@@ -1,5 +1,53 @@
 # Verification — 2026-12-07
 
+## 0.1.13-dev / protocol 10 / versionCode 15
+
+Final command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: local ignored `out/gesture-reversal-release-check.log`.
+
+* Host native CTest **5/5**, no SDK needed for the math core.
+* JVM: launcher **27**, bridge **29**, hook **5 legacy + 5 modern**; **66 total**, no failures.
+* Android 14 / API 34 x86_64 instrumentation: launcher **47/47**, hook **39/39**,
+  configured Quickstep provider **2/2**; **88 total**, no failures.
+* Tooling/installer **11/11**, Android build and lint passed. Existing lint warnings remain.
+* Both hook variants, ARM64/x86_64 libraries, launcher/provider/config APKs, test APKs
+  and bridge AAR built. Entry-point separation, APK signatures/alignment, KernelSU
+  payload checksums/modes and distribution hashes passed.
+* Output: `dist/Ioncher-0.1.13-dev-kernelsu.zip` (**4,885,650 bytes**).
+
+The new mid-launch HOME regression supplies an intermediate pose and velocity to the
+actual launcher recents animator on Android. Its first submitted frame retains bounds,
+alpha, depth and corners. A layout callback before finger motion must not interpret depth
+as gesture progress. HOME reaches the exact icon/depth endpoint and waits for a frame
+acknowledgement before finishing. JVM tests cover inherited pose across launch stages and
+60/90/120 Hz sampling, carried velocity, exact 340 ms closure and extreme pinching velocity
+without inverted dimensions. These are animation/session tests, not physical input QA.
+
+Another Android test retargets a window while its old endpoint acknowledgement is withheld.
+The next trajectory starts and a late acknowledgement cannot finish it. The group barrier
+runs 200 child retirements without releasing the playing root early. The high-resolution
+preview test parcels an immutable 900x1800 shared bitmap with less than 64 KiB of inline
+Parcel data and verifies pixel integrity/acceptance. Pager tests cover denser leftward
+stack overlap. All earlier launcher safety/gesture suites remain passing.
+
+A temporary platform-signed probe inside actual AOSP14 SystemUI validated the exact
+`Transitions.onMerged` / `ActiveTransition.mToken,mFinishT` and five-argument
+`TransitionUtil.newTarget` contracts. It copied a surface capability locally, exercised
+numeric pose copying, applied retained geometry and restored it through real
+SurfaceControl transactions. The probe passed before the final layout/progress and
+initial-frame refinements; the final source passed the full build above. The emulator
+was rebooted after SystemUI instrumentation. Probes/keys/APKs stay under ignored `out/`.
+
+Only `emulator-5580` was connected. No final build was installed on the physical NE2213.
+No complete production LSPosed launch -> interrupted gesture -> HOME surface trace was
+captured. Earlier real-WMShell harness attempts were keyguard-gated. End-to-end Shell
+ownership/hook callbacks, wallpaper/blur continuity, rapid real input, physical pacing,
+Android 15–17 and OEM runtime remain unverified. The retained-pose path has a checked
+contract gate and restores platform state on missing contracts or failure. It is not
+proof of iOS/Trebuchet parity or universal gesture support.
+
+The version-specific records below are historical.
+
 ## 0.1.12-dev / protocol 9 / versionCode 14
 
 Final command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

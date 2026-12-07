@@ -149,7 +149,7 @@ final class HistoryOverview {
             @Override public void requestThumbnail(long token, int task, ITaskThumbnail callback) {
                 client.authenticateLauncher();
                 if (token != id || callback == null || !valid(task) || !thumbnails.add(task)) return;
-                client.worker(() -> {
+                client.snapshot(() -> {
                     Bitmap image = null;
                     try {
                         if (!valid(task) || !catalogue.homeOnTop()) return;
@@ -157,7 +157,10 @@ final class HistoryOverview {
                         if (valid(task)) callback.thumbnail(id, task, image);
                     } catch (ReflectiveOperationException | android.os.RemoteException | RuntimeException error) {
                         Log.w("IoncherHook", "History thumbnail unavailable", error);
-                    } finally { if (image != null) image.recycle(); }
+                    } finally {
+                        thumbnails.remove(task);
+                        if (image != null) image.recycle();
+                    }
                 });
             }
         };

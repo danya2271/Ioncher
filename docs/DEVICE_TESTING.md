@@ -1,4 +1,4 @@
-# Current revision: 0.1.12-dev / protocol 9
+# Current revision: 0.1.13-dev / protocol 10
 
 Update the complete KernelSU ZIP and reboot to load matching launcher, hook and system
 provider payloads. Configured takeover requires SystemUI scope; the legacy relay without
@@ -19,6 +19,19 @@ opacity is not by itself proof of lower GPU cost.
 Test card snapping in both directions, touch takeover during entry/snap, cancellation,
 multitouch and upward HOME-history dismissal. The live app-origin panel and HOME history
 are still separate; full history and dismissal are not yet available in the live session.
+
+Interrupt an icon launch at roughly 25/60/120/240 ms with a HOME swipe. Check that
+the app never jumps to fullscreen before shrinking, follows the current finger from the
+inherited pose, and finishes in the actual icon. Repeat with cancelled input, pause into
+recents, layout refresh, rapid reopen and another app. Do not confuse the depth channel
+with finger progress. Record final completion once, input restoration and absence of
+Ioncher wrappers; also check wallpaper/blur/HOME continuity through the handoff. Reject
+unexpected target/surface identity instead of applying saved geometry to another window.
+Unknown `newTarget`/merge contracts must retain platform recovery and usable navigation.
+
+Check preview detail at full card size, leftward overlap, memory after browsing many
+tasks and a protected or absent snapshot. Only cached platform images are used; Binder
+must transfer immutable shared memory without multi-megabyte inline pixel payloads.
 
 The final motion revision was built and instrumented on Android 14 x86_64. The physical
 phone was not connected for final testing. Contract tests for 35–37 do not replace device

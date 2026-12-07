@@ -7,6 +7,7 @@ import android.os.Looper
 import dev.ioncher.bridge.IHistorySession
 import dev.ioncher.bridge.ITaskThumbnail
 import dev.ioncher.bridge.Protocol
+import dev.ioncher.bridge.ThumbnailSpec
 
 /** History is ordinary HOME UI, never a Shell transition parked behind a timeout. */
 class HistoryAnimation(private val authenticate: () -> Unit) {
@@ -95,11 +96,14 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
                 override fun thumbnail(sessionId: Long, taskId: Int, image: Bitmap?) {
                     authenticate()
                     require(sessionId == requestedId && taskId == task)
-                    require(image == null || (!image.isRecycled && image.width in 1..480 && image.height in 1..480 &&
-                        image.config == Bitmap.Config.ARGB_8888 && image.allocationByteCount <= 480 * 480 * 4))
+                    require(image == null || (!image.isRecycled && ThumbnailSpec.dimensions(image.width, image.height) &&
+                        image.config == Bitmap.Config.ARGB_8888 && !image.isMutable &&
+                        image.allocationByteCount <= ThumbnailSpec.MAX_BYTES))
                     main.post {
-                        if (token == current && id == sessionId && taskId in ids)
+                        if (token == current && id == sessionId && taskId in ids) {
+                            requested.remove(taskId)
                             (RecentsAnimation.host as? Host)?.thumbnail(taskId, image)
+                        }
                     }
                 }
             }

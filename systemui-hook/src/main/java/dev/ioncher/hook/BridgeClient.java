@@ -27,6 +27,7 @@ final class BridgeClient implements ServiceConnection {
     private final Context context;
     private final Handler main;
     private final Handler worker;
+    private Handler motionWorker, snapshotWorker;
     private final String adapter;
     private volatile IIoncherBridge remote;
     private volatile boolean enabled = true;
@@ -48,6 +49,7 @@ final class BridgeClient implements ServiceConnection {
     private IBinder.DeathRecipient death;
     private IQuickstepInput input;
     private volatile HomeTransitionController windows;
+    private volatile int launcherUid = -1;
     private volatile InteractiveRecents interactive;
     void interactive(InteractiveRecents controller) { interactive = controller; }
     private final WallpaperDepth wallpaperDepth;
@@ -115,7 +117,7 @@ final class BridgeClient implements ServiceConnection {
             context.registerReceiver(new BroadcastReceiver() {
                 @Override public void onReceive(Context ignored, Intent event) {
                     if (event.getData() != null && Protocol.LAUNCHER_PACKAGE.equals(
-                        event.getData().getSchemeSpecificPart())) { attempts = 0; bind(); }
+                        event.getData().getSchemeSpecificPart())) { launcherUid = -1; attempts = 0; bind(); }
                 }
             }, packages, Context.RECEIVER_EXPORTED);
             bind();
@@ -133,11 +135,12 @@ final class BridgeClient implements ServiceConnection {
                     retry();
                     return;
                 }
+                launcherUid = context.getPackageManager().getPackageUid(Protocol.LAUNCHER_PACKAGE, 0);
                 Intent intent = new Intent().setComponent(
                     new ComponentName(Protocol.LAUNCHER_PACKAGE, Protocol.SERVICE_CLASS));
                 bound = context.bindService(intent, this, Context.BIND_AUTO_CREATE);
                 if (!bound) retry();
-            } catch (RuntimeException e) {
+            } catch (PackageManager.NameNotFoundException | RuntimeException e) {
                 Log.w("IoncherHook", "Bridge unavailable; stock transitions retained", e);
                 retry();
             }
@@ -149,7 +152,14 @@ final class BridgeClient implements ServiceConnection {
     void authenticateLauncher() {
         int uid = android.os.Binder.getCallingUid();
         try {
-            if (uid != context.getPackageManager().getPackageUid(Protocol.LAUNCHER_PACKAGE, 0))
+            int expected = launcherUid;
+            if (expected < 0) {
+                if (context.getPackageManager().checkSignatures("dev.ioncher.hook", Protocol.LAUNCHER_PACKAGE) !=
+                    PackageManager.SIGNATURE_MATCH) throw new SecurityException("Companion signature mismatch");
+                expected = context.getPackageManager().getPackageUid(Protocol.LAUNCHER_PACKAGE, 0);
+                launcherUid = expected;
+            }
+            if (uid != expected)
                 throw new SecurityException("Launcher UID required");
         } catch (PackageManager.NameNotFoundException error) {
             throw new SecurityException("Launcher missing", error);
@@ -176,6 +186,25 @@ final class BridgeClient implements ServiceConnection {
         });
     }
     void worker(Runnable action) { worker.post(action); }
+    private synchronized Handler motionWorker() {
+        if (motionWorker == null) {
+            var thread = new android.os.HandlerThread("IoncherMotionIpc");
+            thread.start(); motionWorker = new Handler(thread.getLooper());
+        }
+        return motionWorker;
+    }
+    void motion(Runnable action) { motionWorker().post(action); }
+    synchronized void snapshot(Runnable action) {
+        if (snapshotWorker == null) {
+            var thread = new android.os.HandlerThread("IoncherSnapshots");
+            thread.start(); snapshotWorker = new Handler(thread.getLooper());
+        }
+        snapshotWorker.post(action);
+    }
+    void beforeGesture(boolean preserve, java.util.function.Consumer<GestureHandoff> ready) {
+        HomeTransitionController controller = windows;
+        if (controller == null) ready.accept(new GestureHandoff()); else controller.finishForGesture(preserve, ready);
+    }
     private void historyCall(RemoteHistory action) {
         worker.post(() -> {
             try {
@@ -194,7 +223,7 @@ final class BridgeClient implements ServiceConnection {
     void historyTaskRemoved(long id, int task) { historyCall(target -> target.historyTaskRemoved(id, task)); }
     void historyEnded(long id) { historyCall(target -> target.historyEnded(id)); }
     void recentsStarted(long id, android.os.Bundle[] tasks, dev.ioncher.bridge.IRecentsSession session) {
-        worker.post(() -> {
+        motion(() -> {
             try {
                 ILauncherAnimation target = animation;
                 if (target == null) { onDeath.run(); return; }
@@ -203,7 +232,7 @@ final class BridgeClient implements ServiceConnection {
         });
     }
     void recentsProgress(long id, float progress, int destination, float velocity, float horizontal) {
-        worker.post(() -> {
+        motion(() -> {
             try {
                 ILauncherAnimation target = animation;
                 if (target != null) target.gestureProgress(id, progress, destination, velocity, horizontal);
@@ -211,7 +240,7 @@ final class BridgeClient implements ServiceConnection {
         });
     }
     void recentsEnded(long id, boolean cancelled) {
-        worker.post(() -> {
+        motion(() -> {
             try {
                 ILauncherAnimation target = animation;
                 if (target != null) target.recentsEnded(id, cancelled);
@@ -219,7 +248,7 @@ final class BridgeClient implements ServiceConnection {
         });
     }
     void overviewInput(long id, int action, float x, float y, long downTime, long time) {
-        worker.post(() -> {
+        motion(() -> {
             try {
                 ILauncherAnimation target = animation;
                 if (target != null) target.overviewInput(id, action, x, y, downTime, time);
@@ -232,20 +261,20 @@ final class BridgeClient implements ServiceConnection {
         ILauncherAnimation target = animation;
         if (!canAnimate() || target == null) return false;
         // Parcel in the worker. SystemUI bounds compatible merged HOME transitions to eight.
-        return worker.post(() -> {
+        return motionWorker().post(() -> {
             try { if (alive.getAsBoolean()) target.animateWindow(id, leash, bounds, icon, app, taskId, opening, completion); }
             catch (RemoteException | RuntimeException error) { onDeath.run(); }
         });
     }
     void cancel(long id) {
         ILauncherAnimation target = animation;
-        if (target != null) worker.post(() -> {
+        if (target != null) motion(() -> {
             try { target.cancel(id); } catch (RemoteException | RuntimeException ignored) { /* Watchdog owns finish. */ }
         });
     }
     void retargetWindow(long id, boolean opening) {
         ILauncherAnimation target = animation;
-        if (target != null) worker.post(() -> {
+        if (target != null) motion(() -> {
             try { target.retargetWindow(id, opening); }
             catch (RemoteException | RuntimeException error) { onDeath.run(); }
         });
@@ -324,6 +353,7 @@ final class BridgeClient implements ServiceConnection {
     private void disconnect() {
         IIoncherBridge old = remote;
         remote = null;
+        launcherUid = -1;
         animationEnabled = false;
         recentsEnabled = false;
         recentsClientReady = false;

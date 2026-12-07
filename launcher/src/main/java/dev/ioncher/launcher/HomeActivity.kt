@@ -686,9 +686,12 @@ class HomeActivity : Activity() {
     }
     private fun animateEnvironment(depth: Float) {
         visualDepth = depth.coerceIn(0f, 1f)
-        desktop.scaleX = 1f - visualDepth * .12f
+        // Live recents already transforms HOME atomically with the app in SystemUI.
+        // Applying that depth a second time inside the View tree breaks the handoff.
+        val viewDepth = if (RecentsAnimation.active) 0f else visualDepth
+        desktop.scaleX = 1f - viewDepth * .12f
         desktop.scaleY = desktop.scaleX
-        if (!drawerOpen) desktop.alpha = 1f - visualDepth * .18f
+        if (!drawerOpen) desktop.alpha = 1f - viewDepth * .18f
         // SystemUI's compositor effect layer owns blur during app/recents transitions.
         // Blurring this workspace's large View tree again invalidates and rerasterizes it
         // on nearly every gesture frame, increasing UI/GPU work without adding depth.

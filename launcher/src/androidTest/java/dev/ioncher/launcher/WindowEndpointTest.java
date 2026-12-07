@@ -30,6 +30,56 @@ public class WindowEndpointTest {
             return SurfaceControl.CREATOR.createFromParcel(parcel);
         } finally { parcel.recycle(); }
     }
+    @Test public void rapidRetargetDuringEndpointCommitWaitNeverDropsTheNextAnimation() throws Exception {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var view = new AtomicReference<SurfaceView>();
+        var animator = new AtomicReference<HomeSurfaceAnimator>();
+        var endpoint = new AtomicReference<IFrameCommit>();
+        var endpointReached = new CountDownLatch(1);
+        var restarted = new CountDownLatch(1);
+        var completed = new CountDownLatch(1);
+        var reversed = new java.util.concurrent.atomic.AtomicBoolean();
+        var failure = new AtomicReference<Throwable>();
+        Rect source = new Rect(0, 0, 1080, 2400), icon = new Rect(60, 1900, 200, 2040);
+        instrumentation.runOnMainSync(() -> {
+            var surface = new SurfaceView(activity.getActivity()); view.set(surface);
+            ((FrameLayout) activity.getActivity().findViewById(android.R.id.content))
+                .addView(surface, new FrameLayout.LayoutParams(2, 2));
+        });
+        instrumentation.waitForIdleSync();
+        try {
+            var motion = new HomeSurfaceAnimator(() -> kotlin.Unit.INSTANCE); animator.set(motion);
+            motion.start(801, copy(view.get()), source, icon, "test.reversal", false,
+                new ITransitionFinish.Stub() {
+                    @Override public void frame(long id, RectF bounds, float alpha, float depth,
+                            float radius, IFrameCommit ack) {
+                        if (ack != null && !reversed.get()) {
+                            endpoint.set(ack); endpointReached.countDown();
+                            // Queue the retarget before the old commit timeout. The next sample
+                            // must leave the icon even while the old compositor ack is pending.
+                            reversed.set(true); motion.retarget(id, true);
+                        } else if (reversed.get()) {
+                            if (bounds.width() > icon.width() + 10) restarted.countDown();
+                            if (ack != null) try { ack.committed(id); }
+                            catch (android.os.RemoteException error) { failure.set(error); }
+                        }
+                    }
+                    @Override public void finish(long id) { completed.countDown(); }
+                }, 42);
+            assertTrue(endpointReached.await(2, TimeUnit.SECONDS));
+            assertTrue("Retarget was dropped while waiting for the previous endpoint commit",
+                restarted.await(1, TimeUnit.SECONDS));
+            // A delayed ack from the cancelled endpoint must not finish the new animation.
+            endpoint.get().committed(801);
+            assertEquals("Stale endpoint finished the reversed animation", 1, completed.getCount());
+            assertTrue(completed.await(2, TimeUnit.SECONDS));
+            if (failure.get() != null) throw new AssertionError(failure.get());
+        } finally {
+            if (animator.get() != null) animator.get().destroy();
+            instrumentation.runOnMainSync(() ->
+                ((FrameLayout) activity.getActivity().findViewById(android.R.id.content)).removeView(view.get()));
+        }
+    }
     @Test public void independentWindowsOverlapAndReversalBeginsAtLastPresentedPose() throws Exception {
         var instrumentation = InstrumentationRegistry.getInstrumentation();
         var surface = new AtomicReference<SurfaceView>();

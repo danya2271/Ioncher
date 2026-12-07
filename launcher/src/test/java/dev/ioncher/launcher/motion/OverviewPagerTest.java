@@ -27,6 +27,10 @@ public class OverviewPagerTest {
         assertTrue(pager.offset(1, 1080) < 0);
         assertTrue(pager.offset(-1, 1080) > 0);
         assertTrue(Math.abs(pager.offset(1, 1080)) < 1080 * .76f);
+        assertTrue("First neighbor must overlap at least half the centered card",
+            Math.abs(pager.offset(1, 1080)) < 1080 * .38f);
+        assertTrue(pager.offset(2, 1080) < pager.offset(1, 1080));
+        assertTrue(Math.abs(pager.offset(2, 1080) - pager.offset(1, 1080)) < 1080 * .1f);
         assertTrue(pager.scale(2) < pager.scale(1));
         assertTrue(pager.layer(0) > pager.layer(1));
         assertTrue(pager.offset(1.001f, 1080) < pager.offset(1, 1080));

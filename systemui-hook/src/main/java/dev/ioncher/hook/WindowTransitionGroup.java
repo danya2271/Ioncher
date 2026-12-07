@@ -26,6 +26,14 @@ final class WindowTransitionGroup<T> {
     boolean closed() { return closed; }
     List<T> members() { return List.copyOf(members); }
     void closeAdmission() { closed = true; }
+    boolean retire(T member) {
+        // The playing root must survive until Shell receives its one finish callback.
+        if (closed || released || members.isEmpty() || members.get(0).equals(member) || !done.contains(member))
+            return false;
+        members.remove(member); done.remove(member);
+        release.accept(member, TransitionLease.Reason.FINISHED);
+        return true;
+    }
     void abort(TransitionLease.Reason reason) {
         closed = true;
         for (T member : List.copyOf(members))

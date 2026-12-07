@@ -65,4 +65,24 @@ public class WindowTransitionGroupTest {
         assertEquals(List.of(2, 1), released);
         assertTrue(group.closed());
     }
+    @Test public void completedChildrenCanRetireDuringHundredsOfReversalsWithoutLosingRoot() {
+        var released = new ArrayList<Integer>();
+        var group = new WindowTransitionGroup<Integer>((id, reason) -> released.add(id),
+            (id, reason) -> fail("Unexpected cancellation"));
+        assertTrue(group.add(0)); assertTrue(group.add(1));
+        group.finish(0, Reason.FINISHED);
+        assertFalse(group.retire(0));
+        for (int id = 2; id <= 200; id++) {
+            assertTrue(group.add(id));
+            group.finish(id - 1, Reason.FINISHED);
+            assertTrue(group.retire(id - 1));
+            assertFalse(group.retire(id));
+            assertEquals(2, group.members().size());
+        }
+        assertFalse(group.closed());
+        group.finish(200, Reason.FINISHED);
+        assertEquals(201, released.size());
+        assertEquals(Integer.valueOf(0), released.get(200));
+        assertTrue(group.closed());
+    }
 }

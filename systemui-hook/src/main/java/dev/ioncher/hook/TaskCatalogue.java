@@ -12,6 +12,7 @@ import android.graphics.Rect;
 import android.hardware.HardwareBuffer;
 import android.os.Bundle;
 import dev.ioncher.bridge.Protocol;
+import dev.ioncher.bridge.ThumbnailSpec;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -92,7 +93,7 @@ final class TaskCatalogue {
     }
     boolean remove(int id) throws ReflectiveOperationException { return (Boolean) remove.invoke(service, id); }
     Bitmap thumbnail(int id) throws ReflectiveOperationException {
-        Object task = snapshotCanCapture ? snapshot.invoke(service, id, true, false) : snapshot.invoke(service, id, true);
+        Object task = snapshotCanCapture ? snapshot.invoke(service, id, false, false) : snapshot.invoke(service, id, false);
         if (task == null) return null;
         HardwareBuffer buffer = (HardwareBuffer) task.getClass().getMethod("getHardwareBuffer").invoke(task);
         if (buffer == null) return null;
@@ -106,18 +107,22 @@ final class TaskCatalogue {
             ColorSpace color = (ColorSpace) task.getClass().getMethod("getColorSpace").invoke(task);
             hardware = Bitmap.wrapHardwareBuffer(buffer, color);
             if (hardware == null) return null;
-            float ratio = Math.min(1f, 480f / Math.max(hardware.getWidth(), hardware.getHeight()));
-            int width = Math.max(1, Math.round(hardware.getWidth() * ratio));
-            int height = Math.max(1, Math.round(hardware.getHeight() * ratio));
-            // Canvas software cannot draw a HARDWARE bitmap. Copy before scaling and keep the
-            // Binder payload below 480*480*4 bytes even for square tasks.
+            Rect display = context.getSystemService(android.view.WindowManager.class).getMaximumWindowMetrics().getBounds();
+            double ratio = ThumbnailSpec.scale(hardware.getWidth(), hardware.getHeight(),
+                Math.max(1, Math.round(display.width() * .76f)), Math.max(1, Math.round(display.height() * .68f)));
+            int width = Math.max(1, (int) (hardware.getWidth() * ratio));
+            int height = Math.max(1, (int) (hardware.getHeight() * ratio));
+            // Software Canvas needs a software copy. Binder carries an immutable shared-memory
+            // bitmap rather than megabytes of inline pixels.
             Bitmap software = hardware.copy(Bitmap.Config.ARGB_8888, false);
             if (software == null) return null;
             try {
                 Bitmap output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                new Canvas(output).drawBitmap(software, null, new Rect(0, 0, width, height),
-                    new Paint(Paint.FILTER_BITMAP_FLAG));
-                return output;
+                try {
+                    new Canvas(output).drawBitmap(software, null, new Rect(0, 0, width, height),
+                        new Paint(Paint.FILTER_BITMAP_FLAG));
+                    return output.asShared();
+                } finally { output.recycle(); }
             } finally { software.recycle(); }
         } finally { if (hardware != null) hardware.recycle(); }
     }

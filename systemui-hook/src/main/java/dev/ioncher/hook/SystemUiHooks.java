@@ -108,6 +108,21 @@ final class SystemUiHooks {
                         m.getParameterTypes()[m.getParameterCount() - 2] == android.os.IBinder.class &&
                         m.getParameterTypes()[m.getParameterCount() - 1] == callbackType)
                     .findFirst().orElseThrow();
+                try {
+                    var lifecycle = new MergedTransitionAccess(Class.forName(
+                        "com.android.wm.shell.transition.Transitions", false, loader));
+                    runtime.before(lifecycle.merged, (receiver, args) -> {
+                        try { windows.mergedFinish(lifecycle.token(args[1]), lifecycle.finish(args[1])); }
+                        catch (ReflectiveOperationException | RuntimeException error) {
+                            windows.clientDied();
+                            Log.w("IoncherHook", "Merge lifecycle unavailable; draining owned windows", error);
+                        }
+                        return HookRuntime.Decision.PROCEED;
+                    });
+                    windows.mergeLifecycleReady();
+                } catch (ReflectiveOperationException unavailable) {
+                    Log.w("IoncherHook", "Unknown merge lifecycle; incoming merges retain Shell", unavailable);
+                }
                 // Default interface methods may be inherited or overridden by the actual handler.
                 for (Class<?> owner : starts.stream().map(Method::getDeclaringClass).distinct().toList()) {
                     Method ownConsumed = owner.getMethod(consumed.getName(), consumed.getParameterTypes());

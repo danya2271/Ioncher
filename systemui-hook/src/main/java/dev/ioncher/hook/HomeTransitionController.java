@@ -35,6 +35,7 @@ final class HomeTransitionController {
     private final ConcurrentHashMap<IBinder, Owned> active = new ConcurrentHashMap<>();
     private final AtomicLong ids = new AtomicLong();
     private volatile boolean lifecycleHooksReady;
+    private volatile boolean mergeLifecycleReady;
     private Map<String, Rect> targets = Map.of();
     private final Map<String, Rect> launchedTargets = new java.util.LinkedHashMap<>();
     private Ticket ticket;
@@ -45,12 +46,28 @@ final class HomeTransitionController {
                              List<Wallpaper> wallpapers, Rect homeBounds) {}
     private final class Group {
         final WindowTransitionGroup<Owned> barrier = new WindowTransitionGroup<>(
-            Owned::completeNow, (member, reason) -> member.lease.finish(reason));
+            this::release, (member, reason) -> member.lease.finish(reason));
+        final java.util.ArrayList<Runnable> drained = new java.util.ArrayList<>();
         Owned backdropOwner;
+        GestureHandoff handoff;
         List<Owned> members() { return barrier.members(); }
         void finish(Owned member, TransitionLease.Reason reason) {
             member.visualDone = true;
+            main.removeCallbacks(member.timeout);
             barrier.finish(member, reason);
+        }
+        void release(Owned member, TransitionLease.Reason reason) {
+            member.completeNow(reason);
+            if (active.values().stream().noneMatch(value -> value.group == this)) {
+                var callbacks = List.copyOf(drained); drained.clear();
+                for (Runnable callback : callbacks) callback.run();
+            }
+        }
+        void compact() {
+            for (Owned member : members())
+                if (member != backdropOwner && member.mergedChild &&
+                    member.visualDone && member.callbackDelivered && member.mergeConsumed)
+                    barrier.retire(member);
         }
     }
 
@@ -58,6 +75,14 @@ final class HomeTransitionController {
         this.context = context; this.main = main; this.client = client;
     }
     void ready() { lifecycleHooksReady = true; }
+    void mergeLifecycleReady() { mergeLifecycleReady = true; }
+    void mergedFinish(IBinder token, SurfaceControl.Transaction finish) {
+        Owned child = active.get(token);
+        if (child == null || !child.mergedChild) return;
+        if (finish == null) { child.group.barrier.abort(TransitionLease.Reason.CANCELLED); return; }
+        child.finishTransaction = finish;
+        child.mergeConsumed = true;
+    }
     private boolean selectedHome() {
         var home = context.getPackageManager().resolveActivity(
             new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0);
@@ -123,7 +148,7 @@ final class HomeTransitionController {
         final BackdropBlur blur;
         final Object callback;
         final Method finish;
-        final SurfaceControl.Transaction finishTransaction;
+        SurfaceControl.Transaction finishTransaction;
         final TransitionLease lease;
         final Runnable timeout;
         final Executor shell;
@@ -139,13 +164,16 @@ final class HomeTransitionController {
         boolean superseded;
         boolean leashTransferred;
         boolean mergedChild;
+        boolean mergeConsumed;
         boolean callbackDelivered;
+        boolean gestureHandoff;
         Group group;
         boolean restored;
         private record Frame(RectF bounds, float alpha, float depth, float radius, IFrameCommit committed) {}
         private Frame pendingFrame;
         private boolean frameQueued;
-        private Frame presented;
+        private Frame presented, previousPresented;
+        private long presentedTime, previousPresentedTime;
         Owned(IBinder token, long id, Candidate candidate, SurfaceControl wrapper,
               Method remove, Object callback, Method finish, SurfaceControl.Transaction finishTx,
               Executor shell, Executor frameExecutor) throws ReflectiveOperationException {
@@ -198,7 +226,10 @@ final class HomeTransitionController {
                         catch (android.os.RemoteException error) { lease.finish(TransitionLease.Reason.CLIENT_DIED); }
                     });
                     tx.apply();
-                    synchronized (this) { presented = frame; }
+                    synchronized (this) {
+                        previousPresented = presented; previousPresentedTime = presentedTime;
+                        presented = frame; presentedTime = System.nanoTime();
+                    }
                 } catch (ReflectiveOperationException | RuntimeException error) {
                     lease.finish(TransitionLease.Reason.CANCELLED);
                 }
@@ -256,9 +287,14 @@ final class HomeTransitionController {
             active.remove(token, this);
             main.removeCallbacks(timeout);
             client.cancel(id);
-            if (active.isEmpty()) client.depth(0f);
+            if (active.isEmpty() && (group.handoff == null || !group.handoff.hasMotion())) client.depth(0f);
             try {
                 if (!restored) restoreInto(consumed ? null : finishTransaction);
+                if (!mergedChild && group.handoff != null && !consumed) {
+                    var members = group.members();
+                    SurfaceControl.Transaction finalTx = members.get(members.size() - 1).finishTransaction;
+                    if (finalTx != null) group.handoff.applyFinal(finalTx);
+                }
             } catch (ReflectiveOperationException | RuntimeException error) {
                 Log.w("IoncherHook", "Surface restore failed; finishing transition", error);
             } finally {
@@ -320,7 +356,7 @@ final class HomeTransitionController {
             Executor deferredShell = command -> {
                 // Delay only inline callbacks during admission. Never route frame/commit work
                 // through SystemUI's ViewRoot looper.
-                client.worker(() -> shell.execute(command));
+                client.motion(() -> shell.execute(command));
             };
             owned = new Owned((IBinder) args[0], ids.incrementAndGet(), candidate, wrapper,
                 remove, callback, finish, finishTx, deferredShell, shell);
@@ -424,9 +460,15 @@ final class HomeTransitionController {
                 int x = (bounds.width() - w) / 2, y = (bounds.height() - h) / 2;
                 start.setScale(wrapper, scale, scale)
                     .setCrop(wrapper, new Rect(x, y, x + w, y + h))
-                    .setPosition(wrapper, icon.left - x * scale, icon.top - y * scale);
+                    .setPosition(wrapper, icon.left - x * scale, icon.top - y * scale)
+                    .setAlpha(wrapper, 0f);
                 owned.corners.invoke(start, wrapper, Math.min(w, h) * .22f);
             }
+            Owned.Frame initialFrame = new Owned.Frame(
+                new RectF(candidate.opening() ? candidate.icon() : candidate.bounds()),
+                candidate.opening() ? 0f : 1f, initialDepth,
+                candidate.opening() ? Math.min(candidate.icon().width(), candidate.icon().height()) * .22f : 0f,
+                null);
             if (parent != null) {
                 Owned prior = null;
                 for (Owned member : owned.group.members())
@@ -435,6 +477,8 @@ final class HomeTransitionController {
                     Owned.Frame pose;
                     synchronized (prior) { pose = prior.presented; }
                     if (pose != null) {
+                        initialFrame = new Owned.Frame(new RectF(pose.bounds()), pose.alpha(),
+                            pose.depth(), pose.radius(), null);
                         SurfaceFrames.apply(start, wrapper, candidate.bounds(), pose.bounds(),
                             pose.alpha(), pose.radius(), 0, 0, owned.corners);
                         if (owned.icon != null)
@@ -450,6 +494,10 @@ final class HomeTransitionController {
                 }
             }
             start.apply();
+            synchronized (owned) {
+                owned.presented = initialFrame;
+                owned.presentedTime = System.nanoTime();
+            }
             if (candidate.opening()) synchronized (this) {
                 launchedTargets.put(candidate.app(), new Rect(candidate.icon()));
                 while (launchedTargets.size() > 128)
@@ -476,9 +524,57 @@ final class HomeTransitionController {
         }
     }
     void clientDied() { for (Owned s : active.values()) s.lease.finish(TransitionLease.Reason.CLIENT_DIED); }
+    void finishForGesture(boolean preserve, java.util.function.Consumer<GestureHandoff> completed) {
+        Owned owner = active.values().stream().findFirst().orElse(null);
+        if (owner == null) { completed.accept(new GestureHandoff()); return; }
+        owner.frameExecutor.execute(() -> {
+            GestureHandoff handoff = new GestureHandoff();
+            if (active.values().stream().noneMatch(value -> value.group == owner.group)) {
+                completed.accept(handoff); return;
+            }
+            try {
+                for (Owned member : owner.group.members()) {
+                    synchronized (member) {
+                        if (!preserve || member.superseded || member.visualDone || member.presented == null) continue;
+                        Owned.Frame frame = member.presented, before = member.previousPresented;
+                        double[] pose = {frame.bounds().left, frame.bounds().top, frame.bounds().right,
+                            frame.bounds().bottom, frame.alpha(), frame.depth(), frame.radius()};
+                        double[] previous = before == null ? pose : new double[]{before.bounds().left,
+                            before.bounds().top, before.bounds().right, before.bounds().bottom,
+                            before.alpha(), before.depth(), before.radius()};
+                        double seconds = (member.presentedTime - member.previousPresentedTime) / 1e9;
+                        double[] motion = new double[14];
+                        for (int i = 0; i < 7; i++) {
+                            motion[i * 2] = pose[i];
+                            motion[i * 2 + 1] = before != null && seconds >= .001 && seconds <= .1 ?
+                                Math.max(-100000, Math.min(100000, (pose[i] - previous[i]) / seconds)) : 0;
+                        }
+                        handoff.add(member.candidate.taskId(), member.candidate.bounds(),
+                            member.appLeash, motion);
+                        member.gestureHandoff = true;
+                        member.superseded = true;
+                    }
+                }
+                Owned backdrop = owner.group.backdropOwner;
+                if (preserve && handoff.hasMotion() && backdrop != null)
+                    handoff.home(backdrop.candidate.home(), backdrop.candidate.homeBounds());
+            } catch (RuntimeException error) {
+                handoff.clear();
+                for (Owned member : owner.group.members()) member.gestureHandoff = false;
+                Log.w("IoncherHook", "Pose capture failed; restoring platform endpoint", error);
+            }
+            owner.group.handoff = handoff;
+            owner.group.drained.add(() -> completed.accept(handoff));
+            owner.group.barrier.abort(TransitionLease.Reason.FINISHED);
+        });
+    }
     boolean tryMerge(Object handler, Object[] args) {
         Owned parent = active.get((IBinder) args[args.length - 2]);
         if (parent == null) return false;
+        if (!mergeLifecycleReady) {
+            parent.group.barrier.abort(TransitionLease.Reason.CANCELLED); return false;
+        }
+        parent.group.compact();
         Owned queued = active.get((IBinder) args[0]);
         if (queued != null && queued.group == parent.group) return true;
         if (parent.group.barrier.closed() || parent.group.members().size() >= 8) {
@@ -498,7 +594,13 @@ final class HomeTransitionController {
     void consumed(IBinder token, boolean aborted, SurfaceControl.Transaction finish) {
         Owned s = active.get(token);
         if (s != null) {
-            if (s.mergedChild && !aborted) return;
+            if (s.mergedChild && !aborted) {
+                // Each merged transition has its own final transaction. Putting every reset
+                // into the playing root lets later Shell finals overwrite newer app geometry.
+                s.mergeConsumed = true;
+                if (finish != null) s.finishTransaction = finish;
+                return;
+            }
             s.group.barrier.closeAdmission();
             List<Owned> members = s.group.members();
             // An aborted merged child does not consume the playing root. That root

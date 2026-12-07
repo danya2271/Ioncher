@@ -9,7 +9,7 @@ object OverviewPager {
     fun stride(viewportWidth: Float) = (viewportWidth * .46f).coerceAtLeast(1f)
     fun offset(distance: Float, viewportWidth: Float): Float {
         val pages = abs(distance)
-        val spread = minOf(pages, 1f) * .46f + (pages - 1f).coerceIn(0f, 3f) * .14f
+        val spread = minOf(pages, 1f) * .30f + (pages - 1f).coerceIn(0f, 3f) * .085f
         return -kotlin.math.sign(distance) * spread * viewportWidth
     }
     fun scale(distance: Float) = 1f - minOf(abs(distance), 3f) * .055f

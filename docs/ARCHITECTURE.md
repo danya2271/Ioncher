@@ -1,6 +1,6 @@
 # Architecture and boundaries
 
-Current revision: 0.1.12-dev, protocol 9. Normal HOME does not depend on root.
+Current revision: 0.1.13-dev, protocol 10. Normal HOME does not depend on root.
 No system_server hook, TransitionPlayer replacement, SELinux-policy change,
 SurfaceFlinger patch or CPU/GPU scheduler modification is included.
 
@@ -56,10 +56,30 @@ Compatible merge requests enter a group of at most eight members. Child merges a
 acknowledged immediately so WMShell can accept subsequent requests; the playing root
 finishes only after all group members are visually complete. Normal merge consumption
 is distinguished from abortion. The barrier is idempotent and cancellation converges
-all members before cleanup. Unknown merges stop owned animations and return to Shell.
+all members before cleanup. Completed merged children can retire while the playing
+root remains; a checked `Transitions.onMerged` contract captures the child's actual finish
+transaction even when the child has no request handler. Unknown merge lifecycle disables
+owned merges. Visual completion removes that member's watchdog immediately. Unknown merges stop owned animations and return to Shell.
 A same-task replacement transfers the current pose; another task can continue closing
 while the newly launched task opens. Shared HOME/wallpaper/blur ownership transfers to
 the latest transition. This path needs real-device merge and compositor validation.
+
+When a gesture interrupts launch, the old owner stops accepting frames on Shell's
+executor. A bounded `GestureHandoff` copies each eligible task's latest applied pose and
+estimates velocity from the last two transaction samples. The final merged transaction
+appends that geometry after platform resets, then the old group finishes exactly once.
+No animation clock is fast-forwarded to fullscreen. The recents `newTarget` hook resets
+the original child transform and applies the inherited pose to Shell's disposable parent
+before its start transaction is applied. Target adoption additionally matches surface
+identity; capabilities remain process-local and are released after adoption or recovery.
+The launcher receives only bounded numeric motion channels alongside its normal targets.
+
+Recents carries inherited geometry into finger tracking and uses a separate finger-progress
+value on layout updates (depth is not finger travel). Native quadratic settlement carries
+incoming speed into HOME, with a lower bound on shrinking width/height to prevent inverted
+frames. The SystemUI HOME wrapper owns live-recents depth; the View tree does not apply
+that scale a second time. Missing pose contracts retain ordinary Shell endpoint recovery.
+This is not a guarantee of seamless behavior on every optimized/OEM Shell implementation.
 
 C++ computes analytic spring samples as triples of value/velocity/target. Retargeting
 preserves both value and speed. Closing uses a finite quadratic ease-out trajectory,
@@ -101,7 +121,12 @@ deadline remains a recovery path, not a guarantee of animation ownership.
 
 Live Shell recents currently exposes live targets with a 15-second watchdog. HOME history
 is a separate 32-task catalogue session with a two-minute bound, lazy sanitized thumbnails
-and task actions. Selection from HOME history still uses a platform task-open transition;
+and task actions. Snapshot retrieval requests the cached high-resolution image without
+capture, rejects protected/unbounded buffers, scales to visible card size and sends an
+immutable shared-memory bitmap (2048px edge / 2,097,152 pixel / 8 MiB limits). The UI
+holds a 32 MiB LRU and binds images only for the three visible cards. Motion IPC and
+snapshot loading use separate workers; per-frame identity checks compare the cached,
+previously authenticated package UID. Selection from HOME history still uses a platform task-open transition;
 there is no unified app-origin history yet. Horizontal quick switch uses a native decision
 and platform transition, not two simultaneously finger-controlled live tasks.
 

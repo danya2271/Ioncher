@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import dev.ioncher.bridge.IHistorySession;
 import dev.ioncher.bridge.ITaskThumbnail;
 import dev.ioncher.bridge.Protocol;
+import dev.ioncher.bridge.ThumbnailSpec;
 import dev.ioncher.launcher.motion.HistoryAnimation;
 import dev.ioncher.launcher.motion.RecentsAnimation;
 import java.util.ArrayList;
@@ -161,7 +162,7 @@ public class HistoryAnimationTest {
         });
         current.thumbnails.get(42).thumbnail(4, 42, null);
         sync(() -> assertEquals(1, host.thumbnails));
-        var oversized = Bitmap.createBitmap(481, 1, Bitmap.Config.ARGB_8888);
+        var oversized = Bitmap.createBitmap(ThumbnailSpec.MAX_EDGE + 1, 1, Bitmap.Config.ARGB_8888);
         try {
             assertThrows(IllegalArgumentException.class, () -> current.thumbnails.get(42).thumbnail(4, 42, oversized));
             assertThrows(IllegalArgumentException.class, () -> current.thumbnails.get(42).thumbnail(4, 43, null));
@@ -181,5 +182,30 @@ public class HistoryAnimationTest {
             assertFalse(HistoryAnimation.Companion.getActive());
             assertEquals(0, host.shown); assertEquals(1, commands.finishes);
         });
+    }
+    @Test public void highResolutionSnapshotUsesSharedMemoryAndIsAcceptedWithoutInlinePixelCopy() throws Exception {
+        var commands = new Commands();
+        sync(() -> motion.start(20, new Bundle[]{task(42)}, commands));
+        sync(() -> host.visible.invoke(List.of(42)));
+        var mutable = Bitmap.createBitmap(900, 1800, Bitmap.Config.ARGB_8888);
+        mutable.eraseColor(0xff5599cc);
+        Bitmap shared = mutable.asShared();
+        var parcel = android.os.Parcel.obtain();
+        Bitmap received = null;
+        try {
+            shared.writeToParcel(parcel, 0);
+            assertTrue("Pixels sent inline through Binder", parcel.dataSize() < 65536);
+            parcel.setDataPosition(0);
+            received = Bitmap.CREATOR.createFromParcel(parcel);
+            assertFalse(received.isMutable());
+            assertEquals(900, received.getWidth()); assertEquals(1800, received.getHeight());
+            assertEquals(0xff5599cc, received.getPixel(450, 900));
+            commands.thumbnails.get(42).thumbnail(20, 42, received);
+            sync(() -> assertEquals(1, host.thumbnails));
+            assertThrows(IllegalArgumentException.class, () -> commands.thumbnails.get(42).thumbnail(20, 42, mutable));
+        } finally {
+            if (received != null) received.recycle();
+            parcel.recycle(); shared.recycle(); mutable.recycle();
+        }
     }
 }
