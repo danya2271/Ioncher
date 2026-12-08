@@ -28,7 +28,7 @@ import java.util.concurrent.ConcurrentHashMap
 class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Host {
     private data class Card(val id: Int, val source: Rect, val column: FrameLayout,
                             val slot: FrameLayout, val title: TextView, val image: ImageView,
-                            val close: TextView?)
+                            val close: TextView?, val live: Boolean)
     private val slots = mutableListOf<Card>()
     private val labels = ConcurrentHashMap<String, CharSequence>()
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -138,14 +138,15 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
             }
             val image = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
             slot.addView(image, LayoutParams(-1, -1))
-            val close = dismiss?.let { TextView(context).apply {
+            val live = task.getBoolean("live", false)
+            val close = dismiss?.takeUnless { live }?.let { TextView(context).apply {
                 text = "×"; textSize = 28f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
                 contentDescription = "Закрыть: ${title.text}"; isFocusable = true
                 setOnClickListener { slots.firstOrNull { it.id == id }?.let(::animateDismiss) }
             } }
             column.addView(slot); column.addView(title); close?.let(column::addView)
             slots += Card(id, Rect(requireNotNull(task.getParcelable("bounds", Rect::class.java))),
-                column, slot, title, image, close)
+                column, slot, title, image, close, live)
             addView(column, 0)
         }
         position = 0f; visibility = VISIBLE; alpha = 0f
@@ -230,7 +231,7 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
     private fun chooseAxis(dx: Float, dy: Float): Int =
         if (kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.15f) 1
         else if (bottomGesture || touchCard == null) 3
-        else if (dismissAction != null) 2 else 0
+        else if (dismissAction != null && touchCard?.live != true) 2 else 0
     private fun settleTouch(cancelled: Boolean) {
         tracker?.computeCurrentVelocity(1000, 8000f)
         if (axis == 2) touchCard?.let { card ->

@@ -1,4 +1,41 @@
-# Verification — 2026-12-07
+# Verification — 2026-12-08
+
+## 0.1.17-dev / protocol 13 / versionCode 19
+
+Final source command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: local ignored `out/overview-repair/release-check.log`.
+
+* Native CTest **5/5**, independent of the Android SDK.
+* JVM: launcher **33**, bridge **31**, hook **12 legacy + 12 modern**; **88 total**,
+  no failures or errors.
+* Android 14 / API 34 x86_64 instrumentation: launcher **48/48**, hook **55/55**,
+  configured provider **2/2**; **105 total**, no failures.
+* Tooling/installer **11/11**; all APK/AAR builds, both hook flavors, lint, ARM64/x86_64
+  native libraries, matching signers, zip alignment, KernelSU payload and distribution
+  hashes passed. Existing lint/deprecation warnings remain.
+* Output: `dist/Ioncher-0.1.17-dev-kernelsu.zip` (**4,933,341 bytes**), all companion
+  APKs and `dist/SHA256SUMS`. Generated artifacts and diagnostics remain ignored.
+
+Added regressions verify directional scale/layer/offset continuity and newer-right card
+geometry, forwarded HOME taps during Shell-owned return and joined launches, app-origin
+catalogue selection of a task without a live leash, stale-catalogue rejection, and a
+same-session expanded-window handoff while the main looper is delayed. The latter
+asserts the old inventory is not finished before the new two-window handoff is installed.
+
+Five new production-motion instrumentation cases cover independent close/open frames,
+third-launch retargeting, A -> B -> A pose reuse and layer ordering, catching an opening
+window to close to its icon, missing/cancelled launch recovery, exactly-once endpoint
+acknowledgement, and holding a joined opening to transfer both current poses to overview.
+These tests run real motion/session UI classes with synthetic metadata/surface fixtures;
+they do not prove end-to-end LSPosed interception or actual WMShell merge/visibility/input
+ordering. The task catalogue API, custom horizontal resources, per-task artwork and HOME
+dispatch after NEW_TASK completion still need a production-device gesture run.
+
+ADB listed only `emulator-5580`. The physical NE2213 (`915f38df`) was disconnected;
+this build was **not installed or verified on the phone**. No new physical frame-time,
+unlock recovery, Android 15–17 or OEM result is claimed. Horizontal quick switch remains
+release-triggered; snapshot-only task selection still uses platform resume after Shell
+finish. See `docs/COMPATIBILITY.md` for remaining limitations and fallback boundaries.
 
 ## 0.1.16-dev / protocol 12 / versionCode 18
 

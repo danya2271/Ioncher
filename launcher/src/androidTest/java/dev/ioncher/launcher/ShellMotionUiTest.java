@@ -13,8 +13,11 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.rule.ActivityTestRule;
 import dev.ioncher.bridge.IFrameCommit;
 import dev.ioncher.bridge.IRecentsSession;
+import dev.ioncher.bridge.IHistorySession;
+import dev.ioncher.bridge.ITaskThumbnail;
 import dev.ioncher.bridge.Protocol;
 import dev.ioncher.launcher.motion.RecentsAnimation;
+import dev.ioncher.launcher.motion.HistoryAnimation;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -37,24 +40,36 @@ public class ShellMotionUiTest {
         var instrumentation=InstrumentationRegistry.getInstrumentation();
         var surface=new AtomicReference<SurfaceView>();
         var animator=new AtomicReference<RecentsAnimation>();
-        var shown=new AtomicInteger();var frames=new AtomicInteger();
+        var shown=new AtomicInteger();var frames=new AtomicInteger();var inputs=new AtomicInteger();var homes=new AtomicInteger();
+        var finishes=new AtomicInteger();var expandedFrame=new CountDownLatch(1);
         var firstLauncherFrame=new AtomicReference<RectF>();var firstFrame=new CountDownLatch(1);
         var mainBusy=new CountDownLatch(1);var releaseMain=new CountDownLatch(1);
-        var host=new RecentsAnimation.Host(){
+        var inventory=new AtomicReference<List<Bundle>>();
+        var selection=new AtomicReference<kotlin.jvm.functions.Function1<? super Integer,kotlin.Unit>>();
+        var historySelected=new AtomicInteger(-1);var requestedThumbnail=new AtomicInteger(-1);
+        var host=new HistoryAnimation.Host(){
             @Override public void show(List<Bundle> tasks,kotlin.jvm.functions.Function1<? super Integer,kotlin.Unit> choose,kotlin.jvm.functions.Function0<kotlin.Unit> home){shown.incrementAndGet();}
             @Override public Rect cardBounds(int id){return new Rect(130,280,950,1680);}
             @Override public void progress(float value){}
             @Override public void hide(){}
             @Override public void setOnGeometryChanged(kotlin.jvm.functions.Function0<kotlin.Unit> callback){}
-            @Override public void input(MotionEvent event){}
-            @Override public void returningHome(){}
+            @Override public void input(MotionEvent event){inputs.incrementAndGet();}
+            @Override public void returningHome(){homes.incrementAndGet();}
+            @Override public void showHistory(List<Bundle> tasks,kotlin.jvm.functions.Function1<? super Integer,kotlin.Unit> choose,
+                    kotlin.jvm.functions.Function1<? super Integer,kotlin.Unit> dismiss,kotlin.jvm.functions.Function0<kotlin.Unit> home,
+                    kotlin.jvm.functions.Function1<? super List<Integer>,kotlin.Unit> visible){
+                inventory.set(tasks);selection.set(choose);visible.invoke(List.of(43));
+            }
+            @Override public void thumbnail(int id,android.graphics.Bitmap image){}
+            @Override public void removeTask(int id){}
         };
         var commands=new IRecentsSession.Stub(){
             @Override public void frame(long id,int[] ids,RectF[] b,float[] a,float[] r,float d,int target,IFrameCommit commit){
                 frames.incrementAndGet();
+                if(ids.length==2) expandedFrame.countDown();
                 if(firstLauncherFrame.compareAndSet(null,new RectF(b[0])))firstFrame.countDown();
             }
-            @Override public void finish(long id,boolean home){}
+            @Override public void finish(long id,boolean home){finishes.incrementAndGet();}
             @Override public void launchTask(long id,int task){}
         };
         instrumentation.runOnMainSync(()->{
@@ -74,11 +89,69 @@ public class ShellMotionUiTest {
             instrumentation.waitForIdleSync();
             Thread.sleep(60);
             assertEquals("Launcher competed with Shell's surface writer",0,frames.get());
+            motion.progress(900,.4f,Protocol.GESTURE_HOME,2,0);
+            Thread.sleep(60);drainMotion(motion);instrumentation.waitForIdleSync();
+            assertTrue("Shell HOME state did not release overview interception",homes.get()>0);
+            long inputTime=android.os.SystemClock.uptimeMillis();
+            motion.overviewInput(900,MotionEvent.ACTION_DOWN,500,1000,inputTime,inputTime);
+            motion.overviewInput(900,MotionEvent.ACTION_UP,500,1000,inputTime,inputTime+40);
+            drainMotion(motion);instrumentation.waitForIdleSync();
+            assertEquals("Shell HOME state discarded next workspace tap",2,inputs.get());
+            int beforeInput=inputs.get();
+            motion.depth(900,.7f,true);drainMotion(motion);instrumentation.waitForIdleSync();
+            long joinedTime=android.os.SystemClock.uptimeMillis();
+            motion.overviewInput(900,MotionEvent.ACTION_DOWN,500,1000,joinedTime,joinedTime);
+            motion.overviewInput(900,MotionEvent.ACTION_UP,500,1000,joinedTime,joinedTime+40);
+            drainMotion(motion);instrumentation.waitForIdleSync();
+            assertEquals("Joined launch blocked another workspace tap",beforeInput+2,inputs.get());
+            Bundle liveMetadata=new Bundle();liveMetadata.putInt("taskId",42);liveMetadata.putString("package","test.app");
+            liveMetadata.putParcelable("bounds",new Rect(0,0,1080,1920));liveMetadata.putBoolean("live",true);
+            Bundle older=new Bundle(liveMetadata);older.putInt("taskId",43);older.remove("live");
+            var historyCommands=new IHistorySession.Stub(){
+                @Override public void finish(long id){}
+                @Override public void launchTask(long id,int task){historySelected.set(task);}
+                @Override public void dismissTask(long id,int task){}
+                @Override public void requestThumbnail(long id,int task,ITaskThumbnail callback){requestedThumbnail.set(task);}
+            };
+            motion.catalogue(900,new Bundle[]{liveMetadata,older},historyCommands);
+            instrumentation.waitForIdleSync();drainMotion(motion);instrumentation.waitForIdleSync();
+            assertEquals("App overview omitted older tasks",2,inventory.get().size());
+            assertTrue(inventory.get().stream().noneMatch(t->t.containsKey("leash")));
+            assertEquals(43,requestedThumbnail.get());
+            instrumentation.runOnMainSync(()->selection.get().invoke(43));drainMotion(motion);
+            assertEquals("Snapshot-only card was treated as a missing live window",43,historySelected.get());
+            inventory.set(null);
+            motion.catalogue(899,new Bundle[]{older},historyCommands);
+            instrumentation.waitForIdleSync();assertNull("Stale inventory replaced active overview",inventory.get());
             Bundle pose=new Bundle();pose.putInt("taskId",42);
             pose.putDoubleArray("motion",new double[]{250,-200,400,-300,830,200,1430,300,1,0,.4,0,24,0});
             motion.takeover(900,new Bundle[]{pose},.4f,Protocol.GESTURE_RECENTS,0,0);
             assertTrue("Shell did not hand geometry to overview",firstFrame.await(1,TimeUnit.SECONDS));
             assertEquals("First overview frame jumped from Shell pose",new RectF(250,400,830,1430),firstLauncherFrame.get());
+            var refreshBusy=new CountDownLatch(1);var refreshRelease=new CountDownLatch(1);
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(()->{
+                refreshBusy.countDown();try{refreshRelease.await(1,TimeUnit.SECONDS);}
+                catch(InterruptedException e){Thread.currentThread().interrupt();}
+            });
+            try{
+                assertTrue(refreshBusy.await(1,TimeUnit.SECONDS));
+                Bundle[] refresh=new Bundle[2];
+                for(int i=0;i<2;i++){
+                    Parcel copyParcel=Parcel.obtain();SurfaceControl refreshed;
+                    try{surface.get().getSurfaceControl().writeToParcel(copyParcel,0);copyParcel.setDataPosition(0);
+                        refreshed=SurfaceControl.CREATOR.createFromParcel(copyParcel);}finally{copyParcel.recycle();}
+                    refresh[i]=new Bundle(task);refresh[i].putInt("taskId",42+i);refresh[i].putParcelable("leash",refreshed);
+                }
+                Bundle extraPose=new Bundle(pose);extraPose.putInt("taskId",43);
+                int finishCount=finishes.get();
+                motion.start(900,refresh,commands);
+                motion.takeover(900,new Bundle[]{pose,extraPose},.4f,Protocol.GESTURE_RECENTS,0,0);
+                drainMotion(motion);
+                assertEquals("Early refresh finished old live inventory",finishCount,finishes.get());
+                refreshRelease.countDown();instrumentation.waitForIdleSync();drainMotion(motion);
+                assertTrue("Same-session refresh lost the expanded handoff",expandedFrame.await(1,TimeUnit.SECONDS));
+                assertEquals("Refresh finished its own Shell session",finishCount,finishes.get());
+            }finally{refreshRelease.countDown();}
             new android.os.Handler(android.os.Looper.getMainLooper()).post(()->{
                 mainBusy.countDown();try{releaseMain.await(1,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}
             });

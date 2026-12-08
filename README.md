@@ -1,13 +1,16 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.16-dev, protocol 12, versionCode 18**.
+adapter. Current development build: **0.1.17-dev, protocol 13, versionCode 19**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
-The 0.1.16 recovery fix stops dormant Trebuchet service records from blocking Quickstep
-reconnection. Live-service and InputDispatcher ownership checks remain mandatory.
-Physical recovery after lock/unlock still needs device verification.
+The 0.1.17 revision adds app-origin task history, a directional older-left/newer-right
+overview stack and bounded Shell-local open/close overlap, including repeated-task reuse.
+It also fixes forwarded HOME taps during Shell-owned returns. Quick switch requests a
+directional slide on release; fully finger-tracked horizontal switching remains incomplete.
+The 0.1.16 provider recovery checks are retained. Physical gestures, frame pacing and
+lock/unlock recovery still need device verification.
 
 ## Components
 
@@ -47,7 +50,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.16-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.17-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror

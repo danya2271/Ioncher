@@ -24,4 +24,8 @@ interface ILauncherAnimation {
     oneway void retargetWindow(long sessionId, boolean opening);
     oneway void recentsTakeover(long sessionId, in Bundle[] poses, float progress,
         int destination, float velocity, float horizontal);
+    // Metadata/sanitized snapshots are separate from the live transition capabilities.
+    oneway void recentsCatalogue(long sessionId, in Bundle[] tasks, in IHistorySession session);
+    oneway void recentsTaskRemoved(long sessionId, int taskId);
+    oneway void recentsDepth(long sessionId, float depth, boolean joinedWindows);
 }

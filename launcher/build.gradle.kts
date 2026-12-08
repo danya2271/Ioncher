@@ -9,8 +9,8 @@ android {
         applicationId = "dev.ioncher.launcher"
         minSdk = 34
         targetSdk = 37
-        versionCode = 18
-        versionName = "0.1.16-dev"
+        versionCode = 19
+        versionName = "0.1.17-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild {

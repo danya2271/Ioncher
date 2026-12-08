@@ -10,6 +10,9 @@ import android.view.Choreographer
 import android.view.SurfaceControl
 import dev.ioncher.bridge.IFrameCommit
 import dev.ioncher.bridge.IRecentsSession
+import dev.ioncher.bridge.IHistorySession
+import dev.ioncher.bridge.ITaskThumbnail
+import dev.ioncher.bridge.ThumbnailSpec
 import dev.ioncher.bridge.NativeMotion
 import dev.ioncher.bridge.Protocol
 import java.io.Closeable
@@ -41,8 +44,13 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
     private val uiGeneration = AtomicLong()
     @Volatile private var startingId = 0L
     private var shellDriven = false
+    private var joinedWindows = false
+    private var catalogueId = 0L // main looper only
+    private var catalogue = emptyList<Bundle>()
+    private val thumbnailsRequested = mutableSetOf<Int>()
     private var earlyTakeover: Takeover? = null
     private var generation = 0L
+    private val previewReady = mutableSetOf<Int>() // animation looper only
     private var id = 0L
     private var session: IRecentsSession? = null
     private var tasks = emptyList<Task>()
@@ -82,7 +90,14 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         val next = pendingGesture
         pendingGesture = null
         if (next != null && session != null && endpoint == null) {
-            if (destination == Protocol.GESTURE_DRAG) {
+            if (shellDriven) {
+                // Shell owns the surfaces, but input routing must observe the same state.
+                destination = next.destination
+                if (next.destination == Protocol.GESTURE_DRAG) {
+                    horizontal = next.horizontal
+                    frame(next.progress)
+                }
+            } else if (destination == Protocol.GESTURE_DRAG) {
                 horizontal = next.horizontal
                 frame(next.progress)
             }
@@ -125,6 +140,9 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                 return@post
             }
             inputDown = 0L
+            catalogueId = sessionId
+            catalogue = emptyList() // Never retain live surface handles as catalogue metadata.
+            thumbnailsRequested.clear()
             val ui = host
             val prepared = input.mapNotNull { task ->
                 val leash = task.getParcelable("leash", SurfaceControl::class.java) ?: return@mapNotNull null
@@ -165,11 +183,12 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                 }
                 val early = earlyGesture?.takeIf { it.first == sessionId }?.second
                 earlyGesture = null
-                closeCurrent(true)
+                closeCurrent(id != sessionId)
                 generation = token
                 id = sessionId
                 session = commands
                 shellDriven = input.all { it.getBoolean("shellMotion", false) }
+                joinedWindows = false
                 tasks = prepared
                 taskIds = IntArray(tasks.size) { tasks[it].id }
                 frameGeometry = FloatArray(tasks.size * 12)
@@ -184,6 +203,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                     DoubleArray(7) { channel -> tasks[i].inherited?.initial?.get(channel * 2 + 1) ?: 0.0 }
                 }
                 sampleTime = 0L
+                previewReady.clear()
                 closing = emptyList()
                 cards = initialCards
                 destination = Protocol.GESTURE_DRAG
@@ -221,10 +241,83 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
             }
         }
     }
+    fun catalogue(sessionId: Long, input: Array<Bundle>, commands: IHistorySession) {
+        main.post {
+            if (sessionId != startingId || sessionId != catalogueId) return@post
+            val ui = host as? HistoryAnimation.Host ?: return@post
+            val token = uiGeneration.get()
+            catalogue = input.toList()
+            ui.showHistory(catalogue, { selected ->
+                animation.post {
+                    if (generation != token || session == null || endpoint != null) return@post
+                    if (tasks.any { it.id == selected }) {
+                        selectedTask = selected
+                        settle(Protocol.GESTURE_CANCEL)
+                    } else runCatching { commands.launchTask(sessionId, selected) }
+                }
+            }, { task -> runCatching { commands.dismissTask(sessionId, task) } }, {
+                animation.post { if (generation == token) settle(Protocol.GESTURE_HOME) }
+            }, { visible ->
+                visible.take(3).filter { thumbnailsRequested.add(it) }.forEach { task ->
+                    val callback = object : ITaskThumbnail.Stub() {
+                        override fun thumbnail(id: Long, taskId: Int, image: android.graphics.Bitmap?) {
+                            authenticate()
+                            require(id == sessionId && taskId == task)
+                            require(image == null || (!image.isRecycled && !image.isMutable &&
+                                image.config == android.graphics.Bitmap.Config.ARGB_8888 &&
+                                ThumbnailSpec.dimensions(image.width, image.height) &&
+                                image.allocationByteCount <= ThumbnailSpec.MAX_BYTES))
+                            main.post {
+                                if (token == uiGeneration.get() && id == catalogueId)
+                                    ui.thumbnail(taskId, image)
+                            }
+                            if (image != null) animation.post {
+                                if (generation == token && id == this@RecentsAnimation.id) {
+                                    previewReady.add(taskId)
+                                    if (destination == Protocol.GESTURE_RECENTS) {
+                                        frame(settlementProgress)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    runCatching { commands.requestThumbnail(sessionId, task, callback) }
+                }
+            })
+            // Rebuilding metadata must not flash a fully transparent panel during a drag.
+            animation.post { if (generation == token) publishPanel(panelProgress) }
+            animation.post {
+                if (generation == token && destination == Protocol.GESTURE_HOME)
+                    main.post { if (token == uiGeneration.get()) ui.returningHome() }
+            }
+        }
+    }
+    fun removed(sessionId: Long, task: Int) {
+        main.post {
+            if (sessionId != catalogueId || sessionId != startingId) return@post
+            catalogue = catalogue.filter { it.getInt("taskId") != task }
+            (host as? HistoryAnimation.Host)?.removeTask(task)
+        }
+    }
+    fun depth(sessionId: Long, value: Float, joined: Boolean) {
+        animation.post {
+            if (sessionId != id || session == null || !shellDriven) return@post
+            renderedProgress = value
+            joinedWindows = joined
+            if (joined) {
+                panelProgress = 0f
+            } else if (destination == Protocol.GESTURE_HOME) panelProgress = value
+            publishPanel(panelProgress)
+            if (joined || destination == Protocol.GESTURE_HOME) {
+                val token = generation
+                main.post { if (token == uiGeneration.get()) host?.returningHome() }
+            }
+        }
+    }
     fun progress(sessionId: Long, value: Float, target: Int, velocity: Float, offsetX: Float) {
         animation.post {
             val next = Gesture(value.coerceIn(0f, 1f), target, velocity, offsetX)
-            if (sessionId != id || session == null) {
+            if (sessionId != id || session == null || generation != uiGeneration.get()) {
                 if (sessionId == startingId) earlyGesture = sessionId to next
                 return@post
             }
@@ -235,7 +328,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                  velocity: Float, offsetX: Float) {
         animation.post {
             val next = Takeover(sessionId, poses, Gesture(progress, target, velocity, offsetX))
-            if (sessionId == id && session != null) adopt(next)
+            if (sessionId == id && session != null && generation == uiGeneration.get()) adopt(next)
             else if (sessionId == startingId) earlyTakeover = next
         }
     }
@@ -268,6 +361,8 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
     private fun settle(target: Int, velocity: Float = 0f) {
         if (target == destination || endpoint != null || session == null || shellDriven) return
         motion?.close()
+        if (destination == Protocol.GESTURE_RECENTS && target != Protocol.GESTURE_RECENTS)
+            tasks.forEachIndexed { i, task -> if (task.id in previewReady) frameAlphas[i] = 1f }
         frameAlphas.copyInto(settleAlphas)
         frameRadii.copyInto(settleRadii)
         geometry.values.forEach { it.beginSettlement() }
@@ -318,7 +413,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         }
     }
     private fun frame(raw: Float) {
-        if (endpoint != null || session == null) return
+        if (endpoint != null || session == null || generation != uiGeneration.get()) return
         val p = raw.coerceIn(0f, 1f)
         if (destination == Protocol.GESTURE_DRAG) dragProgress = p
         settlementProgress = p
@@ -356,6 +451,10 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                     alpha = settleAlphas[i] * (1f - NativeMotion.reveal(MotionTiming.closeWindow(p), .65f, .97f))
                     renderedProgress = sample[15].toFloat().coerceIn(0f, 1f)
                     radius = sample[18].toFloat().coerceIn(0f, 4096f)
+                }
+                if (destination == Protocol.GESTURE_RECENTS && task.id in previewReady) {
+                    // Once settled, snapshot cards share one draw/hit order with older tasks.
+                    alpha *= 1f - MotionTiming.reveal(p, .72f, 1f)
                 }
                 track.record(bounds)
                 frameBounds[i].set(bounds.left, bounds.top, bounds.right, bounds.bottom)
@@ -421,6 +520,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
             main.post {
                 if (token == uiGeneration.get()) {
                     inputDown = 0L
+                    catalogueId = 0L; catalogue = emptyList(); thumbnailsRequested.clear()
                     host?.setOnGeometryChanged(null); host?.hide(); environment?.invoke(0f)
                     active = false
                 }
@@ -436,7 +536,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         val token = uiGeneration.get()
         animation.post {
             if (sessionId != id || session == null ||
-                (destination != Protocol.GESTURE_RECENTS && destination != Protocol.GESTURE_HOME)) return@post
+                (destination != Protocol.GESTURE_RECENTS && destination != Protocol.GESTURE_HOME && !joinedWindows)) return@post
             main.post uiInput@ {
                 if (token != uiGeneration.get()) return@uiInput
                 if (action == android.view.MotionEvent.ACTION_DOWN) {
@@ -456,6 +556,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         if (notify) runCatching { session?.finish(id, false) }
         session = null
         shellDriven = false
+        joinedWindows = false
         endpoint?.cancel(); endpoint = null
         animation.removeCallbacks(commitTimeout)
         pendingGesture = null; gestureQueued = false
@@ -467,9 +568,11 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         settleAlphas = FloatArray(0); settleRadii = FloatArray(0)
         geometry.clear(); settleTargets.clear(); cards = emptyMap()
         previousSamples = emptyArray(); velocities = emptyArray(); closing = emptyList(); sampleTime = 0L
+        previewReady.clear()
         main.post {
             if (token == uiGeneration.get()) {
                 inputDown = 0L
+                catalogueId = 0L; catalogue = emptyList(); thumbnailsRequested.clear()
                 host?.setOnGeometryChanged(null); host?.hide(); environment?.invoke(0f)
                 active = false
             }

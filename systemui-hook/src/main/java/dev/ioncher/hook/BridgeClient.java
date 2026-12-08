@@ -70,7 +70,7 @@ final class BridgeClient implements ServiceConnection {
             HomeTransitionController controller = windows;
             if (controller == null || !controller.prepareLaunch(component, user, icon, uptime)) return false;
             InteractiveRecents recents = interactive;
-            if (recents != null && !recents.finishForLaunch()) {
+            if (recents != null && !recents.prepareLaunch(component, icon, uptime)) {
                 controller.cancelLaunch(uptime); return false;
             }
             return true;
@@ -85,6 +85,8 @@ final class BridgeClient implements ServiceConnection {
             if (uptime < 1) throw new IllegalArgumentException("Invalid launch time");
             HomeTransitionController controller = windows;
             if (controller != null) controller.cancelLaunch(uptime);
+            InteractiveRecents recents = interactive;
+            if (recents != null) recents.cancelLaunch(uptime);
         }
         @Override public boolean resumeReturningApp(String component, android.os.UserHandle user, long uptime,
                                                     dev.ioncher.bridge.ILaunchClaim claim) {
@@ -250,6 +252,30 @@ final class BridgeClient implements ServiceConnection {
                 ILauncherAnimation target = animation;
                 if (target == null) { onDeath.run(); return; }
                 target.recentsStarted(id, tasks, session);
+            } catch (RemoteException | RuntimeException error) { onDeath.run(); }
+        });
+    }
+    void recentsCatalogue(long id, android.os.Bundle[] tasks, dev.ioncher.bridge.IHistorySession session) {
+        motion(() -> {
+            try {
+                ILauncherAnimation target = animation;
+                if (target != null) target.recentsCatalogue(id, tasks, session);
+            } catch (RemoteException | RuntimeException error) { onDeath.run(); }
+        });
+    }
+    void recentsTaskRemoved(long id, int task) {
+        motion(() -> {
+            try {
+                ILauncherAnimation target = animation;
+                if (target != null) target.recentsTaskRemoved(id, task);
+            } catch (RemoteException | RuntimeException error) { onDeath.run(); }
+        });
+    }
+    void recentsDepth(long id, float depth, boolean joinedWindows) {
+        motion(() -> {
+            try {
+                ILauncherAnimation target = animation;
+                if (target != null) target.recentsDepth(id, depth, joinedWindows);
             } catch (RemoteException | RuntimeException error) { onDeath.run(); }
         });
     }

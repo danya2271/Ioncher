@@ -111,6 +111,7 @@ class SystemUiBridgeService : Service() {
             try {
                 require(id > 0 && commands != null && tasks != null && tasks.size in 1..32)
                 require((clientCapabilities() and Protocol.CAP_INTERACTIVE_RECENTS) != 0)
+                require(tasks.map { it.getInt("taskId", -1) }.toSet().size == tasks.size)
                 require(tasks.all {
                     it.getDoubleArray("motion")?.let(dev.ioncher.bridge.MotionSnapshot::validate)
                     val bounds = it.getParcelable("bounds", android.graphics.Rect::class.java)
@@ -151,6 +152,29 @@ class SystemUiBridgeService : Service() {
             recents.takeover(id, poses, progress, destination, velocity, horizontal)
         }
         override fun recentsEnded(id: Long, cancelled: Boolean) { authenticate(); recents.ended(id) }
+        override fun recentsCatalogue(id: Long, tasks: Array<Bundle>?, commands: IHistorySession?) {
+            authenticate()
+            require(id > 0 && tasks != null && commands != null && tasks.size in 1..32)
+            require((clientCapabilities() and Protocol.CAP_RECENTS_CLIENT) != 0)
+            require(tasks.map { it.getInt("taskId", -1) }.toSet().size == tasks.size)
+            require(tasks.all {
+                val bounds = it.getParcelable("bounds", android.graphics.Rect::class.java)
+                it.getInt("taskId", -1) >= 0 && it.getString("package")?.length in 1..256 &&
+                    (it.getString("title")?.length ?: 0) <= 160 && bounds != null &&
+                    bounds.width() in 1..16384 && bounds.height() in 1..16384 &&
+                    bounds.left in -16384..16384 && bounds.top in -16384..16384 &&
+                    bounds.right in -16384..16384 && bounds.bottom in -16384..16384 &&
+                    it.keySet().all { key -> key in setOf("taskId", "package", "title", "bounds", "live") }
+            })
+            recents.catalogue(id, tasks, commands)
+        }
+        override fun recentsTaskRemoved(id: Long, task: Int) {
+            authenticate(); require(id > 0 && task >= 0); recents.removed(id, task)
+        }
+        override fun recentsDepth(id: Long, depth: Float, joinedWindows: Boolean) {
+            authenticate(); require(id > 0 && depth.isFinite() && depth in 0f..1f)
+            recents.depth(id, depth, joinedWindows)
+        }
     }
     private fun clientCapabilities(): Int {
         val enabled = getSharedPreferences("workspace", MODE_PRIVATE)

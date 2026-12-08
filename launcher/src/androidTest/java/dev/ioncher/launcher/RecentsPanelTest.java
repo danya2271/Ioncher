@@ -160,6 +160,10 @@ public class RecentsPanelTest {
                 Rect card = panel.cardBounds(41);
                 assertNotNull(card);
                 assertEquals(panel.getWidth() / 2f, card.exactCenterX(), 2f);
+                Rect newer = panel.cardBounds(40), older = panel.cardBounds(42);
+                assertTrue("Newer right card shrank behind selected card",newer.height()>card.height());
+                assertTrue("Older left card did not retreat",older.height()<card.height());
+                assertTrue("Newer card must be displaced to the right",newer.centerX()>card.centerX());
                 assertEquals("Swipe launched a card", 0, selected.get());
                 long now = SystemClock.uptimeMillis();
                 event(panel, now, now, 0, card.centerX(), card.centerY());

@@ -64,7 +64,7 @@ final class InteractiveRecents {
             Session current = active;
             boolean catching = current != null && current.shellOwnsMotion && !current.done.get() &&
                 current.localMotion != null && (current.destination == Protocol.GESTURE_HOME ||
-                    current.localMotion.reopening()) &&
+                    current.localMotion.reopening() || current.localMotion.openingTask()) &&
                 current.localMotion.canCatch() && current.lifetime == lifetime;
             if ((current != null && !catching) || !eligible(!catching)) return 0;
             Rect bounds = context.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
@@ -145,7 +145,8 @@ final class InteractiveRecents {
         main.post(() -> {
             Session session = active;
             if (session != null && session.id == id && session.published && !session.done.get() &&
-                (session.destination == Protocol.GESTURE_RECENTS || session.destination == Protocol.GESTURE_HOME))
+                (session.destination == Protocol.GESTURE_RECENTS || session.destination == Protocol.GESTURE_HOME ||
+                    session.joinedLaunch))
                 client.overviewInput(id, action, x, y, down, time);
         });
     }
@@ -185,7 +186,8 @@ final class InteractiveRecents {
     long overviewInputSession() {
         Session session = active;
         return session != null && !session.done.get() && session.published &&
-            (session.destination == Protocol.GESTURE_RECENTS || session.destination == Protocol.GESTURE_HOME)
+            (session.destination == Protocol.GESTURE_RECENTS || session.destination == Protocol.GESTURE_HOME ||
+                session.joinedLaunch)
             ? session.id : 0;
     }
     void showOverview(boolean toggle) {
@@ -231,6 +233,31 @@ final class InteractiveRecents {
         try { return drained.await(90, java.util.concurrent.TimeUnit.MILLISECONDS); }
         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return false; }
     }
+    boolean prepareLaunch(String component, Rect icon, long uptime) {
+        ComponentName name = ComponentName.unflattenFromString(component);
+        Session session = active;
+        if (session != null && name != null && session.published && session.shellOwnsMotion &&
+            !session.done.get() && eligible(false) &&
+            (session.destination == Protocol.GESTURE_HOME || session.joinedLaunch) &&
+            session.localMotion != null && session.localMotion.awaitLaunch(SystemClock.uptimeMillis())) {
+            session.launchJoin = new LaunchJoin(name, new Rect(icon), uptime);
+            return true;
+        }
+        return finishForLaunch();
+    }
+    void cancelLaunch(long uptime) {
+        Session session = active;
+        if (session == null) return;
+        ShellRecentsMotion motion = null;
+        synchronized (session) {
+            if (session.launchJoin != null && session.launchJoin.uptime() == uptime) {
+                session.launchJoin = null;
+                motion = session.localMotion;
+            }
+        }
+        if (motion != null) motion.cancelLaunch();
+    }
+    private record LaunchJoin(ComponentName component, Rect icon, long uptime) {}
     boolean resumeReturningApp(ComponentName component, long uptime, dev.ioncher.bridge.ILaunchClaim claim) {
         if (!eligible(false)) return false;
         Session session;
@@ -238,7 +265,7 @@ final class InteractiveRecents {
         synchronized (InteractiveRecents.this) {
             session = active;
             if (session == null || session.done.get() || !session.published || !session.shellOwnsMotion ||
-                session.taskIds.size() != 1 || session.destination != Protocol.GESTURE_HOME ||
+                (session.taskIds.size() != 1 && !session.joinedLaunch) || session.destination != Protocol.GESTURE_HOME ||
                 !session.taskComponents.contains(component)) return false;
             motion = session.localMotion;
             if (motion == null || !motion.requestReopen()) return false;
@@ -338,6 +365,9 @@ final class InteractiveRecents {
         }
         GestureHandoff handoff = new GestureHandoff();
         volatile ShellRecentsMotion localMotion;
+        volatile LaunchJoin launchJoin;
+        volatile boolean joinedLaunch;
+        int foregroundTask = -1;
         volatile boolean shellOwnsMotion;
         Method corners;
         Rect display;
@@ -353,6 +383,8 @@ final class InteractiveRecents {
         boolean inputQueued;
         final long admittedAt = SystemClock.uptimeMillis();
         boolean firstSurface;
+        private float lastDepth = Float.NaN;
+        private long depthSentAt;
         private record Owned(SurfaceControl app, SurfaceControl parent, SurfaceControl wrapper) {}
         private record Backdrop(Owned surface, Rect bounds) {}
         final List<Owned> surfaces = new ArrayList<>();
@@ -361,10 +393,110 @@ final class InteractiveRecents {
         SurfaceControl blurLayer;
         BackdropBlur blur;
         Owned homeSurface;
-        TransitionIcon returningIcon;
-        int iconTask = -1;
-        boolean iconRequested;
-        float iconSize;
+        private record Icon(TransitionIcon artwork, float size) {}
+        final Map<Integer, Icon> returningIcons = new java.util.HashMap<>(); // Shell only
+        final java.util.Set<Integer> iconRequests = new java.util.HashSet<>();
+        volatile TaskCatalogue catalogue;
+        volatile List<TaskCatalogue.Task> catalogueTasks;
+        volatile List<Bundle> liveMetadata = List.of();
+        volatile java.util.Set<Integer> catalogueIds = java.util.Set.of();
+        final AtomicBoolean cataloguePublished = new AtomicBoolean();
+        volatile boolean startPublished;
+        final AtomicBoolean catalogueMutation = new AtomicBoolean();
+        final java.util.Set<Integer> thumbnailRequests = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        boolean catalogueValid(int task) {
+            return active == this && !done.get() && published && catalogueIds.contains(task) && eligible(false);
+        }
+        final dev.ioncher.bridge.IHistorySession historyCommands = new dev.ioncher.bridge.IHistorySession.Stub() {
+            @Override public void finish(long token) {
+                client.authenticateLauncher();
+                if (token == id) main.post(() -> Session.this.finish(false));
+            }
+            @Override public void launchTask(long token, int task) {
+                client.authenticateLauncher();
+                if (token != id || !catalogueValid(task) || !catalogueMutation.compareAndSet(false, true)) return;
+                client.worker(() -> {
+                    try {
+                        if (!catalogueValid(task) || catalogue.load().stream().noneMatch(t -> t.id() == task)) return;
+                        main.post(() -> {
+                            if (!catalogueValid(task)) return;
+                            endReason = "catalogue-select";
+                            Session.this.finish(true, () -> client.worker(() -> {
+                                try {
+                                    if (eligible(false) && catalogue.load().stream().anyMatch(t -> t.id() == task))
+                                        catalogue.launch(task);
+                                } catch (ReflectiveOperationException | RuntimeException error) {
+                                    Log.w("IoncherHook", "Overview history resume failed", error);
+                                }
+                            }));
+                        });
+                    } catch (ReflectiveOperationException | RuntimeException error) {
+                        Log.w("IoncherHook", "Overview history selection refused", error);
+                    } finally { catalogueMutation.set(false); }
+                });
+            }
+            @Override public void dismissTask(long token, int task) {
+                client.authenticateLauncher();
+                if (token != id || !catalogueValid(task) || liveMetadata.stream().anyMatch(t -> t.getInt("taskId") == task) ||
+                    !catalogueMutation.compareAndSet(false, true)) return;
+                client.worker(() -> {
+                    try {
+                        if (catalogueValid(task) && catalogue.load().stream().anyMatch(t -> t.id() == task) && catalogue.remove(task)) {
+                            main.post(() -> {
+                                if (!catalogueValid(task)) return;
+                                var updated = new java.util.HashSet<>(catalogueIds); updated.remove(task);
+                                catalogueIds = java.util.Set.copyOf(updated);
+                                client.recentsTaskRemoved(id, task);
+                            });
+                        }
+                    } catch (ReflectiveOperationException | RuntimeException error) {
+                        Log.w("IoncherHook", "Overview history dismissal refused", error);
+                    } finally { catalogueMutation.set(false); }
+                });
+            }
+            @Override public void requestThumbnail(long token, int task, dev.ioncher.bridge.ITaskThumbnail callback) {
+                client.authenticateLauncher();
+                if (token != id || callback == null || !catalogueValid(task) || !thumbnailRequests.add(task)) return;
+                client.snapshot(() -> {
+                    android.graphics.Bitmap image = null;
+                    try {
+                        if (!catalogueValid(task)) return;
+                        if (catalogue.load().stream().anyMatch(t -> t.id() == task)) image = catalogue.thumbnail(task);
+                        if (catalogueValid(task)) callback.thumbnail(id, task, image);
+                    } catch (ReflectiveOperationException | android.os.RemoteException | RuntimeException error) {
+                        Log.w("IoncherHook", "Overview thumbnail unavailable", error);
+                    } finally {
+                        thumbnailRequests.remove(task);
+                        if (image != null) image.recycle();
+                    }
+                });
+            }
+        };
+        void loadCatalogue() {
+            client.worker(() -> {
+                try {
+                    TaskCatalogue source = new TaskCatalogue(context);
+                    List<TaskCatalogue.Task> loaded = source.load();
+                    if (done.get()) return;
+                    catalogue = source; catalogueTasks = loaded;
+                    main.post(this::publishCatalogue);
+                } catch (ReflectiveOperationException | RuntimeException error) {
+                    Log.w("IoncherHook", "Live overview history unavailable; live tasks retained", error);
+                }
+            });
+        }
+        void publishCatalogue() {
+            if (done.get() || !startPublished || catalogueTasks == null || !cataloguePublished.compareAndSet(false, true)) return;
+            List<Bundle> entries = new ArrayList<>(liveMetadata);
+            var ids = new java.util.HashSet<Integer>();
+            for (Bundle task : entries) ids.add(task.getInt("taskId"));
+            for (TaskCatalogue.Task task : catalogueTasks) {
+                if (entries.size() >= TaskCatalogue.LIMIT) break;
+                if (ids.add(task.id())) entries.add(task.bundle());
+            }
+            catalogueIds = java.util.Set.copyOf(ids);
+            client.recentsCatalogue(id, entries.toArray(Bundle[]::new), historyCommands);
+        }
         private record VisualFrame(int[] ids, android.graphics.RectF[] bounds, float[] alpha,
                                    float[] radius, float depth, int destination,
                                    dev.ioncher.bridge.IFrameCommit committed) {}
@@ -419,7 +551,7 @@ final class InteractiveRecents {
                 main.post(() -> {
                     if (!taskIds.contains(taskId) || done.get()) return;
                     endReason = "task-select";
-                    if (taskId == taskIds.get(0)) {
+                    if (taskId == (joinedLaunch ? foregroundTask : taskIds.get(0))) {
                         Session.this.finish(false);
                         return;
                     }
@@ -486,17 +618,18 @@ final class InteractiveRecents {
             if (done.get()) return;
             try {
                 float d = frame.depth();
+                long now = SystemClock.uptimeMillis();
+                if (!Float.isFinite(lastDepth) || Math.abs(lastDepth - d) >= .012f || now - depthSentAt >= 32) {
+                    lastDepth = d; depthSentAt = now; client.recentsDepth(id, d, joinedLaunch);
+                }
                 client.depth(wallpapers.isEmpty() ? d : 0f);
                 if (corners == null) corners = SurfaceControlMethods.transaction(
                     "setCornerRadius", SurfaceControl.class, float.class);
                 try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
                     if (homeSurface != null && homeSurface.wrapper().isValid()) {
-                        float scale = 1f - .12f * d;
-                        if (display == null) display = context.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
-                        tx.setScale(homeSurface.wrapper(), scale, scale)
-                            .setPosition(homeSurface.wrapper(), display.width() * (1f - scale) / 2,
-                                display.height() * (1f - scale) / 2)
-                            .setAlpha(homeSurface.wrapper(), 1f - .18f * d);
+                        // HOME also contains overview; keep its hit/visual geometry identical.
+                        tx.setScale(homeSurface.wrapper(), 1f, 1f)
+                            .setPosition(homeSurface.wrapper(), 0, 0).setAlpha(homeSurface.wrapper(), 1f);
                     }
                     for (int i = 0; i < frame.ids().length; i++) {
                         int index = taskIds.indexOf(frame.ids()[i]);
@@ -506,15 +639,15 @@ final class InteractiveRecents {
                         if (owned.wrapper().isValid()) SurfaceFrames.apply(tx, owned.wrapper(), source,
                             frame.bounds()[i], frame.alpha()[i], frame.radius()[i], source.left, source.top, corners);
                         if (owned.parent().isValid()) {
-                            float center = context.getResources().getDisplayMetrics().widthPixels / 2f;
-                            int rank = Math.round(Math.max(0, 100 - Math.abs(frame.bounds()[i].centerX() - center) / 10));
-                            if (frame.destination() == Protocol.GESTURE_CANCEL && frame.alpha()[i] == 1f) rank = 101;
+                            int rank = joinedLaunch && localMotion != null ? 132 + localMotion.layer(frame.ids()[i]) : 100 - index;
+                            if (!joinedLaunch && frame.destination() == Protocol.GESTURE_CANCEL && frame.alpha()[i] == 1f) rank = 101;
                             tx.setLayer(owned.parent(), 100 + rank);
                         }
-                        if (returningIcon != null && frame.ids()[i] == iconTask)
-                            returningIcon.frame(tx, frame.bounds()[i],
-                                frame.destination() == Protocol.GESTURE_HOME ? 1f - frame.alpha()[i] : 0f,
-                                source.left, source.top, iconSize);
+                        Icon icon = returningIcons.get(frame.ids()[i]);
+                        if (icon != null)
+                            icon.artwork().frame(tx, frame.bounds()[i],
+                                frame.destination() == Protocol.GESTURE_HOME || joinedLaunch ? 1f - frame.alpha()[i] : 0f,
+                                source.left, source.top, icon.size());
                     }
                     for (Backdrop backdrop : wallpapers) {
                         SurfaceControl wrapper = backdrop.surface().wrapper();
@@ -557,7 +690,8 @@ final class InteractiveRecents {
                                 shellCancelled.set(true);
                                 main.post(this::cancelled);
                                 break;
-                            case "onTasksAppeared": main.post(() -> finish(false)); break;
+                            case "onTasksAppeared":
+                                access.executor.execute(() -> appeared((Object[]) args[0])); break;
                             case "toString": return "IoncherRecentsRunner";
                             case "hashCode": return System.identityHashCode(object);
                             case "equals": return object == args[0];
@@ -570,6 +704,73 @@ final class InteractiveRecents {
                 runner.attachInterface((android.os.IInterface) proxy, descriptor);
                 return proxy;
         }
+        void appeared(Object[] targets) {
+            LaunchJoin pending = launchJoin;
+            try {
+                if (done.get() || !shellOwnsMotion || localMotion == null || pending == null ||
+                    targets == null || targets.length != 1 ||
+                    SystemClock.uptimeMillis() - pending.uptime() > 1000 || !eligible(false))
+                    throw new IllegalStateException("Unsolicited opening task");
+                Object target = targets[0];
+                ActivityManager.RunningTaskInfo info = (ActivityManager.RunningTaskInfo) field(target, "taskInfo");
+                Object window = field(target, "windowConfiguration");
+                int task = (Integer) field(target, "taskId");
+                if (info == null || info.baseActivity == null || (Integer) field(info, "userId") != 0 ||
+                    !pending.component().getPackageName().equals(info.baseActivity.getPackageName()) ||
+                    (Integer) window.getClass().getMethod("getWindowingMode").invoke(window) != 1 ||
+                    (Integer) window.getClass().getMethod("getActivityType").invoke(window) != 1)
+                    throw new IllegalStateException("Opening task identity mismatch");
+                SurfaceControl parent = (SurfaceControl) field(target, "leash");
+                SurfaceControl original = originalLeash((Map<?, ?>) privateField(controller, "mLeashMap"), parent);
+                Rect source = (Rect) field(target, "screenSpaceBounds");
+                Rect display = context.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
+                if (task < 0 || (Integer) field(info, "displayId") != 0 ||
+                    original == null || !original.isValid() || sameSurface(original, parent) || source.isEmpty() ||
+                    source.width() > 16384 || source.height() > 16384 || !display.contains(source))
+                    throw new IllegalStateException("Opening task surface unavailable");
+                Bundle input = new Bundle();
+                input.putInt("taskId", task); input.putParcelable("bounds", new Rect(source));
+                input.putParcelable("icon", pending.icon());
+                int existing = taskIds.indexOf(task);
+                Owned owned;
+                if (existing >= 0) {
+                    owned = surfaces.get(existing);
+                    if (!sameSurface(owned.app(), original) || !sameSurface(owned.parent(), parent) ||
+                        !source.equals(taskBounds.get(existing)))
+                        throw new IllegalStateException("Reused task surface changed");
+                } else {
+                    owned = wrap(original, parent, "Ioncher joined launch");
+                    surfaces.add(owned); taskBounds.add(new Rect(source)); taskIds.add(task);
+                }
+                if (!localMotion.join(input, System.nanoTime())) throw new IllegalStateException("Opening motion expired");
+                if (existing < 0) {
+                    Bundle metadata = new Bundle();
+                    metadata.putInt("taskId", task); metadata.putString("package", info.baseActivity.getPackageName());
+                    metadata.putParcelable("bounds", new Rect(source)); metadata.putBoolean("live", true);
+                    var updated = new ArrayList<>(liveMetadata); updated.add(metadata); liveMetadata = List.copyOf(updated);
+                }
+                if (iconRequests.add(task)) prepareIcon(info.baseActivity.getPackageName(), parent, task,
+                    Math.min(pending.icon().width(), pending.icon().height()));
+                joinedLaunch = true; launchJoin = null; foregroundTask = task;
+                var orderedMetadata = new ArrayList<>(liveMetadata);
+                orderedMetadata.sort(java.util.Comparator.comparingInt(t -> t.getInt("taskId") == task ? 0 : 1));
+                liveMetadata = List.copyOf(orderedMetadata);
+                taskComponents.clear(); taskComponents.add(info.baseActivity);
+                if (info.topActivity != null) taskComponents.add(info.topActivity);
+                destination = Protocol.GESTURE_CANCEL;
+                lastDepth = Float.NaN;
+                try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
+                    tx.setVisibility(parent, true).setScale(parent, 1f, 1f)
+                        .setPosition(parent, source.left, source.top).setAlpha(parent, 1f);
+                    if (existing < 0) tx.setAlpha(owned.wrapper(), 0f);
+                    tx.apply();
+                }
+                Log.i("IoncherHook", "Opening task joined live HOME return");
+            } catch (Exception error) {
+                Log.w("IoncherHook", "Opening task join rejected; Shell finishes the switch", error);
+                finish(false);
+            }
+        }
         PendingIntent homeIntent() {
             Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .setComponent(new ComponentName(Protocol.LAUNCHER_PACKAGE, "dev.ioncher.launcher.HomeActivity"))
@@ -578,6 +779,7 @@ final class InteractiveRecents {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         }
         void start() {
+            loadCatalogue();
             Log.i("IoncherHook", "Requesting interactive Shell recents transition");
             client.beforeGesture(access.poseReady(), inherited -> {
                 handoff = inherited;
@@ -660,14 +862,12 @@ final class InteractiveRecents {
                                     context.getResources().getDisplayMetrics().density);
                                 blur.apply(tx, blurLayer, handoff.depth());
                             }
-                            float d = handoff.depth(), scale = 1f - .12f * d;
                             Rect bounds = (Rect) field(app, "screenSpaceBounds");
                             tx.setScale(leash, 1f, 1f).setPosition(leash, bounds.left, bounds.top)
                                 .setAlpha(leash, 1f).setVisibility(leash, true);
-                            tx.setScale(homeSurface.wrapper(), scale, scale)
-                                .setPosition(homeSurface.wrapper(), bounds.width() * (1f - scale) / 2,
-                                    bounds.height() * (1f - scale) / 2)
-                                .setAlpha(homeSurface.wrapper(), 1f - .18f * d).apply();
+                            tx.setScale(homeSurface.wrapper(), 1f, 1f)
+                                .setPosition(homeSurface.wrapper(), 0, 0)
+                                .setAlpha(homeSurface.wrapper(), 1f).apply();
                         }
                         continue;
                     }
@@ -708,11 +908,9 @@ final class InteractiveRecents {
                     Rect icon = client.iconTarget(info.baseActivity.getPackageName());
                     if (icon != null) {
                         task.putParcelable("icon", icon);
-                        if (!iconRequested) {
-                            iconRequested = true;
-                            iconSize = Math.min(icon.width(), icon.height());
-                            prepareIcon(info.baseActivity.getPackageName(), leash, task.getInt("taskId"));
-                        }
+                        if (iconRequests.add(task.getInt("taskId")))
+                            prepareIcon(info.baseActivity.getPackageName(), leash, task.getInt("taskId"),
+                                Math.min(icon.width(), icon.height()));
                     }
                     task.putParcelable("bounds", new Rect(bounds));
                     if (inherited != null) task.putDoubleArray("motion", inherited);
@@ -736,6 +934,7 @@ final class InteractiveRecents {
                         localFrame(ids, bounds, alpha, radius, depth, destination, commit);
                     }
                     @Override public void takeover(Bundle[] poses, float value, int target, float speed, float offset) {
+                        if (joinedLaunch) publishJoinedTargets(poses);
                         synchronized (Session.this) { shellOwnsMotion = false; }
                         client.recentsTakeover(id, poses, value, target, speed, offset);
                     }
@@ -747,10 +946,20 @@ final class InteractiveRecents {
                     @Override public void failed() { main.post(() -> finish(false)); }
                 });
                 for (Bundle task : tasks) task.putBoolean("shellMotion", true);
+                liveMetadata = tasks.stream().map(task -> {
+                    Bundle metadata = new Bundle();
+                    metadata.putInt("taskId", task.getInt("taskId"));
+                    metadata.putString("package", task.getString("package"));
+                    metadata.putParcelable("bounds", new Rect(task.getParcelable("bounds", Rect.class)));
+                    metadata.putBoolean("live", true);
+                    return metadata;
+                }).toList();
                 published = true;
                 main.removeCallbacks(timeout);
                 main.postDelayed(timeout, 15000);
                 client.recentsStarted(id, tasks.toArray(new Bundle[0]), commands);
+                startPublished = true;
+                main.post(this::publishCatalogue);
                 // Start geometry immediately; never wait for HOME's ViewRoot or its Binder reply.
                 synchronized (this) {
                     progress = pendingProgress; velocity = pendingVelocity; horizontal = pendingHorizontal;
@@ -763,7 +972,23 @@ final class InteractiveRecents {
                 finish(false);
             }
         }
-        void prepareIcon(String app, SurfaceControl parent, int task) {
+        void publishJoinedTargets(Bundle[] poses) {
+            List<Bundle> targets = new ArrayList<>();
+            for (Bundle metadata : liveMetadata) {
+                int task = metadata.getInt("taskId"), index = taskIds.indexOf(task);
+                Bundle target = new Bundle(metadata);
+                target.putParcelable("leash", surfaces.get(index).wrapper());
+                target.putParcelable("icon", client.iconTarget(metadata.getString("package")));
+                target.putBoolean("shellMotion", true);
+                for (Bundle pose : poses) if (pose.getInt("taskId") == task)
+                    target.putDoubleArray("motion", pose.getDoubleArray("motion"));
+                if (task == foregroundTask) targets.add(0, target); else targets.add(target);
+            }
+            client.recentsStarted(id, targets.toArray(Bundle[]::new), commands);
+            cataloguePublished.set(false);
+            main.post(this::publishCatalogue);
+        }
+        void prepareIcon(String app, SurfaceControl parent, int task, float size) {
             android.os.Parcel parcel = android.os.Parcel.obtain();
             SurfaceControl copy;
             try {
@@ -786,7 +1011,7 @@ final class InteractiveRecents {
                     } else {
                         try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
                             tx.setLayer(artwork.layer, 1).setAlpha(artwork.layer, 0f).apply();
-                            returningIcon = artwork; iconTask = task;
+                            returningIcons.put(task, new Icon(artwork, size));
                         } catch (RuntimeException error) { artwork.layer.release(); }
                     }
                 });
@@ -827,6 +1052,10 @@ final class InteractiveRecents {
         void progress(float value) {
             progress = Math.max(0, Math.min(1, value));
             if (published && !done.get()) {
+                if (destination == Protocol.GESTURE_RECENTS) {
+                    main.removeCallbacks(timeout);
+                    main.postDelayed(timeout, 120000);
+                }
                 if ((destination == Protocol.GESTURE_RECENTS || destination == Protocol.GESTURE_HOME) && !focusRequested) {
                     focusRequested = true;
                     access.executor.execute(() -> {
@@ -882,7 +1111,22 @@ final class InteractiveRecents {
                 // launches behind that queue entry so they cannot race transition completion.
                 access.executor.execute(() -> main.post(() -> {
                     cleanup(!home || shellCancelled.get());
-                    if (!shellCancelled.get()) after.run();
+                    if (!shellCancelled.get()) {
+                        // NEW_TASK recents can leave an opening task on top even for toHome.
+                        // Use an ordinary HOME launch after Shell cleanup; never mutate its
+                        // private task lists or finish callback transaction behind its back.
+                        if (home && joinedLaunch) client.worker(() -> {
+                            try {
+                                if (eligible(false)) context.startActivity(new Intent(Intent.ACTION_MAIN)
+                                    .addCategory(Intent.CATEGORY_HOME)
+                                    .setComponent(new ComponentName(Protocol.LAUNCHER_PACKAGE,
+                                        "dev.ioncher.launcher.HomeActivity"))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                        android.app.ActivityOptions.makeCustomAnimation(context, 0, 0).toBundle());
+                            } catch (RuntimeException error) { Log.w("IoncherHook", "Joined HOME resume failed", error); }
+                        });
+                        after.run();
+                    }
                 }));
             });
         }
@@ -912,19 +1156,22 @@ final class InteractiveRecents {
                         tx.reparent(owned.app(), owned.parent());
                     // Hide only Shell's disposable leash before unwrapping a closed app. Setting
                     // alpha on the original app would persist after Shell's cleanup/task resume.
-                    if (toHome && surfaces.contains(owned) && owned.parent().isValid())
+                    if ((toHome || (joinedLaunch && surfaces.contains(owned) &&
+                        taskIds.get(surfaces.indexOf(owned)) != foregroundTask)) &&
+                        surfaces.contains(owned) && owned.parent().isValid())
                         tx.setAlpha(owned.parent(), 0f);
                     if (owned.wrapper().isValid()) remove.invoke(tx, owned.wrapper());
                 }
                 if (blurLayer != null && blurLayer.isValid()) remove.invoke(tx, blurLayer);
-                if (returningIcon != null) returningIcon.remove(tx);
+                for (Icon icon : returningIcons.values()) icon.artwork().remove(tx);
                 tx.apply();
             } catch (ReflectiveOperationException | RuntimeException error) {
                 Log.w("IoncherHook", "Recents layer restore failed", error);
             } finally {
                 for (Owned owned : all) owned.wrapper().release();
                 if (blurLayer != null) { blurLayer.release(); blurLayer = null; }
-                if (returningIcon != null) { returningIcon.layer.release(); returningIcon = null; }
+                for (Icon icon : returningIcons.values()) icon.artwork().layer.release();
+                returningIcons.clear();
                 homeSurface = null;
                 surfaces.clear();
                 taskBounds.clear();

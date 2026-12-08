@@ -85,7 +85,7 @@ final class HistoryOverview {
                 int foreground = catalogue.foregroundTask();
                 int selected = switchOrder.select(recent.stream().map(TaskCatalogue.Task::id).toList(),
                     foreground, direction, SystemClock.uptimeMillis());
-                if (selected >= 0 && allowed.getAsBoolean() && catalogue.foregroundTask() == foreground && catalogue.launch(selected))
+                if (selected >= 0 && allowed.getAsBoolean() && catalogue.foregroundTask() == foreground && catalogue.switchTask(selected, direction))
                     switchOrder.launched(selected, SystemClock.uptimeMillis());
             } catch (ReflectiveOperationException | RuntimeException error) {
                 Log.w("IoncherHook", "Quick switch refused", error);

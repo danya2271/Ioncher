@@ -91,6 +91,20 @@ final class TaskCatalogue {
     boolean launch(int id) throws ReflectiveOperationException {
         return (Integer) launch.invoke(service, id, ActivityOptions.makeBasic().toBundle()) >= 0;
     }
+    boolean switchTask(int id, int direction) throws ReflectiveOperationException {
+        if (direction != 1 && direction != -1) throw new IllegalArgumentException("Invalid switch direction");
+        try {
+            Context resources = context.createPackageContext("dev.ioncher.hook", 0);
+            // Finger right reveals the older task on the left. The current window follows
+            // the finger right; the selected older window enters from the left.
+            ActivityOptions options = ActivityOptions.makeCustomAnimation(resources,
+                direction > 0 ? R.anim.switch_enter_left : R.anim.switch_enter_right,
+                direction > 0 ? R.anim.switch_exit_right : R.anim.switch_exit_left);
+            return (Integer) launch.invoke(service, id, options.toBundle()) >= 0;
+        } catch (android.content.pm.PackageManager.NameNotFoundException unavailable) {
+            return launch(id); // Test harness/removed hook: ordinary platform launch remains.
+        }
+    }
     boolean remove(int id) throws ReflectiveOperationException { return (Boolean) remove.invoke(service, id); }
     Bitmap thumbnail(int id) throws ReflectiveOperationException {
         Object task = snapshotCanCapture ? snapshot.invoke(service, id, false, false) : snapshot.invoke(service, id, false);

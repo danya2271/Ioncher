@@ -38,4 +38,16 @@ public class OverviewPagerTest {
         assertFalse(pager.homeSwipe(-5, -2000, 1920));
         assertFalse(pager.homeSwipe(300, 2000, 1920));
     }
+    @Test public void newerRightCardsAreLargerInFrontAndFollowTheFinger() {
+        var pager = OverviewPager.INSTANCE;
+        assertTrue(pager.scale(-1) > pager.scale(0));
+        assertTrue(pager.scale(0) > pager.scale(1));
+        assertTrue(pager.layer(-1) > pager.layer(0));
+        assertTrue(pager.layer(0) > pager.layer(1));
+        assertTrue(pager.offset(-1,1080) > Math.abs(pager.offset(1,1080)));
+        for (float distance = -2; distance < 2; distance += .1f)
+            assertTrue("Card moved against the finger", pager.offset(distance-.05f,1080) > pager.offset(distance,1080));
+        assertEquals(pager.scale(-.001f), pager.scale(.001f), .001f);
+        assertEquals(1, pager.destination(pager.drag(.8f,4),0,4));
+    }
 }

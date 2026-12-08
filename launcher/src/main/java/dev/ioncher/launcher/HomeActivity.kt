@@ -686,9 +686,8 @@ class HomeActivity : Activity() {
     }
     private fun animateEnvironment(depth: Float) {
         visualDepth = depth.coerceIn(0f, 1f)
-        // Live recents already transforms HOME atomically with the app in SystemUI.
-        // Applying that depth a second time inside the View tree breaks the handoff.
-        val viewDepth = if (RecentsAnimation.active) 0f else visualDepth
+        // Shell leaves HOME full-size during recents: retreat the desktop, not its overlay.
+        val viewDepth = if (HomeSurfaceAnimator.active && !RecentsAnimation.active) 0f else visualDepth
         desktop.scaleX = 1f - viewDepth * .12f
         desktop.scaleY = desktop.scaleX
         if (!drawerOpen) desktop.alpha = 1f - viewDepth * .18f
@@ -710,6 +709,7 @@ class HomeActivity : Activity() {
                         it.width(), it.height()).toBundle()
                 }
                 launches.execute {
+                    if (isDestroyed || token != launchGeneration) return@execute
                     try { repository.launcherApps.startMainActivity(app.component, app.user, bounds, options) }
                     catch (_: RuntimeException) { main.post { toast("Приложение недоступно или профиль заблокирован") } }
                 }

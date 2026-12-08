@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-07. Version 0.1.16-dev, protocol 12, versionCode 18.
+Updated: 2026-12-08. Version 0.1.17-dev, protocol 13, versionCode 19.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,52 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.16 configured-provider recovery
+## Current 0.1.17 overview and interrupted launches
+
+Protocol 13 adds a separate, bounded app-origin task catalogue and sanitized thumbnail
+requests. These entries never contain leashes. Only the live transition inventory
+contains surface capabilities; only those tasks enter live motion/frame validation.
+The active task is first, with up to 32 unique primary-user/fullscreen tasks. History
+selection revalidates membership and resumes through Android's task API after Shell
+completion. Snapshot-only tasks can be dismissed; live controller tasks cannot yet be
+dismissed from the catalogue. Missing/secure platform snapshots remain blank rather
+than being captured afresh. Snapshot-based cards are not additional live app windows.
+
+Overview geometry is directional: older cards retreat left and smaller; newer cards
+remain larger, in front and farther right. HOME's whole surface no longer scales the
+overview along with the desktop. Desktop-only depth is updated separately and blur stays
+in the compositor. The live card crossfades to its sanitized preview after settlement
+when available. A missing preview limits mixed live/snapshot occlusion fidelity.
+Overview sessions extend the recovery deadline while browsing; gesture/open/close
+admission retains its short watchdog. Empty-space/HOME exits are preserved.
+
+Shell-owned HOME progress now updates launcher input routing, so the next workspace tap
+is not discarded as an obsolete DRAG-state event. Eligible icon launches can join the
+active recents controller through `onTasksAppeared`; each task keeps independent native
+motion, artwork and layer ordering. A bounded launch deadline prevents premature HOME
+completion while a requested window arrives. Reused tasks retain their pose instead of
+creating a duplicate. Catching an opening window supports return to its icon or transfer
+of current poses to overview. Unknown targets, changed reused surface identity, capability
+loss or failure still finish through Shell. Chains are bounded to eight joined launches;
+unsupported paths use the existing drain/platform fallback rather than retaining input.
+
+When a joined task is cancelled HOME, ordinary HOME dispatch follows confirmed Shell
+cleanup: the AOSP NEW_TASK recents state may otherwise leave an opening task on top.
+End-to-end visibility/input ordering and any intervening flash need physical testing.
+Selecting a snapshot-only card still finishes recents before platform resume; that path
+is not a live card-to-window morph. Different-app merged animations are not universally
+supported. Horizontal quick switch explicitly requests left-entry/right-exit for a
+right finger gesture (older task), and the reverse when returning to a newer task.
+It is still a release-triggered platform transition, not a two-live-window interactive
+horizontal gesture. Whether each ROM honors the custom animation resources is unverified.
+
+Android 14 x86_64 instrumentation covers synthetic motion, task metadata, current-pose
+handoff and UI routing, not real LSPosed input -> WMShell ownership or frame pacing.
+The NE2213 phone is disconnected; this revision has not been installed/tested on it.
+Android 15–17 runtime and OEM behavior remain unverified. No iOS/Trebuchet parity is
+claimed. Update all four payload APKs/module together and reload injected processes.
+
+## 0.1.16 configured-provider recovery
 
 Physical Android 14 logs on 0.1.15 show repeated redirect -> five-second timeout ->
 stock restore. A live AOSP 14 SystemUI probe reproduced a blocking condition: Launcher3

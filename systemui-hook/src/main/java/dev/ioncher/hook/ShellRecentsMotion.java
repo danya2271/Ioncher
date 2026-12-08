@@ -19,17 +19,92 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
     }
     private final Output output;
     private final Choreographer clock;
-    private final RecentsMotionState[] states;
-    private final float[][] icons;
-    private final int[] tasks;
-    private final RectF[] bounds;
-    private final float[] alpha, radius;
+    private RecentsMotionState[] states;
+    private float[][] icons;
+    private int[] tasks;
+    private RectF[] bounds;
+    private float[] alpha, radius;
+    private boolean joining;
+    private volatile long launchDeadline;
+    private int foreground = -1;
+    private long[] taskStarted, taskDuration;
+    private boolean[] taskOpening;
+    private int launchCount;
+    private int layerOrder;
+    private int[] layers;
+    int layer(int task) {
+        for (int i = 0; i < tasks.length; i++) if (tasks[i] == task) return layers[i];
+        return 0;
+    }
+    /** Keep rendering the old return, but don't commit HOME while a bounded launch arrives. */
+    synchronized boolean awaitLaunch(long now) {
+        if (closed || endpoint || catchRequested || reopenRequested ||
+            (!joining && destination != Protocol.GESTURE_HOME) || launchCount >= 8) return false;
+        launchDeadline = now + 750;
+        return true;
+    }
+    synchronized void cancelLaunch() { launchDeadline = 0; }
+    synchronized boolean join(Bundle input, long nanos) {
+        if (closed || endpoint || launchDeadline == 0 || android.os.SystemClock.uptimeMillis() > launchDeadline ||
+            launchCount >= 8) return false;
+        int task = input.getInt("taskId", -1);
+        int existing = -1;
+        for (int i = 0; i < tasks.length; i++) if (tasks[i] == task) existing = i;
+        Rect source = input.getParcelable("bounds", Rect.class);
+        Rect icon = input.getParcelable("icon", Rect.class);
+        if (task < 0 || source == null || source.isEmpty() || icon == null || icon.isEmpty()) return false;
+        generation++; launchDeadline = 0; launchCount++;
+        if (!joining) {
+            taskStarted = new long[tasks.length]; taskDuration = new long[tasks.length];
+            taskOpening = new boolean[tasks.length];
+            for (int i = 0; i < states.length; i++) {
+                // If HOME was only requested (no frame yet), start from the current pose.
+                taskStarted[i] = settling ? started : nanos;
+                taskDuration[i] = settling ? duration : states[i].close(icons[i], velocity);
+            }
+        } else if (foreground >= 0) {
+            taskOpening[foreground] = false;
+            taskStarted[foreground] = nanos;
+            taskDuration[foreground] = states[foreground].close(icons[foreground], 0);
+        }
+        float depth = (float) states[foreground >= 0 ? foreground : 0].pose[10];
+        if (existing >= 0) {
+            foreground = existing;
+            states[foreground].reopen(); taskOpening[foreground] = true;
+            taskStarted[foreground] = nanos; taskDuration[foreground] = 380;
+            layers[foreground] = ++layerOrder;
+            joining = settling = true; reopening = false; destination = Protocol.GESTURE_CANCEL;
+            clock.removeFrameCallback(this); queued = true; clock.postFrameCallback(this);
+            return true;
+        }
+        if (tasks.length >= 8) return false;
+        int count = tasks.length + 1;
+        states = java.util.Arrays.copyOf(states, count); icons = java.util.Arrays.copyOf(icons, count);
+        tasks = java.util.Arrays.copyOf(tasks, count); bounds = java.util.Arrays.copyOf(bounds, count);
+        alpha = java.util.Arrays.copyOf(alpha, count); radius = java.util.Arrays.copyOf(radius, count);
+        taskStarted = java.util.Arrays.copyOf(taskStarted, count);
+        taskDuration = java.util.Arrays.copyOf(taskDuration, count);
+        taskOpening = java.util.Arrays.copyOf(taskOpening, count);
+        layers = java.util.Arrays.copyOf(layers, count);
+        foreground = count - 1; tasks[foreground] = task; bounds[foreground] = new RectF();
+        icons[foreground] = rect(icon);
+        states[foreground] = new RecentsMotionState(rect(source), new double[]{
+            icon.left,0,icon.top,0,icon.right,0,icon.bottom,0,0,0,depth,0,
+            Math.min(icon.width(),icon.height())*.22,0});
+        states[foreground].reopen(); taskOpening[foreground] = true;
+        taskStarted[foreground] = nanos; taskDuration[foreground] = 380;
+        layers[foreground] = ++layerOrder;
+        joining = settling = true; reopening = false; destination = Protocol.GESTURE_CANCEL;
+        clock.removeFrameCallback(this); queued = true; clock.postFrameCallback(this);
+        return true;
+    }
     private float progress, velocity, horizontal;
     private int destination = Protocol.GESTURE_DRAG;
     private boolean queued, settling, reopening;
     private volatile boolean closed, endpoint, catchRequested, reopenRequested;
     private long generation;
-    synchronized boolean canCatch() { return !closed && !endpoint && !catchRequested && !reopenRequested; }
+    synchronized boolean canCatch() { return launchDeadline == 0 && !closed && !endpoint && !catchRequested && !reopenRequested; }
+    synchronized boolean openingTask() { return joining && foreground >= 0 && taskOpening[foreground]; }
     synchronized boolean requestCatch() {
         if (!canCatch()) return false;
         catchRequested = true; return true;
@@ -39,8 +114,13 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         generation++;
         catchRequested = false;
         clock.removeFrameCallback(this); queued = false; settling = reopening = false; duration = 0;
-        for (RecentsMotionState state : states) state.rebase();
+        if (joining) {
+            states[foreground].rebase();
+            taskOpening[foreground] = false;
+            taskStarted[foreground] = 0; taskDuration[foreground] = 0;
+        } else for (RecentsMotionState state : states) state.rebase();
         progress = velocity = horizontal = 0; destination = Protocol.GESTURE_DRAG;
+        queued = true; clock.postFrameCallback(this);
     }
     synchronized boolean requestReopen() {
         if (!canCatch() || destination != Protocol.GESTURE_HOME) return false;
@@ -58,7 +138,11 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         clock.removeFrameCallback(this); queued = false;
         settling = reopening = true; started = 0;
         destination = Protocol.GESTURE_CANCEL;
-        for (RecentsMotionState state : states) state.reopen();
+        if (joining) {
+            states[foreground].reopen(); taskOpening[foreground] = true;
+            taskStarted[foreground] = System.nanoTime(); taskDuration[foreground] = 380;
+            layers[foreground] = ++layerOrder;
+        } else for (RecentsMotionState state : states) state.reopen();
         queued = true; clock.postFrameCallback(this);
     }
     private long started, duration;
@@ -67,10 +151,12 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         int count = input.size();
         states = new RecentsMotionState[count]; icons = new float[count][];
         tasks = new int[count]; bounds = new RectF[count]; alpha = new float[count]; radius = new float[count];
+        layers = new int[count]; layerOrder = count;
         for (int i = 0; i < count; i++) {
             Bundle task = input.get(i); Rect source = task.getParcelable("bounds", Rect.class);
             if (source == null || source.isEmpty()) throw new IllegalArgumentException("Missing source");
             tasks[i] = task.getInt("taskId"); bounds[i] = new RectF();
+            layers[i] = count - i;
             states[i] = new RecentsMotionState(rect(source), task.getDoubleArray("motion"));
             Rect icon = task.getParcelable("icon", Rect.class);
             if (icon != null) icons[i] = rect(icon);
@@ -91,17 +177,37 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         queued = false;
         if (closed || endpoint || catchRequested || reopenRequested) return;
         try {
+            if (joining) {
+                if (taskStarted[foreground] == 0) {
+                    states[foreground].drag(progress, horizontal, nanos);
+                    if (destination == Protocol.GESTURE_HOME) {
+                        taskStarted[foreground] = nanos;
+                        taskDuration[foreground] = states[foreground].close(icons[foreground], velocity);
+                    } else if (destination != Protocol.GESTURE_DRAG) {
+                        publish(null);
+                        takeover();
+                        return;
+                    }
+                }
+                boolean finished = true;
+                for (int i = 0; i < states.length; i++) {
+                    if (taskStarted[i] == 0) { finished = false; continue; }
+                    double seconds = Math.max(0, (nanos - taskStarted[i]) / 1e9);
+                    if (taskOpening[i]) states[i].reopenFrame(seconds); else states[i].closeFrame(seconds);
+                    finished &= seconds * 1000 >= taskDuration[i];
+                }
+                if (finished && android.os.SystemClock.uptimeMillis() >= launchDeadline)
+                    endpoint(destination == Protocol.GESTURE_HOME);
+                else {
+                    publish(null); queued = true; clock.postFrameCallback(this);
+                }
+                return;
+            }
             if (!settling) {
                 for (RecentsMotionState state : states) state.drag(progress, horizontal, nanos);
                 if (destination != Protocol.GESTURE_DRAG && destination != Protocol.GESTURE_HOME) {
                     publish(null);
-                    Bundle[] poses = new Bundle[states.length];
-                    for (int i = 0; i < states.length; i++) {
-                        poses[i] = new Bundle(); poses[i].putInt("taskId", tasks[i]);
-                        poses[i].putDoubleArray("motion", states[i].pose.clone());
-                    }
-                    closed = true;
-                    output.takeover(poses, progress, destination, velocity, horizontal);
+                    takeover();
                     return;
                 }
                 if (destination == Protocol.GESTURE_HOME) {
@@ -116,18 +222,11 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
                     if (reopening) state.reopenFrame(seconds); else state.closeFrame(seconds);
                 }
                 if (seconds >= (reopening ? .38 : duration / 1000.0)) {
-                    synchronized (this) {
-                        if (catchRequested || closed) return;
-                        endpoint = true;
+                    if (android.os.SystemClock.uptimeMillis() < launchDeadline) {
+                        publish(null); queued = true; clock.postFrameCallback(this); return;
                     }
-                    long token = generation;
-                    boolean home = !reopening;
-                    java.util.concurrent.atomic.AtomicBoolean acknowledged = new java.util.concurrent.atomic.AtomicBoolean();
-                    publish(new IFrameCommit.Stub() {
-                        @Override public void committed(long id) {
-                            if (!closed && token == generation && acknowledged.compareAndSet(false, true)) output.complete(home);
-                        }
-                    });
+                    launchDeadline = 0;
+                    endpoint(!reopening);
                     return;
                 }
             }
@@ -135,13 +234,34 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
             if (settling && !closed) { queued = true; clock.postFrameCallback(this); }
         } catch (RuntimeException failure) { close(); output.failed(); }
     }
+    private void takeover() {
+        Bundle[] poses = new Bundle[states.length];
+        for (int i = 0; i < states.length; i++) {
+            poses[i] = new Bundle(); poses[i].putInt("taskId", tasks[i]);
+            poses[i].putDoubleArray("motion", states[i].pose.clone());
+        }
+        closed = true;
+        output.takeover(poses, progress, destination, velocity, horizontal);
+    }
+    private void endpoint(boolean home) {
+        if (catchRequested || closed) return;
+        endpoint = true;
+        long token = generation;
+        var acknowledged = new java.util.concurrent.atomic.AtomicBoolean();
+        publish(new IFrameCommit.Stub() {
+            @Override public void committed(long id) {
+                if (!closed && token == generation && acknowledged.compareAndSet(false, true)) output.complete(home);
+            }
+        });
+    }
     private void publish(IFrameCommit commit) {
         for (int i = 0; i < states.length; i++) {
             double[] pose = states[i].pose;
             bounds[i].set((float)pose[0],(float)pose[2],(float)pose[4],(float)pose[6]);
             alpha[i] = (float)Math.max(0, Math.min(1, pose[8])); radius[i] = (float)Math.max(0, Math.min(4096, pose[12]));
         }
-        output.frame(tasks, bounds, alpha, radius, (float)Math.max(0, Math.min(1, states[0].pose[10])), destination, commit);
+        output.frame(tasks, bounds, alpha, radius,
+            (float)Math.max(0, Math.min(1, states[foreground >= 0 ? foreground : 0].pose[10])), destination, commit);
     }
     synchronized void close() { closed = true; generation++; clock.removeFrameCallback(this); queued = false; }
 }
