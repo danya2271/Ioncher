@@ -89,9 +89,7 @@ final class InteractiveRecents {
             Session session = new Session(ids.incrementAndGet());
             try {
                 ActivityManager.RunningTaskInfo foreground = ForegroundTasks.current(context);
-                session.platformGesture = PipTaskPolicy.platformHome(context, foreground);
-                session.pipTask = session.platformGesture;
-                session.platformOrigin = foreground == null ? -1 : foreground.taskId;
+                session.configureGesture(foreground);
                 // Validate all private contracts and arm recovery before direction-locked admission.
                 session.prepareRunner();
                 session.inputOrder = new GestureInput(time);
@@ -265,13 +263,21 @@ final class InteractiveRecents {
     private record LaunchJoin(ComponentName component, Rect icon, long uptime) {}
     boolean resumeReturningApp(ComponentName component, long uptime, dev.ioncher.bridge.ILaunchClaim claim) {
         if (!eligible(false)) return false;
+        final String targetActivity;
+        try {
+            android.content.pm.ActivityInfo info = context.getPackageManager().getActivityInfo(component, 0);
+            targetActivity = info.targetActivity;
+        } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException unavailable) {
+            return false;
+        }
         Session session;
         ShellRecentsMotion motion;
         synchronized (InteractiveRecents.this) {
             session = active;
             if (session == null || session.done.get() || !session.published || !session.shellOwnsMotion ||
                 (session.taskIds.size() != 1 && !session.joinedLaunch) || session.destination != Protocol.GESTURE_HOME ||
-                !session.taskComponents.contains(component)) return false;
+                !LaunchIdentity.matches(component.flattenToString(), targetActivity,
+                    session.taskComponents.stream().map(ComponentName::flattenToString).toList())) return false;
             motion = session.localMotion;
             if (motion == null || !motion.requestReopen()) return false;
         }
@@ -375,6 +381,11 @@ final class InteractiveRecents {
         volatile boolean platformGesture;
         boolean pipTask;
         int platformOrigin = -1;
+        void configureGesture(ActivityManager.RunningTaskInfo foreground) {
+            pipTask = PipTaskPolicy.platformHome(context, foreground);
+            platformGesture = pipTask;
+            platformOrigin = foreground == null ? -1 : foreground.taskId;
+        }
         void platformHome() {
             endReason = "platform-pip-home";
             finish(false, () -> launchPlatformHome(platformOrigin));
@@ -760,7 +771,7 @@ final class InteractiveRecents {
                     (Integer) window.getClass().getMethod("getActivityType").invoke(window) != 1)
                     throw new IllegalStateException("Opening task identity mismatch");
                 if (PipTaskPolicy.platformHome(context, info))
-                    throw new IllegalStateException("PiP-compatible opening retains platform transition");
+                    throw new IllegalStateException("Configured PiP opening retains platform transition");
                 SurfaceControl parent = (SurfaceControl) field(target, "leash");
                 SurfaceControl original = originalLeash((Map<?, ?>) privateField(controller, "mLeashMap"), parent);
                 Rect source = (Rect) field(target, "screenSpaceBounds");

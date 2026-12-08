@@ -1,17 +1,53 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-08. Version 0.1.19-dev, protocol 14, versionCode 21.
+Updated: 2026-12-08. Version 0.1.21-dev, protocol 14, versionCode 23.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
 |---|---|---|---|
-| Android 14 / API 34 | minimum supported | live x86_64 SystemUI/Launcher3 disposal, channel creation and restore tested | new provider unverified on physical hardware |
-| Android 15 / API 35 | supported SDK range | source contracts adapted; runtime unverified | unverified |
+| Android 14 / API 34 | minimum supported | AOSP x86_64 lifecycle and channel tests passed | physical LSPosed gesture behavior unverified |
+| Android 15 / API 35 | supported SDK range | runtime unverified | unverified |
 | Android 16 / API 36 | supported SDK range | modern overview signature and RecentsDisplayModel adapter; runtime unverified | unverified; multi-display input ownership refused |
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.19 motion, quick switch and PiP
+## Current 0.1.21 motion, quick switch and PiP
+
+PiP manifest declarations alone no longer route a fullscreen HOME gesture to the stock
+launcher path. For a fullscreen task, the hook checks the current window mode, manifest
+capability and live `TaskInfo.pictureInPictureParams`; active pinned tasks and tasks with
+configured PiP arguments retain WMShell's HOME/user-leave flow. This keeps auto-enter and
+legacy/manual PiP behavior on the platform path while allowing ordinary fullscreen apps
+such as Telegram and Chromium to use the live Ioncher gesture controller. Unknown task
+metadata fails open to WMShell.
+
+Live-task return matching resolves launcher aliases to their target activity and compares
+against bounded exact live task components. It avoids admitting a different task merely
+because it has the same package. Dock and workspace tiles use the same launch handler and
+submit the tapped icon's visible bounds.
+
+Validation on 2026-12-08: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests` passed
+native CTest **5/5**, JVM tests (launcher 34, bridge 34, hook 20 per LSPosed flavor),
+Android 14 / API 34 instrumentation (launcher **50**, hook **68**, provider **2**), lint,
+packaging, signer, alignment and checksum verification. ADB exposed only an AOSP emulator;
+no LSPosed hook was loaded there, so injected gestures and visual return-to-icon animation
+remain unverified on physical hardware. Android 15–17 and OEM behavior remain unverified.
+
+PiP manifest declaration and live-parameter handling is based on the AOSP 14 `Task.fillTaskInfo`
+contract; instrumentation validates synthetic metadata, and a separate platform-signed probe
+validated real AOSP 14 task classification, switching, auto-PiP HOME and expansion. Neither
+validates vendor-specific hidden-field layouts or injected gesture animation. Failure to
+read these fields retains the platform transition. The provider remains opt-in, and
+configured-provider physical gestures still need validation. No system_server hook,
+TransitionPlayer replacement, SELinux or scheduler change is used.
+
+## 0.1.20 motion, quick switch and PiP
+
+0.1.20 removed the manifest PiP declaration from fullscreen transition selection but kept
+a manifest-only HOME gesture diversion; it did not resolve the dock return issue for PiP-
+declaring apps. That incomplete build is superseded by 0.1.21.
+
+## 0.1.19 motion, quick switch and PiP
 
 PiP capability alone no longer excludes fullscreen app-opening transitions from the
 Ioncher window adapter. The earlier broad capability check also rejected normal launches
@@ -79,8 +115,8 @@ An earlier probe raced HOME before video resume; another tried expansion during 
 entry and failed. The successful run waited for resume and used ordinary task resume
 after PiP entry. Temporary probe applications were removed afterwards.
 
-The NE2213 remains disconnected; 0.1.19 has not been installed on it. This revision also
-contains the previously uncommitted HOME-blur/gesture/window-clock follow-up to 0.1.17.
+At that verification, the NE2213 was disconnected and 0.1.19 was not installed. That
+revision also contains the HOME-blur/gesture/window-clock follow-up to 0.1.17.
 No system_server hook, TransitionPlayer replacement, SELinux or scheduler change is used.
 Update all four payload APKs/module together and reload injected processes.
 

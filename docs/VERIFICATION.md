@@ -1,5 +1,40 @@
 # Verification — 2026-12-08
 
+## 0.1.21-dev / protocol 14 / versionCode 23
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored local file `out/dock-return/final-build-0.1.21.log`.
+
+* Native CTest **5/5**; JVM tests: launcher **34**, bridge **34**, hook **20 legacy + 20 modern**.
+* Android 14 / API 34 x86_64 instrumentation: launcher **50/50**, hook **68/68**, provider **2/2** (**120 total**).
+* Tooling/installer tests **11/11**; Android APK/AAR builds, both LSPosed variants, lint,
+  ARM64/x86_64 libraries, signatures, zip alignment and KernelSU payload checks passed.
+  Existing lint/deprecation warnings remain.
+* ZIP: `dist/Ioncher-0.1.21-dev-kernelsu.zip` (**4,946,061 bytes**), SHA-256
+  `c8c1b62934334b0a50f4fe61652ecd99a863a997168dc102bffd3c7c6c45083e`. Companion hashes are in `dist/SHA256SUMS`.
+  Generated APKs, diagnostic output and signing keys are ignored and are not committed.
+
+The gesture adapter now uses actual fullscreen mode plus live task PiP configuration instead
+of treating the `supportsPictureInPicture` manifest bit as an active PiP session. Unknown
+metadata retains WMShell. Tests cover manifest-only declaration, configured auto-enter and
+manual PiP metadata, pinned mode, and the provider HOME lifecycle. Return matching resolves
+launcher aliases and verifies bounded exact live task components. The launcher dock and
+workspace continue to submit the pressed icon's own bounds.
+
+A temporary platform-signed probe loaded the production hook classes and passed real AOSP
+14 task switching A -> B -> A -> B -> C -> B, manifest-only fullscreen classification,
+configured manual/auto PiP classification, ordinary HOME auto-PiP, foreground HOME behind
+a pinned overlay and fullscreen PiP expansion. Log: ignored
+`out/dock-return/live-policy-probe/run.log`. The first probe run failed because its manual
+video entered PiP while launching the auto-PiP video; the successful run keeps manual
+parameter classification separate from PiP entry. The probe package was removed. This
+validates real task metadata and platform HOME, not an injected interactive transition.
+
+ADB listed only `emulator-5580`; it runs AOSP 14 without LSPosed injection. These tests do
+not establish physical injected gesture visuals or OEM hidden-field behavior. The NE2213
+(`915f38df`) is disconnected. Android 15–17 and OEM runtime remain unverified. No
+Trebuchet parity or universal gesture support is claimed.
+
 ## 0.1.19-dev / protocol 14 / versionCode 21
 
 Final source command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

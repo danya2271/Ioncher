@@ -700,7 +700,7 @@ final class HomeTransitionController {
             ActivityManager.RunningTaskInfo task = (ActivityManager.RunningTaskInfo) call(change, "getTaskInfo");
             if (task == null || task.baseActivity == null) return null;
             Object window = field(field(task, "configuration"), "windowConfiguration");
-            if ((Integer) call(window, "getWindowingMode") != 1) return null;
+            if (!PipTaskPolicy.isFullscreenWindowingMode((Integer) call(window, "getWindowingMode"))) return null;
             int activityType = (Integer) call(window, "getActivityType");
             if (activityType == 2 && Protocol.LAUNCHER_PACKAGE.equals(task.baseActivity.getPackageName())) {
                 if (home != null) return null;
@@ -730,10 +730,9 @@ final class HomeTransitionController {
         Rect bounds = new Rect((Rect) call(app, opening ? "getEndAbsBounds" : "getStartAbsBounds"));
         if (bounds.width() < 1 || bounds.height() < 1 || bounds.width() > 16384 || bounds.height() > 16384) return null;
         ActivityManager.RunningTaskInfo task = (ActivityManager.RunningTaskInfo) call(app, "getTaskInfo");
-        // A PiP declaration is not a PiP entry. Fullscreen launches retain icon motion;
-        // closing PiP-compatible apps remains with Shell for auto-enter/user-leave.
-        if (PipTaskPolicy.retainFullscreenForPlatform(
-            PipTaskPolicy.platformHome(context, task), opening)) return null;
+        // A configured video player may enter auto/manual PiP on HOME. Manifest-only
+        // fullscreen tasks still animate to their icon; actual PiP changes stay with Shell.
+        if (!opening && PipTaskPolicy.platformHome(context, task)) return null;
         int owner = (Integer) android.os.UserHandle.class.getMethod("getIdentifier")
             .invoke(android.os.Process.myUserHandle());
         if ((Integer) field(task, "userId") != owner) return null;

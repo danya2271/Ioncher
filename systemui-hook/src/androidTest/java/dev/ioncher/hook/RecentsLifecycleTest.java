@@ -167,6 +167,40 @@ public class RecentsLifecycleTest {
             assertEquals(1,f.afters);assertEquals(0,f.finishes);assertEquals(0,f.pending.cancels);
         });
     }
+    @Test public void manifestOnlyPipDoesNotBypassTheLiveProviderHomePath() {
+        Fixture[] fixture=new Fixture[1];
+        main(() -> {
+            Fixture f=fixture[0]=new Fixture();
+            call(f.session,"configureGesture",new Class<?>[]{android.app.ActivityManager.RunningTaskInfo.class},
+                ForegroundTasksTest.pipTask(false,false));
+            assertEquals(false,get(f.session,"platformGesture"));
+            assertEquals(false,get(f.session,"pipTask"));
+            set(f.session,"destination",dev.ioncher.bridge.Protocol.GESTURE_HOME);
+            call(f.session,"drainInput",new Class<?>[0]);
+            assertFalse(((java.util.concurrent.atomic.AtomicBoolean)get(f.session,"done")).get());
+            assertEquals("pending",get(f.session,"endReason"));
+            f.requestFinish();f.lateStart();f.drain();
+            assertEquals(1,f.finishes);
+        });
+        main(() -> assertNull(get(fixture[0].interactive,"active")));
+    }
+    @Test public void configuredPipUsesCapabilityFreeProviderRecovery() {
+        Fixture[] fixture=new Fixture[1];
+        main(() -> {
+            Fixture f=fixture[0]=new Fixture();
+            call(f.session,"configureGesture",new Class<?>[]{android.app.ActivityManager.RunningTaskInfo.class},
+                ForegroundTasksTest.pipTask(true,true));
+            assertEquals(true,get(f.session,"platformGesture"));
+            assertEquals(true,get(f.session,"pipTask"));
+            f.requestFinish();
+            assertTrue(f.queue.isEmpty());
+        });
+        main(() -> {
+            Fixture f=fixture[0];
+            assertNull(get(f.interactive,"active"));
+            assertEquals(0,f.finishes);assertEquals(0,f.pending.cancels);
+        });
+    }
     @Test public void shellCancelBeforeQueuedFinishSuppressesFinishAndTaskLaunch() {
         Fixture[] fixture = new Fixture[1];
         main(() -> {
