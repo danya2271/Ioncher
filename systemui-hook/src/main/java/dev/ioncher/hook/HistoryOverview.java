@@ -48,12 +48,21 @@ final class HistoryOverview {
     boolean allowed() { return allowed.getAsBoolean(); }
     void checkForeground() { if (active != null && !catalogue.homeOnTop()) close(); }
     long begin() {
-        if (active != null || !catalogue.homeOnTop() || !allowed.getAsBoolean()) return 0;
+        return begin(catalogue.homeOnTop());
+    }
+    long begin(android.app.ActivityManager.RunningTaskInfo foreground) {
+        // ProviderInput just selected this snapshot. Revalidate before publication, not
+        // with a second synchronous task query on the direction-lock input sample.
+        return begin(ForegroundTasks.isHome(foreground));
+    }
+    private long begin(boolean homeOnTop) {
+        if (active != null || !homeOnTop || !allowed.getAsBoolean()) return 0;
         Session session = new Session(ids.incrementAndGet());
         if (!main.postDelayed(session.timeout, 1500)) return 0;
         active = session;
         client.worker(() -> {
             try {
+                if (active != session || session.closed.get()) return;
                 switching.reset();
                 List<TaskCatalogue.Task> tasks = catalogue.load();
                 main.post(() -> {

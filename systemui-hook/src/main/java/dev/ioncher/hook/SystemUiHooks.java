@@ -58,6 +58,10 @@ final class SystemUiHooks {
         recents.captureInitialized(context, loader);
         overview.captureInitialized(loader);
         InteractiveRecents interactive = new InteractiveRecents(context, main, client, recents);
+        try { interactive.prepareQuickstepAuthentication(); }
+        catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException unavailable) {
+            Log.w("IoncherHook", "Quickstep input identity unavailable; stock input retained", unavailable);
+        }
         client.interactive(interactive);
         HomeTransitionController windows = new HomeTransitionController(context, main, client);
         client.windowController(windows);

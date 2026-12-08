@@ -130,11 +130,14 @@ final class ProviderInput {
                         recents.hideOverview(true);
                         return;
                     }
-                    homeGesture = recents.beginHomeGesture();
+                    InteractiveRecents.GestureStart start =
+                        recents.beginProviderGesture(x, y, down, lifetime);
+                    homeGesture = start.home();
+                    gesture = start.app();
                     if (homeGesture != 0) {
                         homeMotion.begin(x, y, down, context.getSystemService(WindowManager.class)
                             .getMaximumWindowMetrics().getBounds().height(), ViewConfiguration.get(context).getScaledTouchSlop());
-                    } else gesture = recents.beginLocal(x, y, down, lifetime);
+                    }
                     if (gesture != 0 || homeGesture != 0) pilfer.invoke(monitor);
                 } else if (direction == NavigationGesture.HORIZONTAL && recents.canQuickSwitch()) {
                     horizontal = true;

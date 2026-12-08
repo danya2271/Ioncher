@@ -1,7 +1,7 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.21-dev, protocol 14, versionCode 23**.
+adapter. Current development build: **0.1.22-dev, protocol 14, versionCode 24**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
@@ -53,7 +53,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.21-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.22-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror

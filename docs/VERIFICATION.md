@@ -1,4 +1,25 @@
-# Verification — 2026-12-08
+# Verification — 2026-12-09
+
+## 0.1.22-dev / protocol 14 / versionCode 24
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/home-latency/final-build-0.1.22-r3.log`.
+
+* Native CTest **5/5**; JVM: launcher **34**, bridge **34**, hook **21 legacy + 21 modern**.
+* Android 14 / API 34 x86_64 instrumentation: launcher **50/50**, hook **82/82**,
+  provider **2/2** (**134 total**). Hook cases include single-snapshot HOME/app admission,
+  cached-UID caller validation, and Shell queue cancellation/recovery behavior.
+* Installer tests, both LSPosed variants, Android builds/tests/lint, ARM64/x86_64 native
+  libraries, APK signatures, zip alignment, KernelSU payload and checksums passed.
+* Installer checks **11/11**; ZIP: `dist/Ioncher-0.1.22-dev-kernelsu.zip`
+  (**4,949,849 bytes**), SHA-256
+  `97b7738c7110893b9a6a4448334932ed1dbd525c758aa8be4fbb0b2b21b6d3b6`.
+  A copy was placed in `/home/danya2271/Загрузки/Ioncher/`.
+
+ADB exposed only `emulator-5580`, an AOSP 14 emulator without LSPosed injection; the
+physical NE2213 was not connected. These tests verify build and logic contracts but do not
+measure physical HOME-gesture latency or animation smoothness. Android 15–17 and OEM
+behavior remain unverified. No universal gesture behavior or Trebuchet parity is claimed.
 
 ## 0.1.21-dev / protocol 14 / versionCode 23
 

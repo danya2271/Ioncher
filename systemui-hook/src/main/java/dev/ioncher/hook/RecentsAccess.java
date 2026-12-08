@@ -139,21 +139,46 @@ final class RecentsAccess {
         }
     }
     void recoveryFailed() { recoveryFailed = true; }
-    void start(PendingIntent intent, IBinder listener, java.util.function.BooleanSupplier alive,
+    void start(java.util.function.Supplier<PendingIntent> intent, IBinder listener,
+               java.util.function.BooleanSupplier alive,
                java.util.function.Consumer<Throwable> failed) {
         Executor shell = executor;
         if (!ready() || shell == null) { failed.accept(new IllegalStateException("No Shell recents")); return; }
-        shell.execute(() -> {
+        enqueueStart(shell, alive, () -> {
+            if (!ready()) throw new IllegalStateException("Shell recents recovery unavailable");
+            return intent.get();
+        }, home -> {
             // A Binder death/cancel can arrive before this queue entry executes.
             // Never start a new Shell request after its session has relinquished admission.
+            if (!ready()) throw new IllegalStateException("Shell recents recovery unavailable");
+            android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic();
+            transientLaunch.invoke(options);
+            sourceInfo.invoke(options, recentsSource, android.os.SystemClock.uptimeMillis());
             if (!alive.getAsBoolean()) return;
-            try {
-                android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic();
-                transientLaunch.invoke(options);
-                sourceInfo.invoke(options, recentsSource, android.os.SystemClock.uptimeMillis());
-                start.invoke(handler, intent, new Intent(), options.toBundle(), null, asInterface.invoke(null, listener));
-            }
-            catch (Throwable error) { failed.accept(error); }
-        });
+            start.invoke(handler, home, new Intent(), options.toBundle(), null, asInterface.invoke(null, listener));
+        }, failed);
     }
+    static void enqueueStart(Executor shell, java.util.function.BooleanSupplier alive,
+                            java.util.function.Supplier<PendingIntent> intent,
+                            StartRequest request, java.util.function.Consumer<Throwable> failed) {
+        var entered = new java.util.concurrent.atomic.AtomicBoolean();
+        Runnable queued = () -> {
+            entered.set(true);
+            try {
+                if (!alive.getAsBoolean()) return;
+                PendingIntent home = intent.get();
+                if (!alive.getAsBoolean()) return;
+                if (home == null) throw new IllegalStateException("Missing HOME launch intent");
+                request.start(home);
+            } catch (ReflectiveOperationException | RuntimeException error) { failed.accept(error); }
+        };
+        try { shell.execute(queued); }
+        catch (RuntimeException error) {
+            // Shell executors may run inline. A recovery callback's own failure must not
+            // be mistaken for rejection and delivered to that same callback twice.
+            if (entered.get()) throw error;
+            failed.accept(error);
+        }
+    }
+    @FunctionalInterface interface StartRequest { void start(PendingIntent home) throws ReflectiveOperationException; }
 }

@@ -36,19 +36,41 @@ final class InteractiveRecents {
     private final Handler main;
     private final BridgeClient client;
     private final RecentsAccess access;
+    private final java.util.function.Supplier<ActivityManager.RunningTaskInfo> foregroundTask;
+    private final java.util.function.ToLongFunction<ActivityManager.RunningTaskInfo> homeGestureStarter;
     private final AtomicLong ids = new AtomicLong();
     private volatile Session active;
     private final List<Runnable> drainListeners = new ArrayList<>();
     private HistoryOverview history;
+    private volatile int quickstepUid = -1;
     private final String descriptor = "android.view.IRecentsAnimationRunner";
 
     InteractiveRecents(Context context, Handler main, BridgeClient client, RecentsAccess access) {
+        this(context, main, client, access, () -> ForegroundTasks.current(context));
+    }
+    InteractiveRecents(Context context, Handler main, BridgeClient client, RecentsAccess access,
+                       java.util.function.Supplier<ActivityManager.RunningTaskInfo> foregroundTask) {
+        this(context, main, client, access, foregroundTask, null);
+    }
+    InteractiveRecents(Context context, Handler main, BridgeClient client, RecentsAccess access,
+                       java.util.function.Supplier<ActivityManager.RunningTaskInfo> foregroundTask,
+                       java.util.function.ToLongFunction<ActivityManager.RunningTaskInfo> homeGestureStarter) {
         this.context = context; this.main = main; this.client = client; this.access = access;
+        this.foregroundTask = foregroundTask;
+        this.homeGestureStarter = homeGestureStarter;
+    }
+    void prepareQuickstepAuthentication() throws android.content.pm.PackageManager.NameNotFoundException {
+        try { quickstepUid = QuickstepCaller.resolveUid(context); }
+        catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException error) {
+            // A failed refresh must not leave a previously authorized UID.
+            quickstepUid = -1;
+            throw error;
+        }
     }
     final IQuickstepInput input = new IQuickstepInput.Stub() {
-        @Override public int getProtocolVersion() { authenticateQuickstep(); return Protocol.VERSION; }
+        @Override public int getProtocolVersion() { authenticateQuickstepAdmission(); return Protocol.VERSION; }
         @Override public long beginGesture(float x, float y, long time, IBinder lifetime) {
-            authenticateQuickstep(); return beginLocal(x, y, time, lifetime);
+            authenticateQuickstepAdmission(); return beginLocal(x, y, time, lifetime);
         }
         @Override public void updateGesture(long id, int action, float x, float y, long time) {
             authenticateQuickstep(); updateLocal(id, action, x, y, time);
@@ -58,6 +80,21 @@ final class InteractiveRecents {
         }
     };
     long beginLocal(float x, float y, long time, IBinder lifetime) {
+        return beginLocal(x, y, time, lifetime, null, false);
+    }
+    record GestureStart(long app, long home) {}
+    GestureStart beginProviderGesture(float x, float y, long time, IBinder lifetime) {
+        GestureInput.validate(x, y, time, SystemClock.uptimeMillis());
+        if (lifetime == null) return new GestureStart(0, 0);
+        // Re-catch uses the owned session's pose, not another foreground query.
+        if (active != null) return new GestureStart(beginLocal(x, y, time, lifetime), 0);
+        ActivityManager.RunningTaskInfo foreground = foregroundTask.get();
+        if (ForegroundTasks.isHome(foreground)) return new GestureStart(0,
+            homeGestureStarter == null ? beginHomeGesture(foreground) : homeGestureStarter.applyAsLong(foreground));
+        return new GestureStart(beginLocal(x, y, time, lifetime, foreground, true), 0);
+    }
+    private long beginLocal(float x, float y, long time, IBinder lifetime,
+                            ActivityManager.RunningTaskInfo foreground, boolean supplied) {
         GestureInput.validate(x, y, time, SystemClock.uptimeMillis());
         synchronized (InteractiveRecents.this) {
             if (lifetime == null) return 0;
@@ -66,7 +103,7 @@ final class InteractiveRecents {
                 current.localMotion != null && (current.destination == Protocol.GESTURE_HOME ||
                     current.localMotion.reopening() || current.localMotion.openingTask()) &&
                 current.localMotion.canCatch() && current.lifetime == lifetime;
-            if ((current != null && !catching) || !eligible(!catching)) return 0;
+            if ((current != null && !catching) || !eligible(false)) return 0;
             Rect bounds = context.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
             float density = context.getResources().getDisplayMetrics().density;
             if (bounds.width() >= bounds.height() || x < 0 || x > bounds.width() ||
@@ -77,6 +114,8 @@ final class InteractiveRecents {
                 synchronized (current) {
                     // A deliberate new finger gesture supersedes the resumed icon launch.
                     current.resumeClaim = null;
+                    current.gestureDownAt = time;
+                    current.homeRequestedAt = 0;
                     current.inputOrder = new GestureInput(time);
                     current.gesture.begin(x, y, time, bounds.height(), ViewConfiguration.get(context).getScaledTouchSlop());
                     current.destination = Protocol.GESTURE_DRAG;
@@ -88,7 +127,9 @@ final class InteractiveRecents {
             }
             Session session = new Session(ids.incrementAndGet());
             try {
-                ActivityManager.RunningTaskInfo foreground = ForegroundTasks.current(context);
+                if (!supplied) foreground = foregroundTask.get();
+                if (!isFullscreenApp(foreground)) return 0;
+                session.gestureDownAt = time;
                 session.configureGesture(foreground);
                 // Validate all private contracts and arm recovery before direction-locked admission.
                 session.prepareRunner();
@@ -104,7 +145,8 @@ final class InteractiveRecents {
                     ViewConfiguration.get(context).getScaledTouchSlop());
                 active = session;
                 session.start();
-                Log.i("IoncherHook", "Quickstep gesture admitted; recovery armed");
+                Log.i("IoncherHook", "Quickstep gesture admitted; recovery armed, downToAdmissionMs=" +
+                    (SystemClock.uptimeMillis() - time));
                 return session.id;
             } catch (ReflectiveOperationException | android.os.RemoteException | RuntimeException error) {
                 main.removeCallbacks(session.timeout);
@@ -129,7 +171,9 @@ final class InteractiveRecents {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 session.destination = session.gesture.end(x, y, time, action == MotionEvent.ACTION_CANCEL);
                 session.endReason = action == MotionEvent.ACTION_CANCEL ? "input-cancel" : "finger-up";
-                Log.i("IoncherHook", "Quickstep release; destination=" + session.destination);
+                session.homeRequestedAt = session.destination == Protocol.GESTURE_HOME ? time : 0;
+                Log.i("IoncherHook", "Quickstep release; destination=" + session.destination +
+                    ", dispatchDelayMs=" + (SystemClock.uptimeMillis() - time));
             }
             session.pendingProgress = session.gesture.progress();
             session.pendingVelocity = session.gesture.velocity();
@@ -153,26 +197,20 @@ final class InteractiveRecents {
         });
     }
     private void authenticateQuickstep() {
-        int uid = Binder.getCallingUid();
-        try {
-            int resource = context.getResources().getIdentifier("config_recentsComponentName", "string", "android");
-            ComponentName stock = resource == 0 ? null : ComponentName.unflattenFromString(context.getString(resource));
-            var pm = context.getPackageManager();
-            var installed = pm.getApplicationInfo(Protocol.QUICKSTEP_PACKAGE, 0);
-            if (stock == null || !Protocol.QUICKSTEP_PACKAGE.equals(stock.getPackageName()) ||
-                uid != installed.uid ||
-                (installed.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 ||
-                pm.checkPermission("android.permission.MONITOR_INPUT", Protocol.QUICKSTEP_PACKAGE) !=
-                    android.content.pm.PackageManager.PERMISSION_GRANTED)
-                throw new SecurityException("Configured privileged system Quickstep required");
-        } catch (android.content.pm.PackageManager.NameNotFoundException error) {
+        QuickstepCaller.authenticate(quickstepUid, Binder.getCallingUid());
+    }
+    private void authenticateQuickstepAdmission() {
+        int caller = Binder.getCallingUid();
+        try { prepareQuickstepAuthentication(); }
+        catch (android.content.pm.PackageManager.NameNotFoundException error) {
             throw new SecurityException("Quickstep missing", error);
         }
+        QuickstepCaller.authenticate(quickstepUid, caller);
     }
     boolean available() { return access.ready(); }
     void history(HistoryOverview value) { history = value; }
-    long beginHomeGesture() {
-        return active == null && history != null && !client.windowAnimating() ? history.begin() : 0;
+    long beginHomeGesture(ActivityManager.RunningTaskInfo foreground) {
+        return active == null && history != null && !client.windowAnimating() ? history.begin(foreground) : 0;
     }
     void homeProgress(long id, float progress, int destination) {
         if (history != null) history.progress(id, progress, destination);
@@ -342,9 +380,11 @@ final class InteractiveRecents {
             Log.i("IoncherHook", "Gesture retained by stock: Ioncher is not resolved HOME"); return false;
         }
         if (!checkForeground) return true;
+        return isFullscreenApp(ForegroundTasks.current(context));
+    }
+    private boolean isFullscreenApp(ActivityManager.RunningTaskInfo foreground) {
+        if (foreground == null) return false;
         try {
-            var foreground = ForegroundTasks.current(context);
-            if (foreground == null) return false;
             Object config = field(foreground, "configuration");
             Object window = field(config, "windowConfiguration");
             if ((Integer) window.getClass().getMethod("getWindowingMode").invoke(window) != 1 ||
@@ -352,7 +392,9 @@ final class InteractiveRecents {
                 Log.i("IoncherHook", "Gesture retained by stock: foreground not a fullscreen app"); return false;
             }
             return true;
-        } catch (Throwable unknown) { Log.w("IoncherHook", "Gesture task contract unavailable", unknown); return false; }
+        } catch (ReflectiveOperationException | RuntimeException unknown) {
+            Log.w("IoncherHook", "Gesture task contract unavailable", unknown); return false;
+        }
     }
     void clientDied() { main.post(() -> {
         if (history != null) history.close();
@@ -413,6 +455,7 @@ final class InteractiveRecents {
         };
         IBinder lifetime;
         IBinder.DeathRecipient inputDeath;
+        volatile long gestureDownAt, homeRequestedAt;
         GestureInput inputOrder;
         float pendingProgress, pendingVelocity, pendingHorizontal;
         boolean inputQueued;
@@ -714,7 +757,9 @@ final class InteractiveRecents {
                     if (!firstSurface) {
                         firstSurface = true;
                         Log.i("IoncherHook", "First recents surface frame: admissionMs=" +
-                            (SystemClock.uptimeMillis() - admittedAt) + ", shellMotion=" + shellOwnsMotion);
+                            (SystemClock.uptimeMillis() - admittedAt) + ", downToFrameMs=" +
+                            (gestureDownAt > 0 ? SystemClock.uptimeMillis() - gestureDownAt : -1) +
+                            ", shellMotion=" + shellOwnsMotion);
                     }
                 }
             } catch (ReflectiveOperationException | RuntimeException error) {
@@ -839,7 +884,7 @@ final class InteractiveRecents {
                 if (done.get()) { inherited.restore(); return; }
                 try {
                     access.handoff(runner, inherited);
-                    access.start(homeIntent(), runner, () -> !done.get(), error -> {
+                    access.start(this::homeIntent, runner, () -> !done.get(), error -> {
                         Log.w("IoncherHook", "Shell recents start failed; stock retained", error);
                         main.post(() -> finish(false));
                     });
@@ -992,6 +1037,9 @@ final class InteractiveRecents {
                         client.recentsTakeover(id, poses, value, target, speed, offset);
                     }
                     @Override public void complete(boolean home) { main.post(() -> {
+                        if (home && homeRequestedAt > 0)
+                            Log.i("IoncherHook", "HOME gesture releaseToCommitMs=" +
+                                (SystemClock.uptimeMillis() - homeRequestedAt));
                         if (shellOwnsMotion && !done.get()) {
                             endReason = home ? "shell-home-commit" : "shell-reopen-commit"; finish(home);
                         }
@@ -1254,10 +1302,11 @@ final class InteractiveRecents {
             }
             if (published) client.recentsEnded(id, cancelled);
             Log.i("IoncherHook", "Interactive recents completed; cancelled=" + cancelled +
-                ", reason=" + endReason);
+                ", reason=" + endReason + ", releaseToCleanupMs=" +
+                (homeRequestedAt > 0 ? SystemClock.uptimeMillis() - homeRequestedAt : -1));
         }
     }
-    private static Object field(Object object, String name) throws Exception {
+    private static Object field(Object object, String name) throws ReflectiveOperationException {
         return object.getClass().getField(name).get(object);
     }
     private static Object privateField(Object object, String name) throws Exception {

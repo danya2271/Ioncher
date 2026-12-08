@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-08. Version 0.1.21-dev, protocol 14, versionCode 23.
+Updated: 2026-12-09. Version 0.1.22-dev, protocol 14, versionCode 24.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,30 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.21 motion, quick switch and PiP
+## Current 0.1.22 HOME gesture admission
+
+Provider input selects HOME history or an app gesture using one foreground-task snapshot,
+which app admission also uses for fullscreen and PiP classification. HOME history avoids
+another synchronous foreground lookup on the direction-lock sample; it still revalidates
+foreground HOME before publishing the catalogue. Re-catching an owned session keeps the
+existing motion/ownership path and does not query a new foreground task.
+
+The stock Quickstep Binder relay refreshes configured component, system privilege and UID
+at handshake/new-gesture admission. Every subsequent touch sample still checks the caller
+UID, but does not query PackageManager. A failed refresh invalidates the cached identity.
+HOME PendingIntent preparation runs on the captured Shell executor with cancellation
+checks before preparation and invocation; watchdog/controller completion remains required.
+HOME history does not hold a Shell transition open. Its recovery timeout is armed before
+the asynchronous catalogue load. No gesture slop or native animation duration was shortened
+in this revision.
+
+Timing diagnostics now separate DOWN-to-admission, DOWN-to-first-surface,
+release dispatch, release-to-commit and release-to-cleanup. They contain only timing and
+state, never surface capabilities. Physical gesture latency and visual smoothness have not
+been measured for this revision: ADB currently exposes only an AOSP Android 14 emulator
+without LSPosed injection. Android 15–17 and OEM input layouts remain unverified.
+
+## 0.1.21 motion, quick switch and PiP
 
 PiP manifest declarations alone no longer route a fullscreen HOME gesture to the stock
 launcher path. For a fullscreen task, the hook checks the current window mode, manifest
