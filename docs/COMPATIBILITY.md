@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-08. Version 0.1.17-dev, protocol 13, versionCode 19.
+Updated: 2026-12-08. Version 0.1.18-dev, protocol 14, versionCode 20.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,67 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.17 overview and interrupted launches
+## Current 0.1.18 motion, quick switch and PiP
+
+Protocol 14 adds Shell window-lifecycle notices. Fullscreen icon/window motion now runs
+on the Shell Choreographer with the shared native-backed `WindowTrajectory`; it applies
+window, wallpaper, HOME and blur in one local transaction without a per-frame launcher
+Binder round trip. Launcher math remains the fallback/shared reference. Artwork loads
+off Shell and is adopted only while its lease is live. Same-task merges stop the old
+clock, adopt Shell's current pose and have only one writer. Commit acknowledgement and
+bounded completion recovery remain required. These changes remove work from the frame
+path; physical frame pacing has not been measured.
+
+HOME history uses an app-owned transparent full-screen Dialog with public blur-behind,
+so desktop/wallpaper can blur without blurring the task cards. On HOME/selection its
+window releases touch interception; ending history restores the panel and removes the
+window. Hardware/OEM blur availability is not guaranteed. Instrumentation verifies flags,
+radius, repeated cleanup and panel restoration, not screenshot-level blur quality.
+Native and Java gesture policy distinguish slow holds/subpixel jitter from fast HOME
+flings. Gesture slop/cancellation and reverse-to-app decisions are retained.
+
+Rapid launch preparation and dispatch share an IPC worker; superseded pending attempts
+cannot launch or claim a resume. Window launch tickets and live-recents join requests
+are bounded separately instead of one request overwriting another. Each arriving window
+consumes only its matching request; HOME cannot complete while another admitted launch
+is still waiting within its deadline. Platform task callbacks may still arrive in batches
+or with changed surface identities; unsupported combinations retain the Shell recovery
+path, and complete physical overlap semantics remain unverified.
+
+Quick switch now uses a stable spatial inventory rather than resetting it five seconds
+after a launch. MRU changes caused by quick switch do not reorder neighbours. A new task,
+manual focus change or explicit reset starts a new inventory; removed tasks are skipped.
+The controller waits for the requested foreground task before executing the next queued
+direction (queue capped at eight, focus timeout one second); delayed acknowledgements
+cannot replay cleared gestures. Fullscreen focused primary-display/user tasks are chosen
+from a bounded inventory, ignoring pinned overlays. A saturated/unknown inventory refuses
+selection. Horizontal switching is still release-triggered; live two-window tracking and
+ROM-specific animation appearance are not established.
+
+PiP-declaring activities bypass Ioncher's ordinary icon/window transition ownership.
+The initial vertical gesture defers starting transient recents until release: HOME uses
+an ordinary HOME launch, retaining platform auto-enter and legacy user-leave behavior;
+holding selects recents. Leaving that overview HOME restores the app/controller before
+ordinary HOME dispatch. Pinned windows are not adopted as gesture-owner surfaces.
+PiP-compatible launches during live-recents overlap fall back to platform handling.
+This is a platform-managed PiP path, not a custom finger-tracked PiP shrink animation.
+
+An Android 14 platform-signed temporary probe loaded production catalogue/controller/
+foreground-policy classes and passed real A -> B -> A -> B -> C -> B task switching,
+ordinary HOME auto-PiP, HOME selection behind the pinned overlay and fullscreen task
+expansion. It did not install LSPosed hooks, replay physical gestures or validate a
+recents-controller -> HOME PiP handoff. The latter, rapid PiP entry/exit, video-player
+specific behavior, physical device/OEM quirks and Android 15–17 remain unverified.
+An earlier probe raced HOME before video resume; another tried expansion during PiP
+entry and failed. The successful run waited for resume and used ordinary task resume
+after PiP entry. Temporary probe applications were removed afterwards.
+
+The NE2213 remains disconnected; 0.1.18 has not been installed on it. This revision also
+contains the previously uncommitted HOME-blur/gesture/window-clock follow-up to 0.1.17.
+No system_server hook, TransitionPlayer replacement, SELinux or scheduler change is used.
+Update all four payload APKs/module together and reload injected processes.
+
+## 0.1.17 overview and interrupted launches
 
 Protocol 13 adds a separate, bounded app-origin task catalogue and sanitized thumbnail
 requests. These entries never contain leashes. Only the live transition inventory

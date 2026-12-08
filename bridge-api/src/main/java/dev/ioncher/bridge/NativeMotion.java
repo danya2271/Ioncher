@@ -328,7 +328,7 @@ public final class NativeMotion {
             double weight = 1 - Math.exp(-dt / 24);
             s[5] += (sample - s[5]) * weight;
         }
-        if (Math.abs(s[2] - y) > s[9] * .08) s[7] = time;
+        if (dt > 0 && Math.abs((s[2] - y) * 1000 / dt / s[8]) > .32) s[7] = time;
         s[2] = y; s[6] = time;
         if (s[11] == 0 && s[3] > s[9] && s[3] > Math.abs(x - s[0]) * 1.3) s[11] = 1;
         publishGesture(s);
@@ -353,7 +353,8 @@ public final class NativeMotion {
         if (time < s[6]) { s[10] = 0; return 3; }
         gestureMoveJava(s, x, y, time); s[10] = 0;
         if (cancelled || s[11] == 0 || s[12] < .04 || s[5] < -.35) return 3;
-        if (time - s[7] >= 140 && s[12] >= .12) return 2;
+        if (s[12] >= .10 && Math.abs(s[5]) <= .32 &&
+            (time - s[7] >= 90 || (s[12] >= .22 && Math.abs(s[5]) <= .22))) return 2;
         if (s[12] >= .16 || s[5] > .45) return 1;
         return 3;
     }

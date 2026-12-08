@@ -8,6 +8,7 @@ public final class LaunchAttempt {
     public boolean pending() { return state.get() == 0; }
     public boolean dispatch() { return state.compareAndSet(0, 1); }
     public boolean claimResume() { return state.compareAndSet(0, 2); }
-    public boolean resumeHandled() { return state.get() >= 2; }
+    public boolean resumeHandled() { int value = state.get(); return value == 2 || value == 3; }
     public boolean abortResume() { return state.compareAndSet(2, 3); }
+    public boolean cancel() { return state.compareAndSet(0, 4); }
 }

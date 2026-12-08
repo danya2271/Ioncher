@@ -1,16 +1,17 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.17-dev, protocol 13, versionCode 19**.
+adapter. Current development build: **0.1.18-dev, protocol 14, versionCode 20**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
-The 0.1.17 revision adds app-origin task history, a directional older-left/newer-right
-overview stack and bounded Shell-local open/close overlap, including repeated-task reuse.
-It also fixes forwarded HOME taps during Shell-owned returns. Quick switch requests a
-directional slide on release; fully finger-tracked horizontal switching remains incomplete.
-The 0.1.16 provider recovery checks are retained. Physical gestures, frame pacing and
-lock/unlock recovery still need device verification.
+The 0.1.18 revision runs ordinary window motion on Shell's frame clock, adds HOME-history
+background blur, tolerates small hold jitter and fixes overlapping launch admission.
+Quick switch preserves spatial neighbours and waits for focus before applying the next
+gesture, so reversing direction returns through the same apps. PiP-compatible apps keep
+ordinary platform HOME behavior; pinned overlays no longer replace the fullscreen gesture
+owner. Fully finger-tracked horizontal switching remains incomplete. Physical gestures,
+frame pacing, lock/unlock recovery and Android 15–17 runtime still need device verification.
 
 ## Components
 
@@ -50,7 +51,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.17-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.18-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror
@@ -132,10 +133,11 @@ same pager geometry, including during entry. Selection expands only the chosen t
 recents controller on Shell's queue before admission. Launch IPC and LauncherApps run
 on dedicated executors, separate from app/icon loading.
 
-The app-origin live session and HOME history remain separate. Live overview has a
-15-second recovery timeout, and its inventory consists of Shell's live targets.
-Swipe dismissal currently belongs to HOME history; full task history in app-origin
-recents and interactive two-window horizontal quick switch remain outstanding.
+The app-origin live session and HOME history remain separate. App-origin overview
+combines Shell's live targets with a bounded snapshot-only task catalogue; only live
+targets receive surface motion. Browsing extends the recovery deadline to 120 seconds.
+Swipe dismissal currently belongs to HOME history; dismissing live controller tasks
+and interactive two-window horizontal quick switch remain outstanding.
 Several assistant/taskbar/display callbacks in the configured endpoint are placeholders;
 this is not yet a complete stock launcher replacement. Android 15–17/OEM runtime and
 physical smoothness of this revision remain unverified.

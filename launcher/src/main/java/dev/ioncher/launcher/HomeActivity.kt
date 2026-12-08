@@ -69,6 +69,7 @@ class HomeActivity : Activity() {
     private lateinit var dock: LinearLayout
     private lateinit var spring: NativeSpring
     private lateinit var recentsPanel: RecentsPanel
+    private lateinit var historyBackdrop: dev.ioncher.launcher.ui.HistoryBackdrop
     private lateinit var dropMarker: View
     private lateinit var widgetHost: AppWidgetHost
     private val executor = Executors.newSingleThreadExecutor()
@@ -81,6 +82,7 @@ class HomeActivity : Activity() {
     private var pendingWidget = -1
     private val iconViews = LinkedHashMap<String, MutableList<View>>()
     @Volatile private var launchGeneration = 0
+    private var pendingLaunch: Runnable? = null
     private var wallpaperPage = .5f
     private var visualDepth = 0f
     private val stableIconBounds = LinkedHashMap<String, Rect>()
@@ -131,6 +133,11 @@ class HomeActivity : Activity() {
         buildDrawer()
         recentsPanel = RecentsPanel(this)
         root.addView(recentsPanel, FrameLayout.LayoutParams(-1, -1))
+        historyBackdrop = dev.ioncher.launcher.ui.HistoryBackdrop(this, root, recentsPanel)
+        HistoryAnimation.backdrop = { visible, depth ->
+            if (visible) { historyBackdrop.show(); historyBackdrop.progress(depth) } else historyBackdrop.hide()
+        }
+        HistoryAnimation.backdropReturning = historyBackdrop::returningHome
         RecentsAnimation.host = recentsPanel
         dropMarker = View(this).apply {
             background = rounded(0x38FFFFFF, 20)
@@ -218,8 +225,10 @@ class HomeActivity : Activity() {
         HomeSurfaceAnimator.target = null
         HomeSurfaceAnimator.environment = null
         RecentsAnimation.environment = null
+        historyBackdrop.hide(); HistoryAnimation.backdrop = null; HistoryAnimation.backdropReturning = null
         main.removeCallbacks(publishTargets)
         launchGeneration++
+        pendingLaunch?.run(); pendingLaunch = null
         RecentsAnimation.host = null
         RecentsAnimation.iconTarget = null
         executor.shutdownNow()
@@ -701,26 +710,24 @@ class HomeActivity : Activity() {
         closeDrawer()
         val bridge = BridgeState.systemUi
         val token = ++launchGeneration
-        val start = {
-            if (!isDestroyed && token == launchGeneration) try {
-                val options = bounds?.let {
-                    val xy = IntArray(2); root.getLocationOnScreen(xy)
-                    ActivityOptions.makeScaleUpAnimation(root, it.left - xy[0], it.top - xy[1],
-                        it.width(), it.height()).toBundle()
-                }
-                launches.execute {
-                    if (isDestroyed || token != launchGeneration) return@execute
-                    try { repository.launcherApps.startMainActivity(app.component, app.user, bounds, options) }
-                    catch (_: RuntimeException) { main.post { toast("Приложение недоступно или профиль заблокирован") } }
-                }
-            } catch (_: RuntimeException) { toast("Приложение недоступно или профиль заблокирован") }
+        pendingLaunch?.run(); pendingLaunch = null
+        val options = bounds?.let {
+            val xy = IntArray(2); root.getLocationOnScreen(xy)
+            ActivityOptions.makeScaleUpAnimation(root, it.left - xy[0], it.top - xy[1],
+                it.width(), it.height()).toBundle()
         }
+        val dispatchApp = {
+            if (!isDestroyed && token == launchGeneration) {
+                try { repository.launcherApps.startMainActivity(app.component, app.user, bounds, options) }
+                catch (_: RuntimeException) { main.post { if (!isDestroyed) toast("Приложение недоступно или профиль заблокирован") } }
+            }
+        }
+        val start = { if (!isDestroyed && !launches.isShutdown) launches.execute(dispatchApp) }
         if (bridge == null || bounds == null) { start(); return }
         // Binder admission completes before launching. A deadline preserves ordinary HOME if
         // SystemUI stops answering; never block the UI looper on privileged IPC.
         val requestTime = android.os.SystemClock.uptimeMillis()
         val attempt = dev.ioncher.launcher.motion.LaunchAttempt()
-        val dispatch = Runnable { if (attempt.dispatch()) start() }
         val deadline = Runnable {
             if (attempt.dispatch()) {
                 start()
@@ -728,6 +735,10 @@ class HomeActivity : Activity() {
             }
         }
         main.postDelayed(deadline, 120)
+        pendingLaunch = Runnable {
+            main.removeCallbacks(deadline)
+            if (attempt.cancel()) launchIpc.execute { runCatching { bridge.cancelLaunch(requestTime) } }
+        }
         val claim = object : dev.ioncher.bridge.ILaunchClaim.Stub() {
             private fun authenticate(uptime: Long) {
                 check(uptime == requestTime)
@@ -750,7 +761,7 @@ class HomeActivity : Activity() {
             }
         }
         launchIpc.execute {
-            if (attempt.pending()) {
+            if (!isDestroyed && token == launchGeneration && attempt.pending()) {
                 val resumed = runCatching { bridge.resumeReturningApp(app.component.flattenToString(),
                     app.user, requestTime, claim) }.getOrDefault(false)
                 if (resumed || attempt.resumeHandled()) {
@@ -759,10 +770,15 @@ class HomeActivity : Activity() {
                     main.removeCallbacks(deadline)
                     return@execute
                 }
-                if (attempt.pending()) runCatching { bridge.prepareLaunch(app.component.flattenToString(),
+                if (token == launchGeneration && attempt.pending()) runCatching { bridge.prepareLaunch(app.component.flattenToString(),
                     app.user, bounds, requestTime) }
             }
-            main.post(dispatch)
+            // Admission and actual dispatch share the same worker. A newer request cannot
+            // replace this ticket while the launch is waiting on another executor/main post.
+            if (token == launchGeneration && attempt.dispatch()) {
+                main.removeCallbacks(deadline)
+                dispatchApp()
+            } else if (token != launchGeneration) runCatching { bridge.cancelLaunch(requestTime) }
         }
     }
     private fun appMenu(app: AppEntry) {

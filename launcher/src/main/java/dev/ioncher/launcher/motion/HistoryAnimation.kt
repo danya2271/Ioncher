@@ -17,7 +17,11 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
         fun thumbnail(taskId: Int, image: Bitmap?)
         fun removeTask(taskId: Int)
     }
-    companion object { @Volatile var active = false }
+    companion object {
+        @Volatile var active = false
+        var backdrop: ((Boolean, Float) -> Unit)? = null
+        var backdropReturning: (() -> Unit)? = null
+    }
     private val main = Handler(Looper.getMainLooper())
     private var id = 0L
     private var session: IHistorySession? = null
@@ -38,11 +42,13 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
             id = sessionId; session = commands; ids = tasks.map { it.getInt("taskId") }.toSet()
             val current = ++token
             progress = 0f; destination = Protocol.GESTURE_DRAG; active = true
+            backdrop?.invoke(true, 0f)
             motion = FrameMotion { value ->
                 if (token == current && session != null) {
                     progress = value
                     host.progress(value)
                     RecentsAnimation.environment?.invoke(value)
+                    backdrop?.invoke(true, value)
                 }
             }
             host.showHistory(tasks.toList(), { task -> select(current, task) }, { task -> dismiss(current, task) },
@@ -57,13 +63,14 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
             if (target == Protocol.GESTURE_DRAG) {
                 progress = value; RecentsAnimation.host?.progress(value)
                 RecentsAnimation.environment?.invoke(value)
+                backdrop?.invoke(true, value)
             } else settle(token, target == Protocol.GESTURE_RECENTS)
         }
     }
     private fun settle(current: Long, show: Boolean) {
         if (current != token || session == null || pendingAction) return
         destination = if (show) Protocol.GESTURE_RECENTS else Protocol.GESTURE_CANCEL
-        if (!show) RecentsAnimation.host?.returningHome()
+        if (!show) { RecentsAnimation.host?.returningHome(); backdropReturning?.invoke() }
         val start = progress
         val end = if (show) 1f else 0f
         motion?.close()
@@ -72,6 +79,7 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
                 progress = start + (end - start) * fraction
                 RecentsAnimation.host?.progress(progress)
                 RecentsAnimation.environment?.invoke(progress)
+                backdrop?.invoke(true, progress)
                 if (!show && fraction == 1f) closeCurrent(true)
             }
         }
@@ -80,6 +88,7 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
     private fun select(current: Long, task: Int) {
         if (current != token || task !in ids || session == null || pendingAction) return
         pendingAction = true
+        backdropReturning?.invoke()
         // Platform owns the task-open transition; don't fade HOME to fake a live app transform.
         runCatching { session?.launchTask(id, task) }.onFailure { closeCurrent(true) }
         main.postDelayed(actionTimeout, 1500)
@@ -128,6 +137,7 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
         motion?.close(); motion = null
         requested.clear(); ids = emptySet(); pendingAction = false
         if (active) {
+            backdrop?.invoke(false, 0f)
             RecentsAnimation.host?.hide(); RecentsAnimation.environment?.invoke(0f)
             active = false
         }

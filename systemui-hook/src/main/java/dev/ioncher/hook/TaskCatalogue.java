@@ -80,13 +80,11 @@ final class TaskCatalogue {
         return List.copyOf(accepted);
     }
     boolean homeOnTop() {
-        var tasks = context.getSystemService(ActivityManager.class).getRunningTasks(1);
-        return !tasks.isEmpty() && tasks.get(0).topActivity != null &&
-            Protocol.LAUNCHER_PACKAGE.equals(tasks.get(0).topActivity.getPackageName());
+        return ForegroundTasks.isHome(ForegroundTasks.current(context));
     }
     int foregroundTask() {
-        var tasks = context.getSystemService(ActivityManager.class).getRunningTasks(1);
-        return tasks.isEmpty() ? -1 : tasks.get(0).taskId;
+        var task = ForegroundTasks.current(context);
+        return task == null ? -1 : task.taskId;
     }
     boolean launch(int id) throws ReflectiveOperationException {
         return (Integer) launch.invoke(service, id, ActivityOptions.makeBasic().toBundle()) >= 0;

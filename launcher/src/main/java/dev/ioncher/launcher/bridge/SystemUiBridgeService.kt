@@ -103,6 +103,9 @@ class SystemUiBridgeService : Service() {
             }
         }
         override fun cancel(id: Long) { authenticate(); animator.cancel(id) }
+        override fun windowMotionState(id: Long, active: Boolean) {
+            authenticate(); require(id > 0); animator.shellState(id, active)
+        }
         override fun retargetWindow(id: Long, opening: Boolean) {
             authenticate(); require(id > 0); animator.retarget(id, opening)
         }
@@ -125,6 +128,7 @@ class SystemUiBridgeService : Service() {
                         it.getString("package")?.length in 1..256 &&
                         it.getParcelable("leash", android.view.SurfaceControl::class.java)?.isValid == true
                 })
+                history.close()
                 recents.start(id, tasks, commands)
             } catch (error: RuntimeException) {
                 tasks?.forEach {

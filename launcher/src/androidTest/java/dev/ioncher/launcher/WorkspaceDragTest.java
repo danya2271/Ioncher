@@ -52,6 +52,22 @@ public class WorkspaceDragTest {
                 .injectInputEvent(event, true));
         } finally { event.recycle(); }
     }
+    private Rect libraryReady() throws Exception {
+        Rect bounds = new Rect();
+        var ready = new java.util.concurrent.atomic.AtomicBoolean();
+        long deadline = SystemClock.uptimeMillis() + 4000;
+        do {
+            main(() -> {
+                GridLayout library = (GridLayout) field(activity.getActivity(), "drawerGrid");
+                var root = (dev.ioncher.launcher.ui.DrawerGestureLayout) field(activity.getActivity(), "root");
+                ready.set(root.getProgress() >= .98f && library.getChildCount() > 0 &&
+                    library.getChildAt(0).getGlobalVisibleRect(bounds));
+            });
+            if (ready.get()) return bounds;
+            SystemClock.sleep(32);
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("Library did not finish opening/loading within four seconds");
+    }
     @Test public void libraryLongPressDropsIntoChosenCellAndSurvivesRecreation() throws Exception {
         var target = InstrumentationRegistry.getInstrumentation().getTargetContext();
         List<AppEntry> apps = new AppRepository(target).load();
@@ -67,7 +83,7 @@ public class WorkspaceDragTest {
                 invoke(activity.getActivity(), "openDrawer");
             });
             SystemClock.sleep(650);
-            Rect start = new Rect();
+            Rect start = libraryReady();
             main(() -> {
                 GridLayout library = (GridLayout) field(activity.getActivity(), "drawerGrid");
                 View tile = library.getChildAt(0);
@@ -128,7 +144,7 @@ public class WorkspaceDragTest {
             invoke(activity.getActivity(), "openDrawer");
         });
         SystemClock.sleep(650);
-        Rect start = new Rect();
+        Rect start = libraryReady();
         main(() -> {
             GridLayout library = (GridLayout) field(activity.getActivity(), "drawerGrid");
             assertTrue(library.getChildAt(0).getGlobalVisibleRect(start));

@@ -4,6 +4,16 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class RecentsGestureTest {
+    @Test public void smallHoldJitterAndSlowDeliberateTravelEnterOverview() {
+        for(int hz : new int[]{60,90,120}) {
+            var gesture = begin();gesture.move(500,2090,1100);
+            for(int n=1;n<=(int)(hz*.12);n++)gesture.move(500,2090+(n%2==0?-2:2),1100+n*1000/hz);
+            assertEquals(Protocol.GESTURE_RECENTS,gesture.end(500,2090,1230,false));
+        }
+        var gesture=begin();
+        for(int n=1;n<=12;n++)gesture.move(500,2390-n*40,1000+n*100);
+        assertEquals(Protocol.GESTURE_RECENTS,gesture.end(500,1910,2200,false));
+    }
     private RecentsGesture begin() {
         var gesture = new RecentsGesture();
         gesture.begin(500, 2390, 1000, 2400, 20);

@@ -50,7 +50,9 @@ void gesture_move(GestureState& s, double x, double y, std::int64_t time) {
         const double weight = 1 - std::exp(-dt / 24);
         s[velocity] += (sample - s[velocity]) * weight;
     }
-    if (std::abs(s[previous_y] - y) > s[slop] * .08) s[last_motion] = static_cast<double>(time);
+    // Track the last deliberate fast movement, not subpixel hand tremor during a hold.
+    if (dt > 0 && std::abs((s[previous_y] - y) * 1000 / dt / s[height]) > .32)
+        s[last_motion] = static_cast<double>(time);
     s[previous_y] = y; s[previous_time] = static_cast<double>(time);
     if (!s[dragging] && s[displacement] > s[slop] &&
         s[displacement] > std::abs(x - s[start_x]) * 1.3) s[dragging] = 1;
@@ -69,7 +71,9 @@ Destination gesture_end(GestureState& s, double x, double y, std::int64_t time, 
     s[down] = 0;
     if (cancelled || !s[dragging] || s[progress] < .04 || s[velocity] < -.35)
         return Destination::cancel;
-    if (static_cast<double>(time) - s[last_motion] >= 140 && s[progress] >= .12)
+    if (s[progress] >= .10 && std::abs(s[velocity]) <= .32 &&
+        (static_cast<double>(time) - s[last_motion] >= 90 ||
+         (s[progress] >= .22 && std::abs(s[velocity]) <= .22)))
         return Destination::overview;
     if (s[progress] >= .16 || s[velocity] > .45) return Destination::home;
     return Destination::cancel;

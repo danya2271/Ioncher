@@ -23,6 +23,15 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
     private val thread = HandlerThread("IoncherWindowMotion").apply { start() }
     private val animation = Handler(thread.looper)
     private val running = linkedMapOf<Long, Animation>()
+    private val shellRunning = mutableSetOf<Long>()
+    fun shellState(id: Long, started: Boolean) {
+        animation.post {
+            if (started) {
+                if (shellRunning.size < 8) shellRunning.add(id)
+            } else shellRunning.remove(id)
+            active = running.isNotEmpty() || shellRunning.isNotEmpty()
+        }
+    }
     private inner class Animation(
         val id: Long, val leash: SurfaceControl, val source: Rect,
         val destination: Rect, val opening: Boolean, val finish: ITransitionFinish, val app: String, val taskId: Int,
@@ -101,7 +110,7 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
             leash.release()
             running.remove(id, this)
             // Do not let old queued cleanup erase a newer transition's terminal artwork.
-            active = running.isNotEmpty()
+            active = running.isNotEmpty() || shellRunning.isNotEmpty()
             main.post {
                 if (!active) {
                     environment?.invoke(0f)
@@ -131,7 +140,7 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
             if (source.isEmpty || launchIcon.isEmpty || !leash.isValid) {
                 leash.release()
                 runCatching { completion.finish(id) }
-                active = running.isNotEmpty()
+                active = running.isNotEmpty() || shellRunning.isNotEmpty()
                 return@post
             }
             if (running.size >= 8 || running.containsKey(id)) {
@@ -153,6 +162,6 @@ class HomeSurfaceAnimator(private val authenticate: () -> Unit) {
     }
     fun cancel(id: Long) { animation.post { running[id]?.end(false) } }
     fun retarget(id: Long, opening: Boolean) { animation.post { running[id]?.retarget(opening) } }
-    fun close() { animation.post { running.values.toList().forEach { it.end(true) } } }
-    fun destroy() { animation.post { running.values.toList().forEach { it.end(true) }; thread.quitSafely() } }
+    fun close() { animation.post { shellRunning.clear(); running.values.toList().forEach { it.end(true) }; active = false } }
+    fun destroy() { animation.post { shellRunning.clear(); running.values.toList().forEach { it.end(true) }; active = false; thread.quitSafely() } }
 }

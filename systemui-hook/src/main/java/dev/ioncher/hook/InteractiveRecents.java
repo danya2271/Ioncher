@@ -88,13 +88,17 @@ final class InteractiveRecents {
             }
             Session session = new Session(ids.incrementAndGet());
             try {
+                ActivityManager.RunningTaskInfo foreground = ForegroundTasks.current(context);
+                session.platformGesture = PipTaskPolicy.platformHome(context, foreground);
+                session.pipTask = session.platformGesture;
+                session.platformOrigin = foreground == null ? -1 : foreground.taskId;
                 // Validate all private contracts and arm recovery before direction-locked admission.
                 session.prepareRunner();
                 session.inputOrder = new GestureInput(time);
                 session.lifetime = lifetime;
                 session.inputDeath = () -> main.post(() -> session.finish(false));
                 lifetime.linkToDeath(session.inputDeath, 0);
-                if (!main.postDelayed(session.timeout, 1500)) {
+                if (!main.postDelayed(session.timeout, session.platformGesture ? 15000 : 1500)) {
                     lifetime.unlinkToDeath(session.inputDeath, 0);
                     return 0;
                 }
@@ -213,6 +217,7 @@ final class InteractiveRecents {
         Session session = active;
         if (session != null) {
             if (home && session.published && session.destination == Protocol.GESTURE_RECENTS) {
+                if (session.pipTask) { session.platformHome(); return; }
                 session.destination = Protocol.GESTURE_HOME;
                 access.executor.execute(session::drainInput);
             } else session.finish(home);
@@ -239,8 +244,9 @@ final class InteractiveRecents {
         if (session != null && name != null && session.published && session.shellOwnsMotion &&
             !session.done.get() && eligible(false) &&
             (session.destination == Protocol.GESTURE_HOME || session.joinedLaunch) &&
+            session.launchJoins.size() < 8 &&
             session.localMotion != null && session.localMotion.awaitLaunch(SystemClock.uptimeMillis())) {
-            session.launchJoin = new LaunchJoin(name, new Rect(icon), uptime);
+            session.launchJoins.put(uptime, new LaunchJoin(name, new Rect(icon), uptime));
             return true;
         }
         return finishForLaunch();
@@ -250,8 +256,7 @@ final class InteractiveRecents {
         if (session == null) return;
         ShellRecentsMotion motion = null;
         synchronized (session) {
-            if (session.launchJoin != null && session.launchJoin.uptime() == uptime) {
-                session.launchJoin = null;
+            if (session.launchJoins.remove(uptime) != null) {
                 motion = session.localMotion;
             }
         }
@@ -332,9 +337,9 @@ final class InteractiveRecents {
         }
         if (!checkForeground) return true;
         try {
-            var tasks = context.getSystemService(ActivityManager.class).getRunningTasks(1);
-            if (tasks.isEmpty()) return false;
-            Object config = field(tasks.get(0), "configuration");
+            var foreground = ForegroundTasks.current(context);
+            if (foreground == null) return false;
+            Object config = field(foreground, "configuration");
             Object window = field(config, "windowConfiguration");
             if ((Integer) window.getClass().getMethod("getWindowingMode").invoke(window) != 1 ||
                 (Integer) window.getClass().getMethod("getActivityType").invoke(window) != 1) {
@@ -347,6 +352,18 @@ final class InteractiveRecents {
         if (history != null) history.close();
         if (active != null) active.finish(false);
     }); }
+    private void launchPlatformHome(int expectedTask) {
+        client.worker(() -> {
+            if (!eligible(false)) return;
+            var foreground = ForegroundTasks.current(context);
+            if (foreground == null || foreground.taskId != expectedTask) return;
+            try {
+                context.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                    .setComponent(new ComponentName(Protocol.LAUNCHER_PACKAGE, "dev.ioncher.launcher.HomeActivity"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), android.app.ActivityOptions.makeBasic().toBundle());
+            } catch (RuntimeException error) { Log.w("IoncherHook", "Platform PiP HOME unavailable", error); }
+        });
+    }
     private final class Session {
         final long id;
         final AtomicBoolean done = new AtomicBoolean();
@@ -355,6 +372,13 @@ final class InteractiveRecents {
         final AtomicBoolean controllerFinished = new AtomicBoolean();
         final AtomicBoolean cleaned = new AtomicBoolean();
         final RecentsGesture gesture = new RecentsGesture();
+        volatile boolean platformGesture;
+        boolean pipTask;
+        int platformOrigin = -1;
+        void platformHome() {
+            endReason = "platform-pip-home";
+            finish(false, () -> launchPlatformHome(platformOrigin));
+        }
         dev.ioncher.bridge.ILaunchClaim resumeClaim;
         long resumeUptime;
         void resolveResume(boolean success) {
@@ -365,7 +389,7 @@ final class InteractiveRecents {
         }
         GestureHandoff handoff = new GestureHandoff();
         volatile ShellRecentsMotion localMotion;
-        volatile LaunchJoin launchJoin;
+        final java.util.concurrent.ConcurrentHashMap<Long, LaunchJoin> launchJoins = new java.util.concurrent.ConcurrentHashMap<>();
         volatile boolean joinedLaunch;
         int foregroundTask = -1;
         volatile boolean shellOwnsMotion;
@@ -531,6 +555,7 @@ final class InteractiveRecents {
                 if (sessionId == id) {
                     if (destination == Protocol.GESTURE_HOME) main.post(() -> {
                         if (!done.get() && Session.this.destination != Protocol.GESTURE_HOME) {
+                            if (pipTask) { platformHome(); return; }
                             Session.this.destination = Protocol.GESTURE_HOME;
                             progress(progress);
                         }
@@ -583,6 +608,16 @@ final class InteractiveRecents {
                 horizontal = pendingHorizontal;
             }
             if (active != this || done.get()) return;
+            if (pipTask && destination == Protocol.GESTURE_HOME) {
+                platformHome(); return;
+            }
+            if (platformGesture) {
+                if (destination == Protocol.GESTURE_DRAG) return;
+                if (destination == Protocol.GESTURE_CANCEL) { finish(false); return; }
+                platformGesture = false;
+                start();
+                return;
+            }
             if (localMotion != null && shellOwnsMotion) localMotion.update(progress, destination, velocity, horizontal);
             progress(progress);
         }
@@ -705,21 +740,27 @@ final class InteractiveRecents {
                 return proxy;
         }
         void appeared(Object[] targets) {
-            LaunchJoin pending = launchJoin;
             try {
-                if (done.get() || !shellOwnsMotion || localMotion == null || pending == null ||
-                    targets == null || targets.length != 1 ||
-                    SystemClock.uptimeMillis() - pending.uptime() > 1000 || !eligible(false))
+                if (done.get() || !shellOwnsMotion || localMotion == null ||
+                    targets == null || targets.length != 1 || !eligible(false))
                     throw new IllegalStateException("Unsolicited opening task");
                 Object target = targets[0];
                 ActivityManager.RunningTaskInfo info = (ActivityManager.RunningTaskInfo) field(target, "taskInfo");
+                if (info == null || info.baseActivity == null) throw new IllegalStateException("Opening task missing");
+                LaunchJoin pending = launchJoins.values().stream()
+                    .filter(value -> value.component().getPackageName().equals(info.baseActivity.getPackageName()) &&
+                        SystemClock.uptimeMillis() - value.uptime() <= 1000)
+                    .min(java.util.Comparator.comparingLong(LaunchJoin::uptime)).orElse(null);
+                if (pending == null) throw new IllegalStateException("Opening task has no matching request");
                 Object window = field(target, "windowConfiguration");
                 int task = (Integer) field(target, "taskId");
-                if (info == null || info.baseActivity == null || (Integer) field(info, "userId") != 0 ||
+                if ((Integer) field(info, "userId") != 0 ||
                     !pending.component().getPackageName().equals(info.baseActivity.getPackageName()) ||
                     (Integer) window.getClass().getMethod("getWindowingMode").invoke(window) != 1 ||
                     (Integer) window.getClass().getMethod("getActivityType").invoke(window) != 1)
                     throw new IllegalStateException("Opening task identity mismatch");
+                if (PipTaskPolicy.platformHome(context, info))
+                    throw new IllegalStateException("PiP-compatible opening retains platform transition");
                 SurfaceControl parent = (SurfaceControl) field(target, "leash");
                 SurfaceControl original = originalLeash((Map<?, ?>) privateField(controller, "mLeashMap"), parent);
                 Rect source = (Rect) field(target, "screenSpaceBounds");
@@ -751,7 +792,7 @@ final class InteractiveRecents {
                 }
                 if (iconRequests.add(task)) prepareIcon(info.baseActivity.getPackageName(), parent, task,
                     Math.min(pending.icon().width(), pending.icon().height()));
-                joinedLaunch = true; launchJoin = null; foregroundTask = task;
+                joinedLaunch = true; launchJoins.remove(pending.uptime()); foregroundTask = task;
                 var orderedMetadata = new ArrayList<>(liveMetadata);
                 orderedMetadata.sort(java.util.Comparator.comparingInt(t -> t.getInt("taskId") == task ? 0 : 1));
                 liveMetadata = List.copyOf(orderedMetadata);
@@ -779,6 +820,7 @@ final class InteractiveRecents {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         }
         void start() {
+            if (platformGesture) return;
             loadCatalogue();
             Log.i("IoncherHook", "Requesting interactive Shell recents transition");
             client.beforeGesture(access.poseReady(), inherited -> {
@@ -1086,7 +1128,15 @@ final class InteractiveRecents {
             finish(home, () -> {});
         }
         void finish(boolean home, Runnable after) {
+            if (home && pipTask) {
+                finish(false, () -> { launchPlatformHome(platformOrigin); after.run(); });
+                return;
+            }
             if (!done.compareAndSet(false, true)) return;
+            if (platformGesture && controller == null) {
+                main.post(() -> { cleanup(true); if (!shellCancelled.get()) after.run(); });
+                return;
+            }
             resolveResume(!home && ("shell-reopen-commit".equals(endReason) ||
                 "shell-reopen-fallback".equals(endReason)));
             access.executor.execute(() -> {

@@ -6,6 +6,15 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LaunchAttemptTest {
+    @Test public void supersededPendingAttemptCannotDispatchOrClaimButDoesNotCancelLaunchedApp() {
+        var pending = new LaunchAttempt();
+        assertTrue(pending.cancel()); assertFalse(pending.pending());
+        assertFalse(pending.dispatch()); assertFalse(pending.claimResume());
+        assertFalse(pending.abortResume()); assertFalse(pending.resumeHandled()); assertFalse(pending.cancel());
+        var launched = new LaunchAttempt();assertTrue(launched.dispatch());assertFalse(launched.cancel());
+        var claimed = new LaunchAttempt();assertTrue(claimed.claimResume());assertFalse(claimed.cancel());
+        assertTrue(claimed.abortResume());
+    }
     @Test public void ordinaryDeadlineRejectsLateResumeAndAbort() {
         var attempt = new LaunchAttempt();
         assertTrue(attempt.pending()); assertTrue(attempt.dispatch());

@@ -152,6 +152,21 @@ public class RecentsLifecycleTest {
         });
         main(() -> assertNull(get(fixture[0].interactive, "active")));
     }
+    @Test public void platformPipGestureCompletesWithoutTouchingAnyShellController() {
+        Fixture[] fixture = new Fixture[1];
+        main(() -> {
+            Fixture f = fixture[0] = new Fixture();
+            set(f.session,"platformGesture",true);
+            f.requestFinish();f.requestFinish();
+            assertTrue("Platform HOME queued a Shell operation",f.queue.isEmpty());
+            assertEquals(0,f.finishes);assertEquals(0,f.pending.cancels);
+        });
+        main(() -> {
+            Fixture f=fixture[0];
+            assertNull(get(f.interactive,"active"));
+            assertEquals(1,f.afters);assertEquals(0,f.finishes);assertEquals(0,f.pending.cancels);
+        });
+    }
     @Test public void shellCancelBeforeQueuedFinishSuppressesFinishAndTaskLaunch() {
         Fixture[] fixture = new Fixture[1];
         main(() -> {

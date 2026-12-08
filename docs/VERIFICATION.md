@@ -1,5 +1,55 @@
 # Verification — 2026-12-08
 
+## 0.1.18-dev / protocol 14 / versionCode 20
+
+Final source command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: local ignored `out/pip-switch/final-check.log`.
+
+* Native CTest **5/5**, independent of the Android SDK.
+* JVM: launcher **34**, bridge **34**, hook **16 legacy + 16 modern**; **100 total**,
+  no failures, errors or skipped tests.
+* Android 14 / API 34 x86_64 instrumentation: launcher **49/49**, hook **64/64**,
+  configured provider **2/2**; **115 total**, no failures.
+* Tooling/installer **11/11**; all APK/AAR builds, both hook flavors, lint,
+  ARM64/x86_64 libraries, matching signers, zip alignment, KernelSU payload and
+  distribution hash checks passed. Existing lint/deprecation warnings remain.
+* Output: `dist/Ioncher-0.1.18-dev-kernelsu.zip` (**4,948,554 bytes**), companion
+  APKs and `dist/SHA256SUMS`. ZIP SHA-256:
+  `e433918c10c12258a0b4311daa5c72cba89062288bf01cab05201d95e5bebc2f`.
+  Generated artifacts, diagnostic logs and temporary signing keys remain ignored.
+
+Regressions cover stable quick-switch neighbours after MRU promotion and long pauses,
+opposite gestures queued before focus acknowledgement, repeated directions, bounded
+queues, timeout/client-loss/manual-focus recovery and stale acknowledgement rejection.
+Android fixtures cover ignoring pinned overlays when finding the fullscreen gesture
+owner, unsupported/saturated inventories, platform PiP policy and capability-free
+gesture cleanup. Additional tests exercise Shell-local ordinary window motion and
+retargeting without launcher frame replies, the shared trajectory, overlapping launch
+joins, HOME blur-window cleanup and slow-hold/jitter gesture decisions.
+
+An earlier full run failed before drag input because the library's first icon was not
+yet visible in `WorkspaceDragTest`. The isolated test passed; the fixture now waits
+up to four seconds for drawer progress and icon visibility instead of assuming a fixed
+delay is sufficient. The final full run above passed both drag tests. An earlier
+foreground fixture also hit hidden-field restrictions in app instrumentation; it now
+supplies synthetic public task metadata without changing Android hidden-API policy.
+
+A platform-signed temporary probe loaded the production `TaskCatalogue`,
+`QuickSwitchController`, `ForegroundTasks` and `PipTaskPolicy` classes into a separate
+test application. On real AOSP 14 tasks it passed **A -> B -> A -> B -> C -> B**,
+ordinary HOME auto-PiP, focused HOME selection behind the pinned overlay and expansion
+through ordinary task resume. Successful output: `out/pip-switch/probe-expand.log`.
+Earlier attempts raced video resume or PiP entry and failed; the successful probe
+waited for video resume and PiP entry before requesting fullscreen expansion. The
+temporary probe package was removed and Ioncher remains selected HOME.
+
+This probe did not install LSPosed hooks, replay the actual provider gesture path or
+validate a recents-controller-to-HOME PiP handoff. Horizontal switching remains
+release-triggered, without finger-tracked two-window motion. Physical blur cost,
+rapid launch/return visuals, lock/unlock recovery and Android 15–17/OEM runtime remain
+unverified. ADB listed only `emulator-5580`; the NE2213 (`915f38df`) was disconnected.
+**0.1.18 was not installed or tested on the phone.** See `docs/COMPATIBILITY.md`.
+
 ## 0.1.17-dev / protocol 13 / versionCode 19
 
 Final source command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

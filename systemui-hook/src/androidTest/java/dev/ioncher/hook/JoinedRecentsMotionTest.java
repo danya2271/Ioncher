@@ -139,4 +139,19 @@ public class JoinedRecentsMotionTest {
             assertEquals(0,output.completions);assertNull(output.commit);
         });
     }
+    @Test public void twoPendingLaunchesKeepTheirIndependentAdmissionUntilBothArrive() throws Exception {
+        shell((motion,output)->{
+            long now=System.nanoTime();motion.update(.4f,Protocol.GESTURE_HOME,2,0);motion.doFrame(now);
+            assertTrue(motion.awaitLaunch(SystemClock.uptimeMillis()));
+            assertTrue(motion.awaitLaunch(SystemClock.uptimeMillis()));
+            assertTrue(motion.join(task(2),now+50_000_000));
+            motion.doFrame(now+500_000_000);
+            assertNull("First arrival completed with a second window still pending",output.commit);
+            assertTrue("First arrival erased second launch admission",motion.join(task(3),now+500_000_000));
+            motion.doFrame(now+950_000_000);
+            assertEquals(3,output.bounds.length);assertNotNull(output.commit);
+            assertEquals(new RectF(0,0,1080,1920),output.bounds[2]);
+            output.commit.committed(1);assertEquals(1,output.completions);
+        });
+    }
 }

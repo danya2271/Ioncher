@@ -336,6 +336,14 @@ final class BridgeClient implements ServiceConnection {
             catch (RemoteException | RuntimeException error) { onDeath.run(); }
         });
     }
+    void windowMotionState(long id, boolean active) {
+        motion(() -> {
+            try {
+                ILauncherAnimation target = animation;
+                if (target != null) target.windowMotionState(id, active);
+            } catch (RemoteException | RuntimeException error) { onDeath.run(); }
+        });
+    }
     private void pollCapabilities(IIoncherBridge bridge) {
         if (remote != bridge) return;
         try {

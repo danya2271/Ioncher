@@ -26,6 +26,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
     private float[] alpha, radius;
     private boolean joining;
     private volatile long launchDeadline;
+    private int pendingLaunches;
     private int foreground = -1;
     private long[] taskStarted, taskDuration;
     private boolean[] taskOpening;
@@ -39,11 +40,15 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
     /** Keep rendering the old return, but don't commit HOME while a bounded launch arrives. */
     synchronized boolean awaitLaunch(long now) {
         if (closed || endpoint || catchRequested || reopenRequested ||
-            (!joining && destination != Protocol.GESTURE_HOME) || launchCount >= 8) return false;
+            (!joining && destination != Protocol.GESTURE_HOME) || launchCount + pendingLaunches >= 8) return false;
+        pendingLaunches++;
         launchDeadline = now + 750;
         return true;
     }
-    synchronized void cancelLaunch() { launchDeadline = 0; }
+    synchronized void cancelLaunch() {
+        if (pendingLaunches > 0) pendingLaunches--;
+        if (pendingLaunches == 0) launchDeadline = 0;
+    }
     synchronized boolean join(Bundle input, long nanos) {
         if (closed || endpoint || launchDeadline == 0 || android.os.SystemClock.uptimeMillis() > launchDeadline ||
             launchCount >= 8) return false;
@@ -53,7 +58,11 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         Rect source = input.getParcelable("bounds", Rect.class);
         Rect icon = input.getParcelable("icon", Rect.class);
         if (task < 0 || source == null || source.isEmpty() || icon == null || icon.isEmpty()) return false;
-        generation++; launchDeadline = 0; launchCount++;
+        if (existing < 0 && tasks.length >= 8) return false;
+        generation++;
+        if (pendingLaunches > 0) pendingLaunches--;
+        if (pendingLaunches == 0) launchDeadline = 0;
+        launchCount++;
         if (!joining) {
             taskStarted = new long[tasks.length]; taskDuration = new long[tasks.length];
             taskOpening = new boolean[tasks.length];
@@ -77,7 +86,6 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
             clock.removeFrameCallback(this); queued = true; clock.postFrameCallback(this);
             return true;
         }
-        if (tasks.length >= 8) return false;
         int count = tasks.length + 1;
         states = java.util.Arrays.copyOf(states, count); icons = java.util.Arrays.copyOf(icons, count);
         tasks = java.util.Arrays.copyOf(tasks, count); bounds = java.util.Arrays.copyOf(bounds, count);

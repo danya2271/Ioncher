@@ -24,12 +24,25 @@ final class HistoryOverview {
     private final BooleanSupplier allowed;
     private final AtomicLong ids = new AtomicLong();
     private volatile Session active;
-    private final QuickSwitchOrder switchOrder = new QuickSwitchOrder(); // worker only
-    private final AtomicBoolean switching = new AtomicBoolean();
+    private final QuickSwitchController switching;
     HistoryOverview(Context context, Handler main, BridgeClient client, BooleanSupplier allowed)
             throws ReflectiveOperationException {
         this.main = main; this.client = client; this.allowed = allowed;
         catalogue = new TaskCatalogue(context);
+        switching = new QuickSwitchController(new QuickSwitchController.Tasks() {
+            @Override public boolean allowed() { return active == null && allowed.getAsBoolean(); }
+            @Override public List<Integer> recent() throws ReflectiveOperationException {
+                return catalogue.load().stream().map(TaskCatalogue.Task::id).toList();
+            }
+            @Override public int foreground() { return catalogue.foregroundTask(); }
+            @Override public boolean launch(int task, int direction) throws ReflectiveOperationException {
+                return catalogue.switchTask(task, direction);
+            }
+        }, (action, delay) -> main.postDelayed(() -> client.worker(() -> {
+            try { action.run(); }
+            catch (RuntimeException error) { Log.w("IoncherHook", "Quick switch acknowledgement failed", error); }
+        }), delay), SystemClock::uptimeMillis);
+
     }
     boolean active() { return active != null; }
     boolean allowed() { return allowed.getAsBoolean(); }
@@ -41,6 +54,7 @@ final class HistoryOverview {
         active = session;
         client.worker(() -> {
             try {
+                switching.reset();
                 List<TaskCatalogue.Task> tasks = catalogue.load();
                 main.post(() -> {
                     if (active != session || session.closed.get() || !allowed.getAsBoolean() || !catalogue.homeOnTop()) {
@@ -77,19 +91,11 @@ final class HistoryOverview {
         if (session != null) progress(session.id, session.progress, Protocol.GESTURE_HOME);
     }
     void quickSwitch(int direction) {
-        if (!allowed.getAsBoolean() || active != null || !switching.compareAndSet(false, true)) return;
+        if (direction != -1 && direction != 1) throw new IllegalArgumentException("Invalid switch direction");
+        if (!allowed.getAsBoolean() || active != null) return;
         client.worker(() -> {
-            try {
-                if (!allowed.getAsBoolean()) return;
-                List<TaskCatalogue.Task> recent = catalogue.load();
-                int foreground = catalogue.foregroundTask();
-                int selected = switchOrder.select(recent.stream().map(TaskCatalogue.Task::id).toList(),
-                    foreground, direction, SystemClock.uptimeMillis());
-                if (selected >= 0 && allowed.getAsBoolean() && catalogue.foregroundTask() == foreground && catalogue.switchTask(selected, direction))
-                    switchOrder.launched(selected, SystemClock.uptimeMillis());
-            } catch (ReflectiveOperationException | RuntimeException error) {
-                Log.w("IoncherHook", "Quick switch refused", error);
-            } finally { switching.set(false); }
+            try { switching.request(direction); }
+            catch (RuntimeException error) { Log.w("IoncherHook", "Quick switch refused", error); }
         });
     }
     private final class Session {

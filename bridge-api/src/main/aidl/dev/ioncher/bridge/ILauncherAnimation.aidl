@@ -28,4 +28,5 @@ interface ILauncherAnimation {
     oneway void recentsCatalogue(long sessionId, in Bundle[] tasks, in IHistorySession session);
     oneway void recentsTaskRemoved(long sessionId, int taskId);
     oneway void recentsDepth(long sessionId, float depth, boolean joinedWindows);
+    oneway void windowMotionState(long sessionId, boolean active);
 }

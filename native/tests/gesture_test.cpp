@@ -25,6 +25,17 @@ int main() {
     ioncher::gesture_move(s, 500, 1850, 1300);
     check(ioncher::gesture_end(s, 500, 1850, 1500, false) == D::overview, "Pause did not go Overview");
     check(std::abs(s[13]) < .001, "Pause retained stale velocity");
+    for (const double hz : {60., 90., 120.}) {
+        s = begin();
+        ioncher::gesture_move(s, 500, 2090, 1100);
+        for (int n = 1; n <= static_cast<int>(hz * .12); ++n)
+            ioncher::gesture_move(s, 500, 2090 + (n % 2 ? 2 : -2), 1100 + static_cast<std::int64_t>(n * 1000 / hz));
+        check(ioncher::gesture_end(s, 500, 2090, 1230, false) == D::overview,
+              "Hold jitter fell through to HOME");
+    }
+    s = begin();
+    for (int n = 1; n <= 12; ++n) ioncher::gesture_move(s, 500, 2390 - n * 40, 1000 + n * 100);
+    check(ioncher::gesture_end(s, 500, 1910, 2200, false) == D::overview, "Deliberate slow drag did not open overview");
     s = begin();
     ioncher::gesture_move(s, 500, 2200, 1200);
     ioncher::gesture_move(s, 500, 2000, 1400);

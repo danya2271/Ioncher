@@ -1,0 +1,71 @@
+package dev.ioncher.hook;
+
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Choreographer;
+import dev.ioncher.bridge.IFrameCommit;
+import dev.ioncher.bridge.WindowTrajectory;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** One Shell vsync -> native trajectory -> one compositor transaction, with commit recovery. */
+final class ShellWindowMotion implements Choreographer.FrameCallback {
+    interface Output {
+        void frame(RectF bounds,float alpha,float depth,float radius,IFrameCommit committed);
+        void complete();
+        void failed();
+    }
+    private final Output output;
+    private final float[] source,icon;
+    private final Choreographer clock=Choreographer.getInstance();
+    private final Handler owner=new Handler(Looper.myLooper());
+    private final RectF bounds=new RectF();
+    private WindowTrajectory state;
+    private long lastTime;
+    private int generation;
+    private boolean closed,endpoint,completed;
+    private final Runnable fallback;
+    ShellWindowMotion(Rect source,Rect icon,boolean opening,double[] snapshot,Output output) {
+        this.source=rect(source);this.icon=rect(icon);this.output=output;
+        fallback=()->{if(!closed && endpoint)complete();};
+        state=new WindowTrajectory(this.source,this.icon,opening,snapshot);
+    }
+    private static float[] rect(Rect r){return new float[]{r.left,r.top,r.right,r.bottom};}
+    void start(){lastTime=System.nanoTime();publish(false);if(!closed)clock.postFrameCallback(this);}
+    void retarget(boolean opening){
+        if(closed)return;
+        generation++;endpoint=false;owner.removeCallbacks(fallback);
+        state=new WindowTrajectory(source,icon,opening,state.snapshot());lastTime=System.nanoTime();
+        clock.removeFrameCallback(this);clock.postFrameCallback(this);
+    }
+    @Override public void doFrame(long nanos){
+        if(closed || endpoint)return;
+        if(nanos<=lastTime){clock.postFrameCallback(this);return;}
+        try {
+            long next=Math.max(lastTime,nanos);
+            state.step((next-lastTime)/1e9);lastTime=next;
+            boolean terminal=state.settled();if(terminal)state.terminal();
+            publish(terminal);
+            if(!closed && !endpoint)clock.postFrameCallback(this);
+        }catch(RuntimeException error){close();output.failed();}
+    }
+    private void publish(boolean terminal){
+        bounds.set((float)state.value(0),(float)state.value(1),(float)state.value(2),(float)state.value(3));
+        IFrameCommit commit=null;
+        if(terminal){
+            endpoint=true;int token=generation;var acknowledged=new AtomicBoolean();
+            owner.postDelayed(fallback,160);
+            commit=new IFrameCommit.Stub(){
+                @Override public void committed(long id){owner.post(()->{
+                    if(!closed && token==generation && acknowledged.compareAndSet(false,true)){
+                        owner.removeCallbacks(fallback);complete();
+                    }
+                });}
+            };
+        }
+        output.frame(bounds,state.alpha(),state.depth(),state.radius(),commit);
+    }
+    private void complete(){if(!completed){completed=true;output.complete();}}
+    void close(){closed=true;generation++;clock.removeFrameCallback(this);owner.removeCallbacks(fallback);}
+}
