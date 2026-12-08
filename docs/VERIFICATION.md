@@ -1,5 +1,29 @@
 # Verification — 2026-12-08
 
+## 0.1.19-dev / protocol 14 / versionCode 21
+
+Final source command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: local ignored `out/dock-launch/release-check.log`.
+
+* Native CTest **5/5**; JVM **100/100**; Android 14 / API 34 x86_64 instrumentation:
+  launcher **50/50**, hook **65/65**, configured provider **2/2**; **117 total**.
+* Tooling/installer **11/11**; Android builds, both hook flavors, lint, ARM64/x86_64
+  libraries, APK signatures/alignment, KernelSU payload and distribution hashes passed.
+  Existing DexKit/deprecation lint warnings remain.
+* Output: `dist/Ioncher-0.1.19-dev-kernelsu.zip` (**4,944,976 bytes**), SHA-256
+  `3ac2858e7f6433b385e3ba2cf5b131bb259870f0b2959c4604ed7fc63a276051`.
+
+The regression fixture puts one app in both the workspace and dock, taps both real tile
+listeners, and verifies that each makes the same SystemUI launch-admission call with the
+pressed icon's distinct visible bounds. A separate SystemUI test verifies that declaring
+PiP support does not exclude fullscreen openings, while fullscreen closes for such apps
+retain the platform path. This validates the regression's cause and the launcher-to-bridge
+contract; it does not exercise an injected transition on-device.
+
+ADB listed only `emulator-5580`. It runs AOSP 14 without the LSPosed hook loaded; visual
+launcher/SystemUI transition behavior and physical-device confirmation remain unverified.
+The NE2213 (`915f38df`) is disconnected. Android 15–17 and OEM behavior remain unverified.
+
 ## 0.1.18-dev / protocol 14 / versionCode 20
 
 Final source command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

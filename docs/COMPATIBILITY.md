@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-08. Version 0.1.18-dev, protocol 14, versionCode 20.
+Updated: 2026-12-08. Version 0.1.19-dev, protocol 14, versionCode 21.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,20 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.18 motion, quick switch and PiP
+## Current 0.1.19 motion, quick switch and PiP
+
+PiP capability alone no longer excludes fullscreen app-opening transitions from the
+Ioncher window adapter. The earlier broad capability check also rejected normal launches
+of PiP-capable apps, which could make dock icons appear to bypass Ioncher motion. Once a
+validated fullscreen closing transition belongs to a PiP-capable app, it remains on the
+platform path to preserve auto-enter and user-leave behavior; pinned windows are rejected
+separately by the fullscreen-mode checks. Dock and workspace tiles share the same launch
+handler, which submits the pressed icon's visible screen bounds as its short-lived ticket.
+An Android instrumentation regression compares those bounds for the same app placed in
+both locations. Device-level visual confirmation still requires LSPosed and a physical
+ROM; the connected AOSP 14 emulator does not have the hook loaded.
+
+## 0.1.18 motion, quick switch and PiP
 
 Protocol 14 adds Shell window-lifecycle notices. Fullscreen icon/window motion now runs
 on the Shell Choreographer with the shared native-backed `WindowTrajectory`; it applies
@@ -66,7 +79,7 @@ An earlier probe raced HOME before video resume; another tried expansion during 
 entry and failed. The successful run waited for resume and used ordinary task resume
 after PiP entry. Temporary probe applications were removed afterwards.
 
-The NE2213 remains disconnected; 0.1.18 has not been installed on it. This revision also
+The NE2213 remains disconnected; 0.1.19 has not been installed on it. This revision also
 contains the previously uncommitted HOME-blur/gesture/window-clock follow-up to 0.1.17.
 No system_server hook, TransitionPlayer replacement, SELinux or scheduler change is used.
 Update all four payload APKs/module together and reload injected processes.

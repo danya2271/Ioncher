@@ -6,7 +6,7 @@ android {
         applicationId = "dev.ioncher.quickstep.config"
         minSdk = 34
         targetSdk = 37
-        versionCode = 20
-        versionName = "0.1.18-dev"
+        versionCode = 21
+        versionName = "0.1.19-dev"
     }
 }

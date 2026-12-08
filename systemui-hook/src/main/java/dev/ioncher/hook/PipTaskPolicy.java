@@ -18,5 +18,9 @@ final class PipTaskPolicy {
         }
     }
     static boolean supports(ActivityInfo info) { return (info.flags & SUPPORTS_PICTURE_IN_PICTURE) != 0; }
+    /** Call after fullscreen validation: entering apps animate; PiP exits retain Shell's path. */
+    static boolean retainFullscreenForPlatform(boolean declaresPip, boolean opening) {
+        return !opening && declaresPip;
+    }
     private PipTaskPolicy() {}
 }

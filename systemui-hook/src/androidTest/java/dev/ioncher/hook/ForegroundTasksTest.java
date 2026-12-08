@@ -59,4 +59,16 @@ public class ForegroundTasksTest {
         assertTrue(PipTaskPolicy.platformHome(context,task(90,1,1,"not.installed.app",true)));
         assertTrue(PipTaskPolicy.platformHome(context,null));
     }
+    @Test public void fullscreenOpeningDoesNotUseThePipHomeExclusion() throws Exception {
+        var context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        var fullscreen=task(90,1,1,"not.installed.app",true);
+        assertFalse(PipTaskPolicy.retainFullscreenForPlatform(true,true));
+        assertTrue(PipTaskPolicy.retainFullscreenForPlatform(true,false));
+        assertFalse(PipTaskPolicy.retainFullscreenForPlatform(false,true));
+        assertFalse(PipTaskPolicy.retainFullscreenForPlatform(false,false));
+        assertFalse(PipTaskPolicy.retainFullscreenForPlatform(PipTaskPolicy.platformHome(context,fullscreen),true));
+        // Actual pinned/split windows are rejected by the fullscreen admission gate,
+        // regardless of which fullscreen activity is behind them.
+        assertNull(ForegroundTasks.select(List.of(task(90,2,1,"test.video",true))));
+    }
 }

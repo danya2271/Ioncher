@@ -699,7 +699,6 @@ final class HomeTransitionController {
             if ((flags & ~(1 | (1 << 10) | (1 << 20))) != 0) return null;
             ActivityManager.RunningTaskInfo task = (ActivityManager.RunningTaskInfo) call(change, "getTaskInfo");
             if (task == null || task.baseActivity == null) return null;
-            if (PipTaskPolicy.platformHome(context, task)) return null;
             Object window = field(field(task, "configuration"), "windowConfiguration");
             if ((Integer) call(window, "getWindowingMode") != 1) return null;
             int activityType = (Integer) call(window, "getActivityType");
@@ -731,6 +730,10 @@ final class HomeTransitionController {
         Rect bounds = new Rect((Rect) call(app, opening ? "getEndAbsBounds" : "getStartAbsBounds"));
         if (bounds.width() < 1 || bounds.height() < 1 || bounds.width() > 16384 || bounds.height() > 16384) return null;
         ActivityManager.RunningTaskInfo task = (ActivityManager.RunningTaskInfo) call(app, "getTaskInfo");
+        // A PiP declaration is not a PiP entry. Fullscreen launches retain icon motion;
+        // closing PiP-compatible apps remains with Shell for auto-enter/user-leave.
+        if (PipTaskPolicy.retainFullscreenForPlatform(
+            PipTaskPolicy.platformHome(context, task), opening)) return null;
         int owner = (Integer) android.os.UserHandle.class.getMethod("getIdentifier")
             .invoke(android.os.Process.myUserHandle());
         if ((Integer) field(task, "userId") != owner) return null;
