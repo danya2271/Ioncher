@@ -21,6 +21,8 @@ final class ShellHomeIcons implements AutoCloseable {
     private boolean ready, closed, releasing;
     private String[] packages = new String[0];
     private final Runnable release = this::close;
+    private Runnable handoffComplete;
+    private final Runnable handoffTimeout = this::finishHandoff;
     private final Runnable renew = new Runnable() {
         @Override public void run() {
             if (closed || releasing) return;
@@ -35,7 +37,7 @@ final class ShellHomeIcons implements AutoCloseable {
         this.shell = shell; this.unavailable = unavailable;
     }
     void hide(String[] packages) {
-        if (closed) return;
+        if (closed || releasing) return;
         this.packages = packages.clone();
         owner.removeCallbacks(renew);
         owner.postDelayed(renew, recents ? 5000 : 500);
@@ -68,6 +70,31 @@ final class ShellHomeIcons implements AutoCloseable {
             tx.setAlpha(home, ready || !maskUntilReady ? alpha : 0f).apply();
         } catch (RuntimeException error) { unavailable.run(); }
     }
+    /** At the terminal pose, keep flying artwork until HOME submits the revealed icon. */
+    void handoff(Runnable completed) {
+        if (closed) { completed.run(); return; }
+        if (releasing) throw new IllegalStateException("Icon handoff already started");
+        releasing = true;
+        generation++; // A delayed hide ack must not write HOME during handoff.
+        owner.removeCallbacks(renew);
+        owner.removeCallbacks(unavailable);
+        handoffComplete = completed;
+        owner.postDelayed(handoffTimeout, 160);
+        client.homeIconState(id, recents, new String[0], new IHomeIconsReady.Stub() {
+            @Override public void ready(long session) {
+                client.authenticateLauncher();
+                if (session == id) shell.execute(ShellHomeIcons.this::finishHandoff);
+            }
+        });
+    }
+    private void finishHandoff() {
+        Runnable completed = handoffComplete;
+        if (completed == null) return;
+        handoffComplete = null;
+        owner.removeCallbacks(handoffTimeout);
+        closed = true;
+        completed.run();
+    }
     void releaseAfter(SurfaceControl.Transaction transaction) {
         if (closed) return;
         // Keep the lease until Shell's final cleanup removes the flying artwork.
@@ -84,5 +111,6 @@ final class ShellHomeIcons implements AutoCloseable {
         owner.removeCallbacks(renew);
         owner.removeCallbacks(unavailable);
         client.homeIconState(id, recents, new String[0], null);
+        finishHandoff();
     }
 }

@@ -469,6 +469,7 @@ final class InteractiveRecents {
         final List<Rect> taskBounds = new ArrayList<>();
         final List<Backdrop> wallpapers = new ArrayList<>();
         ShellHomeIcons homeIcons;
+        boolean homeIconEndpoint; // Shell only: final HOME pose submitted, no early reveal.
         final java.util.LinkedHashSet<String> hiddenIconPackages = new java.util.LinkedHashSet<>();
         SurfaceControl blurLayer;
         BackdropBlur blur;
@@ -757,6 +758,7 @@ final class InteractiveRecents {
                         catch (android.os.RemoteException error) { main.post(() -> finish(false)); }
                     });
                     tx.apply();
+                    homeIconEndpoint = frame.committed() != null && frame.destination() == Protocol.GESTURE_HOME;
                     if (!firstSurface) {
                         firstSurface = true;
                         Log.i("IoncherHook", "First recents surface frame: admissionMs=" +
@@ -1209,45 +1211,55 @@ final class InteractiveRecents {
             resolveResume(!home && ("shell-reopen-commit".equals(endReason) ||
                 "shell-reopen-fallback".equals(endReason)));
             access.executor.execute(() -> {
-                restore(home);
-                try {
-                    if (controller == null) {
-                        // Before onAnimationStart there is no controller capability to finish.
-                        // Cancel only our runner's pending controller, on the same Shell queue.
-                        access.cancelPending(runner);
-                        controllerFinished.set(true);
-                    } else if (!shellCancelled.get() && !finishController(home)) {
-                        access.recoveryFailed();
-                        return;
-                    }
-                } catch (ReflectiveOperationException | RuntimeException error) {
-                    // Keep admission occupied: releasing it here would let another request race
-                    // a Shell transition whose recovery has not been confirmed.
-                    Log.e("IoncherHook", "Pending recents recovery failed; adapter disabled", error);
+                main.removeCallbacks(endpointFallback);
+                if (home && homeIconEndpoint && homeIcons != null && !shellCancelled.get()) {
+                    // done prevents further surface frames. Keep terminal artwork alive
+                    // until the revealed HOME icon is submitted, then finish Shell once.
+                    homeIcons.handoff(() -> finishOnShell(home, after));
+                } else finishOnShell(home, after);
+            });
+        }
+        void finishOnShell(boolean home, Runnable after) {
+            // Cancellation can arrive while the HOME acknowledgement is in flight.
+            if (cleaned.get() || shellCancelled.get()) return;
+            restore(home);
+            try {
+                if (controller == null) {
+                    // Before onAnimationStart there is no controller capability to finish.
+                    // Cancel only our runner's pending controller, on the same Shell queue.
+                    access.cancelPending(runner);
+                    controllerFinished.set(true);
+                } else if (!shellCancelled.get() && !finishController(home)) {
+                    access.recoveryFailed();
                     return;
                 }
-                // Shell's finish implementation enqueues its own cleanup. Keep subsequent task
-                // launches behind that queue entry so they cannot race transition completion.
-                access.executor.execute(() -> main.post(() -> {
-                    cleanup(!home || shellCancelled.get());
-                    if (!shellCancelled.get()) {
-                        // NEW_TASK recents can leave an opening task on top even for toHome.
-                        // Use an ordinary HOME launch after Shell cleanup; never mutate its
-                        // private task lists or finish callback transaction behind its back.
-                        if (home && joinedLaunch) client.worker(() -> {
-                            try {
-                                if (eligible(false)) context.startActivity(new Intent(Intent.ACTION_MAIN)
-                                    .addCategory(Intent.CATEGORY_HOME)
-                                    .setComponent(new ComponentName(Protocol.LAUNCHER_PACKAGE,
-                                        "dev.ioncher.launcher.HomeActivity"))
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                        android.app.ActivityOptions.makeCustomAnimation(context, 0, 0).toBundle());
-                            } catch (RuntimeException error) { Log.w("IoncherHook", "Joined HOME resume failed", error); }
-                        });
-                        after.run();
-                    }
-                }));
-            });
+            } catch (ReflectiveOperationException | RuntimeException error) {
+                // Keep admission occupied: releasing it here would let another request race
+                // a Shell transition whose recovery has not been confirmed.
+                Log.e("IoncherHook", "Pending recents recovery failed; adapter disabled", error);
+                return;
+            }
+            // Shell's finish implementation enqueues its own cleanup. Keep subsequent task
+            // launches behind that queue entry so they cannot race transition completion.
+            access.executor.execute(() -> main.post(() -> {
+                cleanup(!home || shellCancelled.get());
+                if (!shellCancelled.get()) {
+                    // NEW_TASK recents can leave an opening task on top even for toHome.
+                    // Use an ordinary HOME launch after Shell cleanup; never mutate its
+                    // private task lists or finish callback transaction behind its back.
+                    if (home && joinedLaunch) client.worker(() -> {
+                        try {
+                            if (eligible(false)) context.startActivity(new Intent(Intent.ACTION_MAIN)
+                                .addCategory(Intent.CATEGORY_HOME)
+                                .setComponent(new ComponentName(Protocol.LAUNCHER_PACKAGE,
+                                    "dev.ioncher.launcher.HomeActivity"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    android.app.ActivityOptions.makeCustomAnimation(context, 0, 0).toBundle());
+                        } catch (RuntimeException error) { Log.w("IoncherHook", "Joined HOME resume failed", error); }
+                    });
+                    after.run();
+                }
+            }));
         }
         boolean finishController(boolean home) {
             if (controller == null || finish == null) return false;

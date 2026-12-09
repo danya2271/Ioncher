@@ -1,20 +1,19 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.23-dev, protocol 15, versionCode 25**.
+adapter. Current development build: **0.1.24-dev, protocol 16, versionCode 26**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
-The 0.1.23 revision separates a collected fullscreen close from possible PiP entry:
-saved PiP parameters no longer reject an ordinary CLOSE/TO_BACK return, while actual
-pinned/CHANGE transitions and configured pre-HOME user-leave behavior stay with WMShell.
-Protocol 15 hides destination artwork in the workspace/dock/folder during owned motion,
-with icon-free HOME frame acknowledgement, overlap-safe leases and cleanup recovery.
-Normal HOME works without the bridge; unknown metadata retains stock handling. Ordinary
-window motion runs on Shell's frame clock with native-backed trajectories. Fully
-finger-tracked horizontal switching remains incomplete. Physical injected gestures,
-PiP handoff/visual ordering, frame pacing and Android 15–17/OEM runtime still need device
-verification. See `docs/COMPATIBILITY.md` and `docs/VERIFICATION.md` for test scope.
+The 0.1.24 revision fixes the icon handoff at the end of minimizing: terminal transition
+artwork remains until HOME submits the frame with the restored workspace icon, instead
+of removing it first and revealing a blank icon slot. This applies to ordinary window
+returns and gesture-recents HOME completion. Overlap-safe icon leases remain in use;
+stale callbacks and bounded recovery cannot finish the transition twice. Protocol 16
+requires updating all companion payloads together. The fullscreen PiP-close fix remains;
+actual pinned/CHANGE transitions and configured pre-HOME PiP behavior stay with WMShell.
+Physical LSPosed gestures, compositor ordering and Android 15–17/OEM runtime still need
+device verification. See `docs/COMPATIBILITY.md` and `docs/VERIFICATION.md` for test scope.
 
 ## Components
 
@@ -54,7 +53,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.23-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.24-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror

@@ -72,6 +72,22 @@ public class HomeIconVisibilityTest {
             visibility.state(41,false,new String[0],null);drain();drawn(false);
         } finally {clear();}
     }
+    @Test public void revealReadinessFollowsAnIconBearingFrameNotAnEmptyLease() throws Exception {
+        bind();
+        try {
+            CountDownLatch hidden=new CountDownLatch(1),revealed=new CountDownLatch(1);
+            visibility.state(90,false,new String[]{"test.video"},ack(hidden));
+            assertTrue(hidden.await(2,TimeUnit.SECONDS));drawn(true);
+            visibility.state(90,false,new String[0],new IHomeIconsReady.Stub(){
+                @Override public void ready(long id){
+                    assertFalse("Reveal ack retained an icon-hiding lease",icon.getTransitionHidden());
+                    revealed.countDown();
+                }
+            });
+            assertTrue("No icon-bearing HOME frame submitted",revealed.await(2,TimeUnit.SECONDS));drawn(false);
+            main(visibility::refresh);drain();drawn(false);
+        } finally {clear();}
+    }
     @Test public void overlappingWindowAndRecentsIdsCannotUnhideEachOther() throws Exception {
         bind();
         try {
@@ -85,6 +101,19 @@ public class HomeIconVisibilityTest {
             visibility.state(42,true,new String[0],null);drain();drawn(true);
             visibility.state(42,false,new String[0],null);drain();drawn(true);
             visibility.state(43,false,new String[0],null);drain();drawn(false);
+        } finally {clear();}
+    }
+    @Test public void revealingOldReturnDoesNotUnhideAnOverlappingSuccessor() throws Exception {
+        bind();
+        try {
+            CountDownLatch one=new CountDownLatch(1),two=new CountDownLatch(1),revealed=new CountDownLatch(1);
+            visibility.state(92,false,new String[]{"test.video"},ack(one));
+            assertTrue(one.await(2,TimeUnit.SECONDS));
+            visibility.state(93,false,new String[]{"test.video"},ack(two));
+            assertTrue(two.await(2,TimeUnit.SECONDS));
+            visibility.state(92,false,new String[0],ack(revealed));
+            assertTrue(revealed.await(2,TimeUnit.SECONDS));drawn(true);
+            visibility.state(93,false,new String[0],null);drain();drawn(false);
         } finally {clear();}
     }
     @Test public void rebindAndBridgeDeathCannotLeaveAnIconPermanentlyHidden() throws Exception {

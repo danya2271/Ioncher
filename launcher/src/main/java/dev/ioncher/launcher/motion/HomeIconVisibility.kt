@@ -12,6 +12,9 @@ object HomeIconVisibility {
     private data class Lease(val packages: Set<String>, val ready: IHomeIconsReady?, val expiry: Runnable)
     private val main = Handler(Looper.getMainLooper())
     private val leases = linkedMapOf<Key, Lease>()
+    // Reveal acknowledgements do not own hidden artwork. Keep them separate from leases.
+    private data class Reveal(val ready: IHomeIconsReady, val expiry: Runnable)
+    private val reveals = linkedMapOf<Key, Reveal>()
     // The Activity owns bind/unbind; don't retain its View if framework teardown is delayed.
     private var root = WeakReference<View>(null)
     private var update = WeakReference<((Set<String>) -> Unit)>(null)
@@ -32,9 +35,16 @@ object HomeIconVisibility {
         val names = packages.toSet()
         main.post {
             val key = Key(recents, id)
+            reveals.remove(key)?.let { main.removeCallbacks(it.expiry) }
             val previous = leases.remove(key)
             previous?.let { main.removeCallbacks(it.expiry) }
-            if (names.isNotEmpty() || ready != null) {
+            if (names.isEmpty()) {
+                if (ready != null && reveals.size < 16) {
+                    val expiry = Runnable { reveals.remove(key) }
+                    reveals[key] = Reveal(ready, expiry)
+                    main.postDelayed(expiry, 2000)
+                }
+            } else {
                 // At most eight window groups plus one bounded live-recents inventory.
                 if (leases.size >= 16) return@post
                 val expiry = Runnable { leases.remove(key); refresh() }
@@ -50,9 +60,16 @@ object HomeIconVisibility {
         val token = ++frameGeneration
         if (!view.isAttachedToWindow || !view.isHardwareAccelerated || view.windowVisibility != View.VISIBLE) return
         val pending = leases.toMap()
+        val pendingReveals = reveals.toMap()
         view.viewTreeObserver.registerFrameCommitCallback {
             main.post {
                 if (token != frameGeneration || root.get() !== view) return@post
+                pendingReveals.forEach { (key, reveal) ->
+                    if (reveals[key] === reveal) {
+                        reveals.remove(key); main.removeCallbacks(reveal.expiry)
+                        runCatching { reveal.ready.ready(key.id) }
+                    }
+                }
                 pending.forEach { (key, lease) ->
                     if (leases[key] === lease && lease.ready != null) {
                         // Consume once; refresh/onResume must not repeatedly ack this lease.
@@ -67,7 +84,8 @@ object HomeIconVisibility {
     fun clear() {
         main.post {
             leases.values.forEach { main.removeCallbacks(it.expiry) }
-            leases.clear(); refresh()
+            reveals.values.forEach { main.removeCallbacks(it.expiry) }
+            leases.clear(); reveals.clear(); refresh()
         }
     }
 }

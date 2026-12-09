@@ -73,6 +73,36 @@ public class ShellHomeIconsTest {
             Notice release=f.next();assertEquals(0,release.packages.length);
         }
     }
+    @Test public void handoffKeepsArtworkUntilRevealedHomeFrameAndFinishesExactlyOnce() throws Exception {
+        try(var f=new Fixture(false,true)){
+            f.hide();Notice hidden=f.next();hidden.ready.ready(42);f.run(()->assertTrue(f.ready()));
+            var cleaned=new AtomicInteger();
+            f.run(()->f.icons.handoff(cleaned::incrementAndGet));
+            Notice revealed=f.next();assertEquals(0,revealed.packages.length);assertNotNull(revealed.ready);
+            f.run(()->assertEquals("Artwork removed before revealed HOME frame",0,cleaned.get()));
+            revealed.ready.ready(43);f.run(()->assertEquals(0,cleaned.get()));
+            revealed.ready.ready(42);revealed.ready.ready(42);
+            f.run(()->assertEquals(1,cleaned.get()));
+            f.run(()->((Runnable)PrivateAccess.get(f.icons,"handoffTimeout")).run());
+            hidden.ready.ready(42);f.run(()->assertEquals("Late callbacks repeated cleanup",1,cleaned.get()));
+        }
+    }
+    @Test public void missingRevealFrameOrCancellationCannotParkHandoffOrCompleteTwice() throws Exception {
+        try(var f=new Fixture(true,true)){
+            f.hide();f.next().ready.ready(42);f.run(()->{});
+            var cleaned=new AtomicInteger();f.run(()->f.icons.handoff(cleaned::incrementAndGet));
+            Notice revealed=f.next();
+            f.run(()->((Runnable)PrivateAccess.get(f.icons,"handoffTimeout")).run());
+            f.run(()->assertEquals(1,cleaned.get()));
+            revealed.ready.ready(42);f.run(()->assertEquals(1,cleaned.get()));
+        }
+        try(var f=new Fixture(true,true)){
+            f.hide();f.next();var cleaned=new AtomicInteger();
+            f.run(()->f.icons.handoff(cleaned::incrementAndGet));Notice revealed=f.next();
+            f.run(()->f.icons.close());f.run(()->assertEquals(1,cleaned.get()));
+            revealed.ready.ready(42);f.run(()->assertEquals(1,cleaned.get()));
+        }
+    }
     @Test public void stoppedHomeDoesNotCancelOpeningButMissingCloseReadinessRecovers() throws Exception {
         try(var opening=new Fixture(false,false);var closing=new Fixture(true,true)){
             opening.hide();closing.hide();opening.next();closing.next();

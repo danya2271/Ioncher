@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-09. Version 0.1.23-dev, protocol 15, versionCode 25.
+Updated: 2026-12-09. Version 0.1.24-dev, protocol 16, versionCode 26.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,30 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.23 fullscreen PiP close and icon lifetime
+## Current 0.1.24 terminal icon handoff
+
+User testing of 0.1.23 reported an icon blink while minimizing. That revision removed
+transition artwork before requesting HOME's icon restoration, leaving an icon-free
+buffer visible for at least one asynchronous IPC/draw interval. Protocol 16 separates
+hidden leases from reveal-frame acknowledgements: empty packages remove a lease and
+optionally acknowledge the resulting icon-bearing frame. A reveal acknowledgement must
+not create another hidden lease.
+
+A normal window HOME return retains terminal artwork while all releasing group members
+request their HOME frame, then cleans children before the playing root. Superseded leases
+in the same group are released with the final return. Gesture-recents likewise waits only
+after submitting a terminal HOME pose, not on early cancellation or an opening app. The
+normal cleanup/watchdog path remains bounded to 160ms for a lost reveal acknowledgement;
+late or duplicate callbacks cannot finish Shell twice. Other live leases keep their icons
+hidden, so restoring one transition cannot expose the icon of another active transition.
+
+Android 14 x86_64 tests exercise reveal drawing, delayed/duplicate acknowledgements,
+recovery and session-controller completion ordering. No physical LSPosed device is connected;
+the end-to-end visual result, OEM buffer ordering and Android 15–17 remain unverified.
+Frame-submission acknowledgement is not a physical display-present fence. Update launcher,
+the selected hook flavor, provider and overlay together; protocol 15 is refused.
+
+## 0.1.23 fullscreen PiP close and icon lifetime
 
 The collected fullscreen CLOSE/TO_BACK transition no longer reuses the pre-HOME PiP
 policy. `pictureInPictureParams` can remain configured without actual PiP entry; its

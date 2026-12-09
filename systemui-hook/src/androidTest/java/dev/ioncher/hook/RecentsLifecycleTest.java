@@ -37,6 +37,7 @@ public class RecentsLifecycleTest {
         final List<String> events = new ArrayList<>();
         final RecentsAccess access = new RecentsAccess();
         final InteractiveRecents interactive;
+        final BridgeClient client;
         final Object session, controller, runner;
         final PendingController pending;
         int finishes, afters;
@@ -44,8 +45,8 @@ public class RecentsLifecycleTest {
         Fixture() throws Exception {
             var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
             var main = new Handler(Looper.getMainLooper());
-            interactive = new InteractiveRecents(context, main,
-                new BridgeClient(context, main, main, "lifecycle test, no connected client"), access);
+            client = new BridgeClient(context, main, main, "lifecycle test, no connected client");
+            interactive = new InteractiveRecents(context, main, client, access);
             access.executor = queue::addLast;
             Class<?> sessionType = Class.forName(InteractiveRecents.class.getName() + "$Session");
             Constructor<?> constructor = sessionType.getDeclaredConstructor(InteractiveRecents.class, long.class);
@@ -215,6 +216,40 @@ public class RecentsLifecycleTest {
         main(() -> {
             assertNull(get(fixture[0].interactive, "active"));
             assertEquals(0, fixture[0].afters);
+        });
+    }
+    @Test public void homeEndpointRetainsControllerUntilRevealedIconFrameAndIgnoresDuplicateAck() throws Exception {
+        Fixture[] fixture = new Fixture[1];
+        var reveal = new java.util.concurrent.atomic.AtomicReference<dev.ioncher.bridge.IHomeIconsReady>();
+        var requested = new java.util.concurrent.CountDownLatch(1);
+        main(() -> {
+            Fixture f=fixture[0]=new Fixture();
+            set(f.session,"controller",f.controller);
+            set(f.session,"finish",Class.forName("android.view.IRecentsAnimationController")
+                .getMethod("finish",boolean.class,boolean.class));
+            set(f.client,"launcherUid",android.os.Process.myUid());
+            var animation=(dev.ioncher.bridge.ILauncherAnimation)Proxy.newProxyInstance(
+                dev.ioncher.bridge.ILauncherAnimation.class.getClassLoader(),
+                new Class<?>[]{dev.ioncher.bridge.ILauncherAnimation.class},(proxy,method,args)->{
+                    if(method.getName().equals("homeIconState") && ((String[])args[2]).length==0 && args[3]!=null){
+                        reveal.set((dev.ioncher.bridge.IHomeIconsReady)args[3]);requested.countDown();
+                    }
+                    return null;
+                });
+            set(f.client,"animation",animation);
+            set(f.session,"homeIcons",new ShellHomeIcons(f.client,42,true,true,f.queue::addLast,()->fail("Unexpected hide timeout")));
+            set(f.session,"homeIconEndpoint",true);
+            call(f.session,"finish",new Class<?>[]{boolean.class,Runnable.class},true,(Runnable)()->f.afters++);
+            f.drain();
+            assertEquals("Controller finished while HOME still lacked its icon",0,f.finishes);
+            assertSame(f.session,get(f.interactive,"active"));
+        });
+        assertTrue(requested.await(1,java.util.concurrent.TimeUnit.SECONDS));
+        reveal.get().ready(42);reveal.get().ready(42);
+        main(()->{fixture[0].drain();assertEquals(1,fixture[0].finishes);});
+        main(()->{
+            Fixture f=fixture[0];assertNull(get(f.interactive,"active"));
+            assertEquals(1,f.afters);assertEquals(List.of("finish","shell-cleanup"),f.events);
         });
     }
     @Test public void finishFailureRetainsAdmissionAndDisablesFurtherRecovery() {

@@ -1,5 +1,28 @@
 # Verification — 2026-12-09
 
+## 0.1.24-dev / protocol 16 / versionCode 26
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/icon-handoff/verified-build.log`.
+
+* Native CTest **5/5**; JVM: launcher **34**, bridge **34**, hook **21 legacy + 21 modern**.
+* Android 14 / API 34 x86_64 instrumentation: launcher **57/57**, hook **91/91**,
+  provider **2/2** (**150 total**).
+* New regressions verify icon-bearing HOME frame acknowledgement, retained artwork until
+  that acknowledgement, wrong-ID/duplicate/late replies, bounded handoff timeout and
+  cancellation, overlap-safe reveal, and live recents controller completion only after
+  reveal readiness. Existing fullscreen PiP, dock, motion and lifecycle tests passed.
+* Installer checks **11/11**, both LSPosed APK builds, Android lint, ARM64/x86_64 native
+  libraries, matching APK signers, zip alignment, KernelSU payload and checksums passed.
+* ZIP: `dist/Ioncher-0.1.24-dev-kernelsu.zip` (**4,966,067 bytes**), SHA-256
+  `92956a349480f1880ec988619c91ca3d83a9718559b0a68ba75a0a5c933cc1fa`.
+
+The connected device is an AOSP Android 14 emulator without LSPosed injection. Tests
+exercise production state/IPC ordering and real launcher Views/frame commits, not a
+physical display-present fence or actual injected OEM animations. Physical verification
+of the reported blink fix and Android 15–17/OEM buffer ordering remain outstanding.
+Protocol 15 is refused; update all companion payloads together.
+
 ## 0.1.23-dev / protocol 15 / versionCode 25
 
 Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

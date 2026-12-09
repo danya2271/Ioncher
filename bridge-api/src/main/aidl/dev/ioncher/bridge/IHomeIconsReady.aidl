@@ -1,6 +1,6 @@
 package dev.ioncher.bridge;
 
-// HOME has submitted a frame without the leased icons. Not a display-present fence.
+// HOME has submitted the requested hidden/revealed icon frame. Not a display-present fence.
 oneway interface IHomeIconsReady {
     void ready(long id);
 }

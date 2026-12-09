@@ -30,6 +30,6 @@ interface ILauncherAnimation {
     oneway void recentsTaskRemoved(long sessionId, int taskId);
     oneway void recentsDepth(long sessionId, float depth, boolean joinedWindows);
     oneway void windowMotionState(long sessionId, boolean active);
-    // Empty packages + null ready releases namespace/id; null ready renews a lease.
+    // Empty packages releases namespace/id; ready acknowledges the resulting HOME frame.
     oneway void homeIconState(long id, boolean recents, in String[] packages, in IHomeIconsReady ready);
 }

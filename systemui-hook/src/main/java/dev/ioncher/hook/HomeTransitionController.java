@@ -49,6 +49,8 @@ final class HomeTransitionController {
         final java.util.ArrayList<Runnable> drained = new java.util.ArrayList<>();
         Owned backdropOwner;
         GestureHandoff handoff;
+        final java.util.LinkedHashMap<Owned, TransitionLease.Reason> pendingRelease = new java.util.LinkedHashMap<>();
+        boolean releaseQueued;
         List<Owned> members() { return barrier.members(); }
         void finish(Owned member, TransitionLease.Reason reason) {
             member.visualDone = true;
@@ -56,11 +58,35 @@ final class HomeTransitionController {
             barrier.finish(member, reason);
         }
         void release(Owned member, TransitionLease.Reason reason) {
-            member.completeNow(reason);
-            if (active.values().stream().noneMatch(value -> value.group == this)) {
-                var callbacks = List.copyOf(drained); drained.clear();
-                for (Runnable callback : callbacks) callback.run();
-            }
+            pendingRelease.put(member, reason);
+            if (releaseQueued) return;
+            releaseQueued = true;
+            member.shell.execute(this::releaseBatch);
+        }
+        void releaseBatch() {
+            releaseQueued = false;
+            var batch = new java.util.LinkedHashMap<>(pendingRelease);
+            pendingRelease.clear();
+            int[] remaining = {batch.size()};
+            Runnable ready = () -> {
+                if (--remaining[0] != 0) return;
+                // Preserve the barrier's children-first, root-last cleanup order.
+                batch.forEach((member, reason) -> member.completeNow(reason));
+                if (active.values().stream().noneMatch(value -> value.group == this)) {
+                    var callbacks = List.copyOf(drained); drained.clear();
+                    for (Runnable callback : callbacks) callback.run();
+                }
+            };
+            boolean revealHome = handoff == null && batch.entrySet().stream().anyMatch(entry ->
+                entry.getValue() == TransitionLease.Reason.FINISHED && entry.getKey().atHomeIcon() &&
+                !entry.getKey().superseded && !entry.getKey().consumed);
+            batch.forEach((member, reason) -> {
+                // Release superseded/opening leases in the same batch too: a second lease
+                // for this package must not keep HOME hidden underneath the last artwork.
+                if (revealHome && member.homeIcons != null)
+                    member.homeIcons.handoff(ready);
+                else ready.run();
+            });
         }
         void compact() {
             for (Owned member : members())
@@ -274,6 +300,12 @@ final class HomeTransitionController {
                 }
             }
             restored = true;
+        }
+        synchronized boolean atHomeIcon() {
+            // An admitted OPEN can be retargeted HOME by a later merged launch.
+            // The immutable candidate direction no longer describes its terminal pose.
+            return presented != null && presented.alpha() == 0f &&
+                presented.bounds().equals(new RectF(candidate.icon()));
         }
         void complete(TransitionLease.Reason reason) {
             group.finish(this, reason);
