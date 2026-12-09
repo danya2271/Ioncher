@@ -40,6 +40,7 @@ import dev.ioncher.launcher.model.AppEntry
 import dev.ioncher.launcher.model.AppRepository
 import dev.ioncher.launcher.model.WorkspaceStore
 import dev.ioncher.launcher.motion.NativeSpring
+import dev.ioncher.launcher.motion.HomeIconVisibility
 import dev.ioncher.launcher.motion.HomeSurfaceAnimator
 import dev.ioncher.bridge.Protocol
 import dev.ioncher.launcher.ui.DrawerGestureLayout
@@ -80,6 +81,12 @@ class HomeActivity : Activity() {
     private var apps = emptyList<AppEntry>()
     private var drawerOpen = false
     private var pendingWidget = -1
+    private val homeIcons = mutableListOf<Pair<String, AppIconView>>()
+    private var hiddenHomeIcons = emptySet<String>()
+    private val homeIconsChanged: (Set<String>) -> Unit = { hidden ->
+        hiddenHomeIcons = hidden
+        homeIcons.forEach { (app, icon) -> icon.transitionHidden = app in hidden }
+    }
     private val iconViews = LinkedHashMap<String, MutableList<View>>()
     @Volatile private var launchGeneration = 0
     private var pendingLaunch: Runnable? = null
@@ -188,6 +195,7 @@ class HomeActivity : Activity() {
         repository.launcherApps.registerCallback(callbacks, main)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(
             OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
+        HomeIconVisibility.bind(root, homeIconsChanged)
         renderDesktop()
         HomeSurfaceAnimator.target = { packageName ->
             stableIconBounds[packageName]?.let(::Rect)
@@ -205,6 +213,7 @@ class HomeActivity : Activity() {
     override fun onResume() {
         super.onResume()
         HomeSurfaceAnimator.foreground = true
+        root.post { HomeIconVisibility.refresh() }
         if (!HomeSurfaceAnimator.active && !RecentsAnimation.active && !HistoryAnimation.active) animateEnvironment(0f)
         root.post { publishHomeTargets() }
     }
@@ -219,6 +228,7 @@ class HomeActivity : Activity() {
     }
     override fun onDestroy() {
         generation++
+        HomeIconVisibility.unbind(root)
         repository.launcherApps.unregisterCallback(callbacks)
         onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back)
         spring.close()
@@ -336,6 +346,7 @@ class HomeActivity : Activity() {
     }
     private fun renderDesktop() {
         iconViews.clear()
+        homeIcons.clear()
         if (!::pager.isInitialized) {
             pager = WorkspacePager(this).apply {
                 contentDescription = "Рабочие столы"
@@ -466,6 +477,7 @@ class HomeActivity : Activity() {
             background = touchBackground(Color.TRANSPARENT, 18)
         }
         val icon = AppIconView(this, app.icon, app.work)
+        if (trackIcon) trackHomeIcon(app, icon)
         if (libraryDrag) tile.setOnLongClickListener { beginWorkspaceDrag(app, icon) }
         tile.setOnClickListener { launch(app, icon) }
         if (trackIcon && app.user == android.os.Process.myUserHandle())
@@ -505,7 +517,7 @@ class HomeActivity : Activity() {
             }
             members.mapNotNull { k -> apps.find { it.key == k && k !in store.hidden } }.take(9)
                 .forEachIndexed { index, app ->
-                    preview.addView(AppIconView(this@HomeActivity, app.icon, app.work),
+                    preview.addView(AppIconView(this@HomeActivity, app.icon, app.work).also { trackHomeIcon(app, it) },
                         GridLayout.LayoutParams(GridLayout.spec(index / 3), GridLayout.spec(index % 3)).apply {
                             width = dp(13); height = dp(13); setMargins(dp(1), dp(1), dp(1), dp(1))
                         })
@@ -652,6 +664,12 @@ class HomeActivity : Activity() {
             }
         }
         return true
+    }
+    private fun trackHomeIcon(app: AppEntry, icon: AppIconView) {
+        if (app.user != android.os.Process.myUserHandle()) return
+        val name = app.component.packageName
+        homeIcons.add(name to icon)
+        icon.transitionHidden = name in hiddenHomeIcons
     }
     private fun visibleIcon(view: View?): Rect? = view?.let {
         val bounds = Rect()

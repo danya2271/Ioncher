@@ -468,6 +468,8 @@ final class InteractiveRecents {
         final List<Owned> surfaces = new ArrayList<>();
         final List<Rect> taskBounds = new ArrayList<>();
         final List<Backdrop> wallpapers = new ArrayList<>();
+        ShellHomeIcons homeIcons;
+        final java.util.LinkedHashSet<String> hiddenIconPackages = new java.util.LinkedHashSet<>();
         SurfaceControl blurLayer;
         BackdropBlur blur;
         Owned homeSurface;
@@ -718,7 +720,8 @@ final class InteractiveRecents {
                     if (homeSurface != null && homeSurface.wrapper().isValid()) {
                         // HOME also contains overview; keep its hit/visual geometry identical.
                         tx.setScale(homeSurface.wrapper(), 1f, 1f)
-                            .setPosition(homeSurface.wrapper(), 0, 0).setAlpha(homeSurface.wrapper(), 1f);
+                            .setPosition(homeSurface.wrapper(), 0, 0);
+                        if (homeIcons != null) homeIcons.frame(tx, homeSurface.wrapper(), 1f);
                     }
                     for (int i = 0; i < frame.ids().length; i++) {
                         int index = taskIds.indexOf(frame.ids()[i]);
@@ -839,6 +842,8 @@ final class InteractiveRecents {
                     owned = wrap(original, parent, "Ioncher joined launch");
                     surfaces.add(owned); taskBounds.add(new Rect(source)); taskIds.add(task);
                 }
+                if (hiddenIconPackages.add(info.baseActivity.getPackageName()) && homeIcons != null)
+                    homeIcons.hide(hiddenIconPackages.toArray(String[]::new));
                 if (!localMotion.join(input, System.nanoTime())) throw new IllegalStateException("Opening motion expired");
                 if (existing < 0) {
                     Bundle metadata = new Bundle();
@@ -964,8 +969,9 @@ final class InteractiveRecents {
                             tx.setScale(leash, 1f, 1f).setPosition(leash, bounds.left, bounds.top)
                                 .setAlpha(leash, 1f).setVisibility(leash, true);
                             tx.setScale(homeSurface.wrapper(), 1f, 1f)
-                                .setPosition(homeSurface.wrapper(), 0, 0)
-                                .setAlpha(homeSurface.wrapper(), 1f).apply();
+                                .setPosition(homeSurface.wrapper(), 0, 0);
+                            // The previous HOME buffer still contains the destination icons.
+                            tx.setAlpha(homeSurface.wrapper(), 0f).apply();
                         }
                         continue;
                     }
@@ -1005,6 +1011,7 @@ final class InteractiveRecents {
                     }
                     Rect icon = client.iconTarget(info.baseActivity.getPackageName());
                     if (icon != null) {
+                        hiddenIconPackages.add(info.baseActivity.getPackageName());
                         task.putParcelable("icon", icon);
                         if (iconRequests.add(task.getInt("taskId")))
                             prepareIcon(info.baseActivity.getPackageName(), leash, task.getInt("taskId"),
@@ -1019,6 +1026,9 @@ final class InteractiveRecents {
                 access.clearHandoff(runner);
                 handoff.restoreUnclaimed();
                 if (tasks.isEmpty() || !client.canRecents()) throw new IllegalStateException("No eligible app");
+                homeIcons = new ShellHomeIcons(client, id, true, true, access.executor,
+                    () -> main.post(() -> finish(false)));
+                homeIcons.hide(hiddenIconPackages.toArray(String[]::new));
                 display = context.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
                 corners = SurfaceControlMethods.transaction("setCornerRadius", SurfaceControl.class, float.class);
                 shellOwnsMotion = true;
@@ -1251,6 +1261,7 @@ final class InteractiveRecents {
         void restore() { restore(false); }
         void restore(boolean toHome) {
             if (localMotion != null) { localMotion.close(); localMotion = null; }
+            hiddenIconPackages.clear();
             shellOwnsMotion = false;
             main.removeCallbacks(endpointFallback);
             access.clearHandoff(runner);
@@ -1273,10 +1284,12 @@ final class InteractiveRecents {
                 }
                 if (blurLayer != null && blurLayer.isValid()) remove.invoke(tx, blurLayer);
                 for (Icon icon : returningIcons.values()) icon.artwork().remove(tx);
+                if (homeIcons != null) homeIcons.releaseAfter(tx);
                 tx.apply();
             } catch (ReflectiveOperationException | RuntimeException error) {
                 Log.w("IoncherHook", "Recents layer restore failed", error);
             } finally {
+                if (homeIcons != null) { homeIcons.releaseAfter(null); homeIcons = null; }
                 for (Owned owned : all) owned.wrapper().release();
                 if (blurLayer != null) { blurLayer.release(); blurLayer = null; }
                 for (Icon icon : returningIcons.values()) icon.artwork().layer.release();

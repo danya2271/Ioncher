@@ -12,7 +12,10 @@ class AppIconView(context: Context, source: Drawable, private val work: Boolean)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         icon.callback = this
     }
+    var transitionHidden = false
+        set(value) { if (field != value) { field = value; invalidate() } }
     override fun onDraw(canvas: Canvas) {
+        if (transitionHidden) return
         super.onDraw(canvas)
         val intrinsicWidth = icon.intrinsicWidth.takeIf { it > 0 } ?: width
         val intrinsicHeight = icon.intrinsicHeight.takeIf { it > 0 } ?: height

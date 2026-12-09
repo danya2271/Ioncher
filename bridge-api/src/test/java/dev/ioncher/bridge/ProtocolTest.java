@@ -13,6 +13,7 @@ public class ProtocolTest {
         assertFalse(Protocol.compatible(7, Protocol.CAP_OBSERVE));
         assertFalse(Protocol.compatible(8, Protocol.CAP_OBSERVE));
         assertFalse(Protocol.compatible(10, Protocol.CAP_OBSERVE));
+        assertFalse(Protocol.compatible(14, Protocol.CAP_OBSERVE));
         assertFalse(Protocol.compatible(11, Protocol.CAP_OBSERVE));
         assertFalse(Protocol.compatible(Protocol.VERSION, 0));
         assertFalse(Protocol.compatible(Protocol.VERSION, Protocol.CAP_OBSERVE | Protocol.CAP_OWN_TRANSITION));

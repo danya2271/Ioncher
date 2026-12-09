@@ -1,5 +1,30 @@
 # Verification — 2026-12-09
 
+## 0.1.23-dev / protocol 15 / versionCode 25
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/close-pip/verified-build.log`.
+
+* Native CTest **5/5**; JVM: launcher **34**, bridge **34**, hook **21 legacy + 21 modern**.
+* Android 14 / API 34 x86_64 instrumentation: launcher **55/55**, hook **88/88**,
+  provider **2/2** (**145 total**).
+* New regressions cover collected fullscreen CLOSE/TO_BACK with saved manual/auto-PiP
+  arguments; pinned/CHANGE and non-independent pinned child refusal before surface
+  acquisition; icon-free frame readiness; unchanged icon pixels/bounds; overlapping
+  window/recents IDs; stale replies; renewal; cleanup/expiry; desktop rebuild and real
+  dock/workspace icon registration; OPEN without a running HOME renderer; missing
+  closing-frame readiness recovery. Existing motion, input and lifecycle tests passed.
+* Installer checks **11/11**, both LSPosed APK builds, Android lint, ARM64/x86_64 native
+  libraries, matching APK signers, zip alignment, KernelSU payload and checksums passed.
+* ZIP: `dist/Ioncher-0.1.23-dev-kernelsu.zip` (**4,962,832 bytes**), SHA-256
+  `64b5cfd8885003aff374388aac413a309fa3a307c588f83cf23eb2f07be62c8a`.
+
+Only the AOSP Android 14 emulator was connected, without LSPosed injection. Tests use
+production logic with synthetic Shell metadata and real launcher Views/commit callbacks;
+they do not establish physical PiP gesture handoff, pixel-perfect compositor ordering,
+frame pacing, or Android 15–17/OEM compatibility. Those remain unverified as recorded in
+`COMPATIBILITY.md`. Generated APKs, local SDK settings and signing material are not committed.
+
 ## 0.1.22-dev / protocol 14 / versionCode 24
 
 Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

@@ -6,6 +6,7 @@ import dev.ioncher.bridge.ITransitionFinish;
 import dev.ioncher.bridge.IRecentsSession;
 import android.os.Bundle;
 import dev.ioncher.bridge.IHistorySession;
+import dev.ioncher.bridge.IHomeIconsReady;
 
 interface ILauncherAnimation {
     oneway void overviewInput(long id, int action, float x, float y, long downTime, long eventTime);
@@ -29,4 +30,6 @@ interface ILauncherAnimation {
     oneway void recentsTaskRemoved(long sessionId, int taskId);
     oneway void recentsDepth(long sessionId, float depth, boolean joinedWindows);
     oneway void windowMotionState(long sessionId, boolean active);
+    // Empty packages + null ready releases namespace/id; null ready renews a lease.
+    oneway void homeIconState(long id, boolean recents, in String[] packages, in IHomeIconsReady ready);
 }

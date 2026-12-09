@@ -162,6 +162,7 @@ final class HomeTransitionController {
         SurfaceControl homeWrapper;
         TransitionIcon icon;
         ShellWindowMotion localMotion;
+        ShellHomeIcons homeIcons;
         int animationLayer;
         volatile boolean consumed;
         volatile boolean visualDone;
@@ -202,8 +203,8 @@ final class HomeTransitionController {
                     float scale = 1f - .12f * d;
                     tx.setScale(homeWrapper, scale, scale)
                         .setPosition(homeWrapper, home.left + home.width() * (1f - scale) / 2,
-                            home.top + home.height() * (1f - scale) / 2)
-                        .setAlpha(homeWrapper, 1f - .18f * d);
+                            home.top + home.height() * (1f - scale) / 2);
+                    homeIcons.frame(tx, homeWrapper, 1f - .18f * d);
                 }
                 // Animate disposable parents, leaving original wallpaper geometry untouched.
                 for (Backdrop backdrop : backdrops) if (backdrop.wrapper().isValid()) {
@@ -285,6 +286,7 @@ final class HomeTransitionController {
             client.cancel(id);
             if (active.isEmpty() && (group.handoff == null || !group.handoff.hasMotion())) client.depth(0f);
             try {
+                if (homeIcons != null) homeIcons.releaseAfter(consumed ? null : finishTransaction);
                 if (!restored) restoreInto(consumed ? null : finishTransaction);
                 if (!mergedChild && group.handoff != null && !consumed) {
                     var members = group.members();
@@ -410,6 +412,9 @@ final class HomeTransitionController {
             }
             owned.group.backdropOwner = owned;
             claimed = true;
+            owned.homeIcons = new ShellHomeIcons(client, owned.id, false, !candidate.opening(), shell,
+                () -> session.lease.finish(TransitionLease.Reason.CANCELLED));
+            owned.homeIcons.hide(new String[]{candidate.app()});
             prepareIcon(owned);
             owned.homeWrapper = buildLayer(candidate.root(), "Ioncher home motion", false);
             if (parent != null) {
@@ -458,6 +463,7 @@ final class HomeTransitionController {
                 .setScale(owned.homeWrapper, homeScale, homeScale)
                 .setPosition(owned.homeWrapper, homeBounds.left + homeBounds.width() * (1f - homeScale) / 2,
                     homeBounds.top + homeBounds.height() * (1f - homeScale) / 2);
+            owned.homeIcons.frame(start, owned.homeWrapper, 1f - .18f * initialDepth);
             for (Wallpaper wallpaper : candidate.wallpapers()) {
                 SurfaceControl backdrop = buildLayer(candidate.root(), "Ioncher wallpaper motion", false);
                 owned.backdrops.add(new Owned.Backdrop(wallpaper.leash(), backdrop, wallpaper.offset()));
@@ -694,13 +700,16 @@ final class HomeTransitionController {
                     new Point(bounds.left, bounds.top), layer));
                 continue;
             }
+            // A pinned child/overlay is still a PiP transition even when not independent.
+            ActivityManager.RunningTaskInfo changedTask = (ActivityManager.RunningTaskInfo) call(change, "getTaskInfo");
+            if (changedTask != null && !PipTaskPolicy.fullscreenTransition(changedTask)) return null;
             if (!(Boolean) independent.invoke(null, change, info)) continue;
             if (call(change, "getParent") != null) return null;
             if ((flags & ~(1 | (1 << 10) | (1 << 20))) != 0) return null;
             ActivityManager.RunningTaskInfo task = (ActivityManager.RunningTaskInfo) call(change, "getTaskInfo");
             if (task == null || task.baseActivity == null) return null;
             Object window = field(field(task, "configuration"), "windowConfiguration");
-            if (!PipTaskPolicy.isFullscreenWindowingMode((Integer) call(window, "getWindowingMode"))) return null;
+            if (!PipTaskPolicy.fullscreenTransition(task)) return null;
             int activityType = (Integer) call(window, "getActivityType");
             if (activityType == 2 && Protocol.LAUNCHER_PACKAGE.equals(task.baseActivity.getPackageName())) {
                 if (home != null) return null;
@@ -730,9 +739,9 @@ final class HomeTransitionController {
         Rect bounds = new Rect((Rect) call(app, opening ? "getEndAbsBounds" : "getStartAbsBounds"));
         if (bounds.width() < 1 || bounds.height() < 1 || bounds.width() > 16384 || bounds.height() > 16384) return null;
         ActivityManager.RunningTaskInfo task = (ActivityManager.RunningTaskInfo) call(app, "getTaskInfo");
-        // A configured video player may enter auto/manual PiP on HOME. Manifest-only
-        // fullscreen tasks still animate to their icon; actual PiP changes stay with Shell.
-        if (!opening && PipTaskPolicy.platformHome(context, task)) return null;
+        // The collected transition is fullscreen. PiP entry (pinned/CHANGE), rotation,
+        // unsupported flags and extra independent windows were rejected above; saved
+        // pictureInPictureParams must not disable an ordinary CLOSE/TO_BACK to HOME.
         int owner = (Integer) android.os.UserHandle.class.getMethod("getIdentifier")
             .invoke(android.os.Process.myUserHandle());
         if ((Integer) field(task, "userId") != owner) return null;

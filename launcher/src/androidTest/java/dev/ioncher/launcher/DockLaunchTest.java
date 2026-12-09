@@ -138,7 +138,24 @@ public class DockLaunchTest {
             assertEquals(app.getComponent().flattenToString(), first.component());
             assertEquals(first.component(), second.component());
             assertEquals(app.getUser(), second.user());
+            // Production HOME registration hides both copies, including a desktop rebuild.
+            var committed=new java.util.concurrent.CountDownLatch(1);
+            dev.ioncher.launcher.motion.HomeIconVisibility.INSTANCE.state(88,false,
+                new String[]{app.getComponent().getPackageName()},new dev.ioncher.bridge.IHomeIconsReady.Stub(){
+                    @Override public void ready(long id){committed.countDown();}
+                });
+            assertTrue(committed.await(2,TimeUnit.SECONDS));
+            main(()->{
+                var icons=(java.util.Map<?,?>)field(activity.getActivity(),"iconViews");
+                var copies=(List<?>)icons.get(app.getComponent().getPackageName());
+                assertTrue(copies.size()>=2);
+                for(Object copy:copies)assertTrue(((dev.ioncher.launcher.ui.AppIconView)copy).getTransitionHidden());
+                invoke(activity.getActivity(),"renderDesktop");
+                copies=(List<?>)icons.get(app.getComponent().getPackageName());
+                for(Object copy:copies)assertTrue("Rebuild exposed leased icon",((dev.ioncher.launcher.ui.AppIconView)copy).getTransitionHidden());
+            });
         } finally {
+            dev.ioncher.launcher.motion.HomeIconVisibility.INSTANCE.state(88,false,new String[0],null);
             main(() -> {
                 BridgeState.INSTANCE.setSystemUi(previousBridge);
                 if (previousApps.get() != null) {

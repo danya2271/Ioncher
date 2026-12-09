@@ -10,6 +10,7 @@ import dev.ioncher.bridge.ISystemUiSession
 import dev.ioncher.bridge.ILauncherAnimation
 import dev.ioncher.bridge.ITransitionFinish
 import dev.ioncher.bridge.Protocol
+import dev.ioncher.launcher.motion.HomeIconVisibility
 import dev.ioncher.launcher.motion.HomeSurfaceAnimator
 import dev.ioncher.launcher.motion.RecentsAnimation
 import dev.ioncher.bridge.IRecentsSession
@@ -44,6 +45,12 @@ class SystemUiBridgeService : Service() {
     private val recents = RecentsAnimation(::authenticate)
     private val history = HistoryAnimation(::authenticate)
     private val animationBinder = object : ILauncherAnimation.Stub() {
+        override fun homeIconState(id: Long, recents: Boolean, packages: Array<String>?, ready: dev.ioncher.bridge.IHomeIconsReady?) {
+            authenticate()
+            require(id > 0 && packages != null && packages.size <= 32)
+            require(packages.all { it.length in 1..256 && it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) })
+            HomeIconVisibility.state(id, recents, packages, ready)
+        }
         override fun historyStarted(id: Long, tasks: Array<Bundle>?, commands: IHistorySession?) {
             authenticate()
             require(id > 0 && tasks != null && tasks.size <= 32 && commands != null)
@@ -205,6 +212,7 @@ class SystemUiBridgeService : Service() {
             throw SecurityException("Platform-signed SystemUI required")
     }
     private fun clearSession() {
+        HomeIconVisibility.clear()
         BridgeState.input = null
         BridgeState.systemUi = null
         BridgeState.standaloneLastSeenUptime = 0L

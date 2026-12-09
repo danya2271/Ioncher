@@ -1,6 +1,6 @@
 id=ioncher
 name=Ioncher Launcher (development)
-version=0.1.22-dev
-versionCode=24
+version=0.1.23-dev
+versionCode=25
 author=danya2271
-description=Ioncher launcher, legacy/API 82 bridge and opt-in system Quickstep provider. Android 14-17 target; protocol 14. Shell-local window motion, HOME blur, spatial quick switch and platform PiP handoff. OEM compatibility and physical frame pacing require device tests.
+description=Ioncher launcher, legacy/API 82 bridge and opt-in system Quickstep provider. Android 14-17 target; protocol 15. Shell-local window motion, HOME blur, spatial quick switch and platform PiP handoff. OEM compatibility and physical frame pacing require device tests.

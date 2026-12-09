@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-09. Version 0.1.22-dev, protocol 14, versionCode 24.
+Updated: 2026-12-09. Version 0.1.23-dev, protocol 15, versionCode 25.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,36 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.22 HOME gesture admission
+## Current 0.1.23 fullscreen PiP close and icon lifetime
+
+The collected fullscreen CLOSE/TO_BACK transition no longer reuses the pre-HOME PiP
+policy. `pictureInPictureParams` can remain configured without actual PiP entry; its
+presence previously rejected the ordinary return-to-icon animator. Current transition
+admission checks every task change, including non-independent children, and refuses
+pinned/multiwindow, app CHANGE, rotation and unknown flags before surface acquisition.
+Actual PiP transitions stay with WMShell. The pre-HOME gesture policy remains conservative
+for configured auto-enter and legacy `onUserLeaveHint` players; this is not custom
+finger-tracked PiP animation and does not suppress platform PiP behavior.
+
+Protocol 15 adds bounded, authenticated HOME icon leases and an icon-free frame submission
+acknowledgement. Workspace, dock and folder preview artwork is suppressed without changing
+View geometry, alpha, visibility or click handling. Separate window/recents namespaces and
+IDs keep old completion from revealing a successor's icon. Rebuild/recreation reapplies
+leases; bridge loss, cleanup and bounded expiry restore normal HOME. Live windows/recents renew
+their leases off the frame path. Closing/recents masks the stale HOME buffer until acknowledgement;
+OPEN does not wait on the renderer of an already hidden HOME. Shell removes temporary
+artwork before releasing the icon lease, with commit acknowledgement and bounded recovery.
+The acknowledgement proves HOME submitted an icon-free frame, not physical display
+presentation. Update launcher, the chosen hook flavor and provider/overlay together.
+
+Android 14 x86_64 regressions validate synthetic task/transition parsing, icon pixels,
+unchanged bounds, overlapping IDs, stale readiness, lease renewal, cleanup and rebuilds.
+No physical phone/LSPosed injection is connected for this revision. Real video-player
+legacy/auto-PiP handoff, rapid entry/expansion, frame pacing and OEM buffer/transition
+ordering remain unverified; Android 15–17 remain unverified. No system_server hook,
+TransitionPlayer replacement, SELinux policy or CPU/GPU scheduling change is used.
+
+## 0.1.22 HOME gesture admission
 
 Provider input selects HOME history or an app gesture using one foreground-task snapshot,
 which app admission also uses for fullscreen and PiP classification. HOME history avoids

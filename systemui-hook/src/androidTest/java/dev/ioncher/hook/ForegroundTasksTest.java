@@ -86,6 +86,19 @@ public class ForegroundTasksTest {
         Task pinned=pipTask(false,false);pinned.configuration.windowConfiguration.mode=2;
         assertTrue(PipTaskPolicy.platformHome(context,pinned));
     }
+    @Test public void collectedFullscreenCloseIsNotVetoedBySavedVideoParams() {
+        var context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        for (boolean auto : new boolean[]{false,true}) {
+            Task configured=pipTask(true,auto);
+            assertTrue("Pre-HOME legacy/auto PiP must stay on platform", PipTaskPolicy.platformHome(context,configured));
+            assertTrue("Collected fullscreen close incorrectly treated as PiP entry", PipTaskPolicy.fullscreenTransition(configured));
+            configured.configuration.windowConfiguration.mode=2;
+            assertFalse("Actual pinned PiP was claimed",PipTaskPolicy.fullscreenTransition(configured));
+            configured.configuration.windowConfiguration.mode=6;
+            assertFalse("Split screen was claimed",PipTaskPolicy.fullscreenTransition(configured));
+        }
+        assertFalse(PipTaskPolicy.fullscreenTransition(null));
+    }
     @Test public void fullscreenWindowModeDoesNotDependOnThePipManifestFlag() throws Exception {
         var context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         var fullscreen=pipTask(false,false);

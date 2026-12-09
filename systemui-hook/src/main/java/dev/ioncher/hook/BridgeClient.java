@@ -336,6 +336,14 @@ final class BridgeClient implements ServiceConnection {
             catch (RemoteException | RuntimeException error) { onDeath.run(); }
         });
     }
+    void homeIconState(long id, boolean recents, String[] packages, dev.ioncher.bridge.IHomeIconsReady ready) {
+        ILauncherAnimation target = animation;
+        if (target == null) return;
+        motion(() -> {
+            try { target.homeIconState(id, recents, packages, ready); }
+            catch (RemoteException | RuntimeException error) { onDeath.run(); }
+        });
+    }
     void windowMotionState(long id, boolean active) {
         motion(() -> {
             try {
