@@ -65,6 +65,22 @@ public class WindowAdmissionTest {
         controller.clearTargets();
         assertTrue(((Map<?, ?>) field.get(controller)).isEmpty());
     }
+    @Test public void exactArtworkIsCopiedBoundedAndClearedWithTheBridge() throws Exception {
+        var controller=controller();
+        var mutable=android.graphics.Bitmap.createBitmap(192,192,android.graphics.Bitmap.Config.ARGB_8888);
+        mutable.eraseColor(android.graphics.Color.GREEN);
+        var image=mutable.copy(android.graphics.Bitmap.Config.ARGB_8888,false);
+        controller.setHomeIconArtwork("test.alias/.Launcher",image);
+        image.recycle();
+        assertEquals(android.graphics.Color.GREEN,controller.iconArtwork("test.alias").getPixel(96,96));
+        assertFalse(controller.iconArtwork("test.alias").isMutable());
+        assertThrows(IllegalArgumentException.class,()->controller.setHomeIconArtwork("test.alias/.Launcher",mutable));
+        assertThrows(IllegalArgumentException.class,()->controller.setHomeIconArtwork("bad",null));
+        var wrong=android.graphics.Bitmap.createBitmap(256,256,android.graphics.Bitmap.Config.ARGB_8888).copy(android.graphics.Bitmap.Config.ARGB_8888,false);
+        assertThrows(IllegalArgumentException.class,()->controller.setHomeIconArtwork("test.alias/.Launcher",wrong));
+        controller.clearTargets();assertNull(controller.iconArtwork("test.alias"));
+        mutable.recycle();wrong.recycle();
+    }
     @Test public void frameRejectsNanInfinityAndOversizedCoordinates() {
         var bounds = new android.graphics.RectF(10, 20, 110, 220);
         SurfaceFrames.validate(bounds, 1, .5f, 24);

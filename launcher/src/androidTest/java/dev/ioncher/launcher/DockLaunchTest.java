@@ -95,15 +95,22 @@ public class DockLaunchTest {
         var oldHidden = new AtomicReference<List<String>>();
         int[] oldPage = new int[1];
         var launches = new LinkedBlockingQueue<Launch>();
+        var artwork=new java.util.concurrent.atomic.AtomicInteger(Color.TRANSPARENT);
         var app = new AppEntry("fixture", "Dock animation fixture",
             new ComponentName("not.installed.ioncherfixture", "not.installed.ioncherfixture.Main"),
             android.os.Process.myUserHandle(), new ColorDrawable(Color.BLUE), false);
         ISystemUiSession bridge = new ISystemUiSession.Stub() {
             @Override public void setObservationEnabled(boolean enabled) {}
             @Override public boolean prepareLaunch(String component, UserHandle user, Rect icon, long uptime) {
+                assertEquals("Ticket arrived without the tile's activity image",Color.BLUE,artwork.get());
                 launches.add(new Launch(component, user, new Rect(icon))); return true;
             }
             @Override public void cancelLaunch(long uptime) {}
+            @Override public void setHomeIconArtwork(String component, android.graphics.Bitmap image) {
+                assertEquals(app.getComponent().flattenToString(),component);
+                assertFalse(image.isMutable());
+                artwork.set(image.getPixel(96,96));
+            }
             @Override public void setHomeTargets(String[] components, Rect[] icons) {}
             @Override public void showOverview() {}
             @Override public boolean resumeReturningApp(String component, UserHandle user,

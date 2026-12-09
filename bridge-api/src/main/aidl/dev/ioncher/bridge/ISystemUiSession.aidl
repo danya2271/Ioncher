@@ -1,6 +1,7 @@
 package dev.ioncher.bridge;
 
 import android.graphics.Rect;
+import android.graphics.Bitmap;
 import android.os.UserHandle;
 import dev.ioncher.bridge.ILaunchClaim;
 
@@ -13,4 +14,6 @@ interface ISystemUiSession {
     oneway void showOverview();
     // Resume the still-owned task by reversing its HOME trajectory; false keeps normal launch.
     boolean resumeReturningApp(String component, in UserHandle user, long uptime, in ILaunchClaim claim);
+    // Bounded icon artwork, published off the frame path; not an application screenshot.
+    oneway void setHomeIconArtwork(String component, in Bitmap artwork);
 }

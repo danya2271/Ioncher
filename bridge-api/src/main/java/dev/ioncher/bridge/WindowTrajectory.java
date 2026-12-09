@@ -6,32 +6,28 @@ public final class WindowTrajectory {
     private final double[] state = new double[24], initial;
     private final boolean closing, carryVelocity;
     private double elapsed;
+    private final IconMorph morph;
     public WindowTrajectory(float[] source, float[] icon, boolean opening, double[] snapshot) {
         rect(source); rect(icon);
         closing = !opening; carryVelocity = snapshot != null;
         float[] from = opening ? icon : source, to = opening ? source : icon;
         for (int i=0;i<8;i++) {
             state[i*3] = i<4 ? from[i] : i<6 ? (opening ? 0 : 1) :
-                i==6 ? (opening ? Math.min(icon[2]-icon[0],icon[3]-icon[1])*.22 : 0) : 0;
+                i==6 ? (opening ? Math.min(icon[2]-icon[0],icon[3]-icon[1])*IconMorph.ICON_RADIUS_FRACTION : 0) : 0;
             state[i*3+2] = i<4 ? to[i] : i<6 ? (opening ? 1 : 0) :
-                i==6 ? (opening ? 0 : Math.min(icon[2]-icon[0],icon[3]-icon[1])*.22) : 1;
+                i==6 ? (opening ? 0 : Math.min(icon[2]-icon[0],icon[3]-icon[1])*IconMorph.ICON_RADIUS_FRACTION) : 1;
         }
         if(snapshot!=null) {
             MotionSnapshot.validate(snapshot);
             for(int i=0;i<7;i++) { state[i*3]=snapshot[i*2];state[i*3+1]=snapshot[i*2+1]; }
-            // Snapshot alpha is visible alpha; convert to the reversible short reveal clock.
-            double a=snapshot[8];
-            if(a>0 && a<1) {
-                double lo=0,hi=1;
-                for(int i=0;i<32;i++){double t=(lo+hi)/2;if(t*t*(3-2*t)<a)lo=t;else hi=t;}
-                double t=(lo+hi)/2;
-                state[12]=.18*t;state[13]=Math.max(-100000,Math.min(100000,snapshot[9]*.18/(6*t*(1-t))));
-            } else state[13]=0;
         }
         if (!closing && snapshot != null) for (int i=0;i<state.length;i+=3) {
             double limit=2*Math.PI*5.2*(state[i+2]-state[i]);
             state[i+1]=Math.max(Math.min(0,limit),Math.min(Math.max(0,limit),state[i+1]));
         }
+        double startSize=Math.min(state[6]-state[0],state[9]-state[3]);
+        morph=new IconMorph(Math.min(source[2]-source[0],source[3]-source[1]),
+            Math.min(icon[2]-icon[0],icon[3]-icon[1]),startSize,opening,state[12],state[18]);
         initial=state.clone();
         if(closing) for(int i=0;i<state.length;i+=3) {
             double limit=3*(initial[i+2]-initial[i])/(CLOSE_MILLIS/1000.0);
@@ -50,17 +46,24 @@ public final class WindowTrajectory {
         else {NativeMotion.springStep(state,dt,5.2);if(elapsed>=OPEN_MILLIS/1000.0)terminal();}
     }
     public double value(int channel) { return state[channel*3]; }
-    public float alpha() { return NativeMotion.reveal((float)Math.max(0,Math.min(1,value(4))),0,.18f); }
+    private double size() { return Math.min(value(2)-value(0),value(3)-value(1)); }
+    public float alpha() { return morph.alpha(size()); }
     public float depth() { return (float)Math.max(0,Math.min(1,value(5))); }
-    public float radius() { return (float)Math.max(0,Math.min(4096,value(6))); }
+    public float radius() { return morph.radius(size()); }
     public void inheritDepth(WindowTrajectory previous) {
         state[15]=previous.state[15];state[16]=previous.state[16];initial[15]=state[15];initial[16]=state[16];
     }
     public double[] snapshot() {
         double[] pose=new double[14];
         for(int i=0;i<7;i++){pose[i*2]=state[i*3];pose[i*2+1]=state[i*3+1];}
-        double t=Math.max(0,Math.min(1,value(4)/.18));
-        pose[8]=alpha();pose[9]=state[13]*6*t*(1-t)/.18;
+        // Snapshots carry the rendered channels, not the unused temporal alpha/radius.
+        double size=size();boolean width=value(2)-value(0)<=value(3)-value(1);
+        double velocity=width?state[7]-state[1]:state[10]-state[4];
+        double epsilon=.001;
+        double a=morph.alpha(size),r=morph.radius(size);
+        pose[8]=a;pose[12]=r;
+        pose[9]=Math.max(-100000,Math.min(100000,(morph.alpha(Math.max(1,size+velocity*epsilon))-a)/epsilon));
+        pose[13]=Math.max(-100000,Math.min(100000,(morph.radius(Math.max(1,size+velocity*epsilon))-r)/epsilon));
         return pose;
     }
     public void terminal() { for(int i=0;i<state.length;i+=3){state[i]=state[i+2];state[i+1]=0;} }

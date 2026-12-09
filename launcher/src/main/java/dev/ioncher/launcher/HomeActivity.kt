@@ -87,6 +87,9 @@ class HomeActivity : Activity() {
         hiddenHomeIcons = hidden
         homeIcons.forEach { (app, icon) -> icon.transitionHidden = app in hidden }
     }
+    private val publishedArtworks=linkedMapOf<String, dev.ioncher.launcher.model.AppEntry>() // IPC worker only
+    private var artworkSession: android.os.IBinder?=null
+    private val iconEntries=java.util.IdentityHashMap<View,AppEntry>()
     private val iconViews = LinkedHashMap<String, MutableList<View>>()
     @Volatile private var launchGeneration = 0
     private var pendingLaunch: Runnable? = null
@@ -346,6 +349,7 @@ class HomeActivity : Activity() {
     }
     private fun renderDesktop() {
         iconViews.clear()
+        iconEntries.clear()
         homeIcons.clear()
         if (!::pager.isInitialized) {
             pager = WorkspacePager(this).apply {
@@ -669,6 +673,7 @@ class HomeActivity : Activity() {
         if (app.user != android.os.Process.myUserHandle()) return
         val name = app.component.packageName
         homeIcons.add(name to icon)
+        iconEntries[icon]=app
         icon.transitionHidden = name in hiddenHomeIcons
     }
     private fun visibleIcon(view: View?): Rect? = view?.let {
@@ -682,9 +687,10 @@ class HomeActivity : Activity() {
         if (drawerOpen) return
         val targets = apps.asSequence().filter { it.user == android.os.Process.myUserHandle() }
             .mapNotNull { app ->
-                val bounds = iconViews[app.component.packageName]?.asReversed()
-                    ?.firstNotNullOfOrNull(::visibleIcon)
-                if (bounds != null) app.component.flattenToString() to bounds else null
+                val tile=iconViews[app.component.packageName]?.asReversed()?.firstOrNull { visibleIcon(it)!=null }
+                val bounds=visibleIcon(tile)
+                val displayed=iconEntries[tile] ?: app
+                if(bounds!=null) displayed.component.flattenToString() to bounds else null
             }.distinctBy { it.first.substringBefore('/') }.take(128).toList()
         stableIconBounds.clear()
         targets.forEach { (component, bounds) ->
@@ -694,7 +700,18 @@ class HomeActivity : Activity() {
         }
         val bridge = BridgeState.systemUi ?: return
         publishedSession = bridge.asBinder()
+        val artworkApps=targets.mapNotNull { (component, _) -> apps.find { it.component.flattenToString()==component } }
         executor.execute {
+            if(artworkSession!=bridge.asBinder()){publishedArtworks.clear();artworkSession=bridge.asBinder()}
+            artworkApps.forEach { app ->
+                val component=app.component.flattenToString()
+                if(publishedArtworks[component] !== app) runCatching {
+                    val image=dev.ioncher.launcher.ui.IconArtwork.render(app.icon, resources)
+                    try { bridge.setHomeIconArtwork(component,image);publishedArtworks[component]=app }
+                    finally { image.recycle() }
+                }
+            }
+            publishedArtworks.keys.retainAll(artworkApps.map { it.component.flattenToString() }.toSet())
             runCatching { bridge.setHomeTargets(targets.map { it.first }.toTypedArray(),
                 targets.map { it.second }.toTypedArray()) }
                 .onFailure { publishedSession = null }
@@ -787,6 +804,13 @@ class HomeActivity : Activity() {
                     // replace this reversal with an unrelated platform transition.
                     main.removeCallbacks(deadline)
                     return@execute
+                }
+                // Library/alias launches may not be among the published HOME targets.
+                // Publish their exact image before the ticket and activity dispatch.
+                if(token==launchGeneration && attempt.pending()) runCatching {
+                    val image=dev.ioncher.launcher.ui.IconArtwork.render(app.icon, resources)
+                    try { bridge.setHomeIconArtwork(app.component.flattenToString(),image) }
+                    finally { image.recycle() }
                 }
                 if (token == launchGeneration && attempt.pending()) runCatching { bridge.prepareLaunch(app.component.flattenToString(),
                     app.user, bounds, requestTime) }

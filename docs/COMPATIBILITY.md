@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-09. Version 0.1.24-dev, protocol 16, versionCode 26.
+Updated: 2026-12-09. Version 0.1.25-dev, protocol 17, versionCode 27.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,35 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.24 terminal icon handoff
+## Current 0.1.25 size-driven icon morph
+
+Window and gesture HOME settlement now share a size-driven app/artwork blend. App content
+stays opaque while the short edge is above 2.4 times the destination icon size; during the
+near-icon interval it fades over the exact icon backing. The backing is below the app
+rather than independently faded above it, avoiding a source-over opacity dip. Artwork
+scales with the compact window in that interval and reaches the exact destination size.
+Screen-space corners develop early into a card and approach the icon fraction as the
+window shrinks. Reversal preserves the current visible alpha and radius; opening and
+closing geometry, duration, input slop, HOME depth, wallpaper zoom and blur are unchanged.
+
+Protocol 17 adds one-image artwork publication (immutable 192x192 software ARGB, at most
+128 cached entries), authenticated as the launcher and copied by SystemUI. Launcher and
+transition use the same painter for LauncherApps activity icons, adaptive masks and badges.
+The visible tile's activity, not the first activity/package icon, supplies publication;
+launch artwork is submitted before the ticket. Each worker freezes its immutable image
+before a later alias can replace the cache. Images contain only icon artwork, not task
+screenshots or surface capabilities. Loading/rasterization remains off the frame path.
+A missing/non-clonable image keeps app content visible instead of fading into a blank slot.
+
+Android 14 emulator tests verify shared painter pixels, adaptive masks, activity image
+selection, bounded copied payloads, size-driven alpha/corners, reversals and prior endpoint
+handoff/PiP/input recovery. Physical LSPosed appearance, OEM icon theming, other Android
+versions and compositor frame pacing remain unverified. The final .22 corner fraction is
+an approximation of the window-to-icon shape; the exact adaptive silhouette is carried
+by the icon pixels, not by replacing SurfaceControl's mask. Update all companion payloads;
+protocol 16 is refused. No system_server, TransitionPlayer, SELinux or scheduler change.
+
+## 0.1.24 terminal icon handoff
 
 User testing of 0.1.23 reported an icon blink while minimizing. That revision removed
 transition artwork before requesting HOME's icon restoration, leaving an icon-free

@@ -4,9 +4,10 @@ package dev.ioncher.bridge;
 public final class CloseMotion {
     private final double[] initial = new double[21], output = new double[21];
     private final long duration;
+    private final IconMorph morph;
     public CloseMotion(double[] pose, double[] target, double referenceExtent, double releaseSpeed) {
         MotionSnapshot.validate(pose);
-        if (target == null || target.length != 7 || !Double.isFinite(referenceExtent) || referenceExtent < 1 ||
+        if (target == null || target.length != 7 || target[2]-target[0]<1 || target[3]-target[1]<1 || !Double.isFinite(referenceExtent) || referenceExtent < 1 ||
             !Double.isFinite(releaseSpeed) || Math.abs(releaseSpeed) > 8)
             throw new IllegalArgumentException("Invalid close trajectory");
         double remaining = 0, speed = Math.abs(releaseSpeed);
@@ -15,6 +16,8 @@ public final class CloseMotion {
             double toward = Math.signum(target[i] - pose[i * 2]) * pose[i * 2 + 1] / referenceExtent;
             speed = Math.max(speed, toward);
         }
+        double size=Math.min(pose[4]-pose[0],pose[6]-pose[2]);
+        morph=new IconMorph(size,Math.min(target[2]-target[0],target[3]-target[1]),size,false,pose[8],pose[12]);
         duration = NativeMotion.settlementMillis((float) Math.min(1, remaining), (float) Math.min(8, speed));
         for (int i = 0; i < 7; i++) {
             if (!Double.isFinite(target[i]) || Math.abs(target[i]) > 32768)
@@ -39,6 +42,13 @@ public final class CloseMotion {
     public long durationMillis() { return duration; }
     public double[] sample(double seconds) {
         NativeMotion.quadraticFrame(initial, seconds, duration / 1000.0, true, output);
+        if(seconds>=duration/1000.0) return output;
+        double size=Math.min(output[6]-output[0],output[9]-output[3]);
+        boolean width=output[6]-output[0]<=output[9]-output[3];
+        double velocity=width?output[7]-output[1]:output[10]-output[4];
+        output[12]=morph.alpha(size);output[18]=morph.radius(size);
+        output[13]=Math.max(-100000,Math.min(100000,(morph.alpha(Math.max(1,size+velocity*.001))-output[12])/.001));
+        output[19]=Math.max(-100000,Math.min(100000,(morph.radius(Math.max(1,size+velocity*.001))-output[18])/.001));
         return output;
     }
 }

@@ -17,15 +17,7 @@ class AppIconView(context: Context, source: Drawable, private val work: Boolean)
     override fun onDraw(canvas: Canvas) {
         if (transitionHidden) return
         super.onDraw(canvas)
-        val intrinsicWidth = icon.intrinsicWidth.takeIf { it > 0 } ?: width
-        val intrinsicHeight = icon.intrinsicHeight.takeIf { it > 0 } ?: height
-        val scale = minOf(width.toFloat() / intrinsicWidth, height.toFloat() / intrinsicHeight)
-        val w = (intrinsicWidth * scale).toInt()
-        val h = (intrinsicHeight * scale).toInt()
-        val x = (width - w) / 2
-        val y = (height - h) / 2
-        icon.setBounds(x, y, x + w, y + h)
-        icon.draw(canvas)
+        IconArtwork.draw(icon, canvas, width, height)
     }
     override fun verifyDrawable(who: Drawable) = who === icon || super.verifyDrawable(who)
 }

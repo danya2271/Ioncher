@@ -447,8 +447,8 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                 if (destination == Protocol.GESTURE_HOME && closing.size == tasks.size) {
                     val sample = closing[i].close(p * closing.maxOf { it.durationMillis } / 1000.0)
                     bounds = MotionRect(sample[0].toFloat(), sample[3].toFloat(), sample[6].toFloat(), sample[9].toFloat())
-                    // Preserve the inherited visible alpha at the handoff; fade only near the icon.
-                    alpha = settleAlphas[i] * (1f - NativeMotion.reveal(MotionTiming.closeWindow(p), .65f, .97f))
+                    // Same size-driven app/icon blend as Shell; no second temporal fade.
+                    alpha = sample[12].toFloat()
                     renderedProgress = sample[15].toFloat().coerceIn(0f, 1f)
                     radius = sample[18].toFloat().coerceIn(0f, 4096f)
                 }

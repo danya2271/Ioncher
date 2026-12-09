@@ -1,5 +1,30 @@
 # Verification — 2026-12-09
 
+## 0.1.25-dev / protocol 17 / versionCode 27
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/icon-morph/final-build.log`.
+
+* Native CTest **5/5**; JVM: launcher **34**, bridge **38**, hook **21 legacy + 21 modern**.
+* Android 14 / API 34 x86_64 instrumentation: launcher **59/59**, hook **92/92**,
+  provider **2/2** (**153 total**).
+* New JVM tests cover size-driven alpha, early card corners, bounded radius, exact
+  endpoints, current-pose reversal and unchanged 260/380ms timing. Existing geometry,
+  motion, input and endpoint handoff tests passed.
+* New Android tests compare shared painter pixels/adaptive masks and activity artwork,
+  resource-density-preserving rasterization, immutable bounded copied icon buffers,
+  and exact dock/workspace image publication before the launch ticket.
+* Installer checks **11/11**, both LSPosed APK builds, Android lint, ARM64/x86_64 native
+  libraries, matching APK signers, zip alignment, KernelSU payload and checksums passed.
+* ZIP: `dist/Ioncher-0.1.25-dev-kernelsu.zip` (**4,978,210 bytes**), SHA-256
+  `915e3f1bd04e18fde3bf9046d81bee0f80346c95399838c606370ccf6bf87e26`.
+
+Only the AOSP Android 14 emulator was connected, without LSPosed injection. Tests verify
+production numeric/painter/IPC contracts, not physical visual quality or OEM compositor
+frame pacing. The final window corner fraction approximates the silhouette; exact
+adaptive shape is in the icon pixels. Physical device, Android 15–17 and OEM appearance
+remain unverified. Protocol 16 is refused; update all companion payloads together.
+
 ## 0.1.24-dev / protocol 16 / versionCode 26
 
 Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

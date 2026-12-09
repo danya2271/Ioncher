@@ -79,6 +79,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         float depth = (float) states[foreground >= 0 ? foreground : 0].pose[10];
         if (existing >= 0) {
             foreground = existing;
+            states[foreground].iconSize(Math.min(icon.width(),icon.height()));
             states[foreground].reopen(); taskOpening[foreground] = true;
             taskStarted[foreground] = nanos; taskDuration[foreground] = 380;
             layers[foreground] = ++layerOrder;
@@ -99,6 +100,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         states[foreground] = new RecentsMotionState(rect(source), new double[]{
             icon.left,0,icon.top,0,icon.right,0,icon.bottom,0,0,0,depth,0,
             Math.min(icon.width(),icon.height())*.22,0});
+        states[foreground].iconSize(Math.min(icon.width(),icon.height()));
         states[foreground].reopen(); taskOpening[foreground] = true;
         taskStarted[foreground] = nanos; taskDuration[foreground] = 380;
         layers[foreground] = ++layerOrder;

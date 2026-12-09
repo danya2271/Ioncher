@@ -729,14 +729,15 @@ final class InteractiveRecents {
                         if (index < 0 || index >= surfaces.size()) throw new IllegalArgumentException("Unknown task");
                         Owned owned = surfaces.get(index);
                         Rect source = taskBounds.get(index);
+                        Icon icon = returningIcons.get(frame.ids()[i]);
+                        float appAlpha=(frame.destination()==Protocol.GESTURE_HOME || joinedLaunch) && icon==null ? 1f : frame.alpha()[i];
                         if (owned.wrapper().isValid()) SurfaceFrames.apply(tx, owned.wrapper(), source,
-                            frame.bounds()[i], frame.alpha()[i], frame.radius()[i], source.left, source.top, corners);
+                            frame.bounds()[i], appAlpha, frame.radius()[i], source.left, source.top, corners);
                         if (owned.parent().isValid()) {
                             int rank = joinedLaunch && localMotion != null ? 132 + localMotion.layer(frame.ids()[i]) : 100 - index;
                             if (!joinedLaunch && frame.destination() == Protocol.GESTURE_CANCEL && frame.alpha()[i] == 1f) rank = 101;
                             tx.setLayer(owned.parent(), 100 + rank);
                         }
-                        Icon icon = returningIcons.get(frame.ids()[i]);
                         if (icon != null)
                             icon.artwork().frame(tx, frame.bounds()[i],
                                 frame.destination() == Protocol.GESTURE_HOME || joinedLaunch ? 1f - frame.alpha()[i] : 0f,
@@ -1102,6 +1103,7 @@ final class InteractiveRecents {
             main.post(this::publishCatalogue);
         }
         void prepareIcon(String app, SurfaceControl parent, int task, float size) {
+            android.graphics.Bitmap image = client.iconArtwork(app);
             android.os.Parcel parcel = android.os.Parcel.obtain();
             SurfaceControl copy;
             try {
@@ -1110,7 +1112,7 @@ final class InteractiveRecents {
             } finally { parcel.recycle(); }
             client.artwork(() -> {
                 TransitionIcon prepared = null;
-                try { if (!done.get() && copy.isValid()) prepared = TransitionIcon.create(context, app, copy); }
+                try { if (!done.get() && copy.isValid()) prepared = TransitionIcon.create(image, copy); }
                 catch (Exception unavailable) { Log.w("IoncherHook", "Recents icon unavailable", unavailable); }
                 finally { copy.release(); }
                 TransitionIcon artwork = prepared;
@@ -1123,7 +1125,7 @@ final class InteractiveRecents {
                         } finally { artwork.layer.release(); }
                     } else {
                         try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
-                            tx.setLayer(artwork.layer, 1).setAlpha(artwork.layer, 0f).apply();
+                            tx.setLayer(artwork.layer, -1).setAlpha(artwork.layer, 0f).apply();
                             returningIcons.put(task, new Icon(artwork, size));
                         } catch (RuntimeException error) { artwork.layer.release(); }
                     }

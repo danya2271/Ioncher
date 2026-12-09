@@ -60,6 +60,10 @@ final class BridgeClient implements ServiceConnection {
         HomeTransitionController controller = windows;
         return controller == null ? null : controller.iconTarget(app);
     }
+    android.graphics.Bitmap iconArtwork(String app) {
+        HomeTransitionController controller=windows;
+        return controller==null?null:controller.iconArtwork(app);
+    }
     private final ISystemUiSession session = new ISystemUiSession.Stub() {
         @Override public void showOverview() {
             authenticateLauncher(); main.post(() -> overviewAction.run());
@@ -79,6 +83,11 @@ final class BridgeClient implements ServiceConnection {
             authenticateLauncher();
             HomeTransitionController controller = windows;
             if (controller != null) controller.setHomeTargets(components, icons);
+        }
+        @Override public void setHomeIconArtwork(String component, android.graphics.Bitmap artwork) {
+            authenticateLauncher();
+            HomeTransitionController controller=windows;
+            if (controller!=null) controller.setHomeIconArtwork(component,artwork);
         }
         @Override public void cancelLaunch(long uptime) {
             authenticateLauncher();

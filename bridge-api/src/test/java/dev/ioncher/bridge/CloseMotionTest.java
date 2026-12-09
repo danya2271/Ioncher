@@ -9,10 +9,11 @@ public class CloseMotionTest {
         assertTrue(motion.durationMillis() >= 140 && motion.durationMillis() <= 260);
         for (int n=0; n<=100; n++) {
             double[] frame = motion.sample(motion.durationMillis() * n / 100000.0);
-            for (int i=0; i<7; i++) {
+            for (int i=0; i<6; i++) {
                 assertTrue(frame[i*3] >= Math.min(pose[i*2], target[i]) - 1e-6);
                 assertTrue(frame[i*3] <= Math.max(pose[i*2], target[i]) + 1e-6);
             }
+            assertTrue(frame[18]>=0 && frame[18]<=Math.min(frame[6]-frame[0],frame[9]-frame[3])/2);
             assertTrue(frame[6] > frame[0]); assertTrue(frame[9] > frame[3]);
         }
         double[] finalFrame = motion.sample(.26);

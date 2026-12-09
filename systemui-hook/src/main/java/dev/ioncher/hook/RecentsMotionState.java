@@ -10,13 +10,15 @@ final class RecentsMotionState {
     private final float[] source, geometry = new float[8], bounds = new float[4], originBounds = new float[4];
     private final double[] inherited;
     private CloseMotion close;
-    private float closingAlpha;
-    private long closeDuration;
+
+
     private long time;
     private float progress, originProgress, originHorizontal;
     private boolean rebased;
     private final double[] opening = new double[21];
     private double openingElapsed;
+    private dev.ioncher.bridge.IconMorph openingMorph;
+    private float targetSize;
     void rebase() {
         System.arraycopy(pose, 0, inherited, 0, pose.length);
         originProgress = progress; originHorizontal = horizontal; rebased = true; time = 0;
@@ -55,19 +57,22 @@ final class RecentsMotionState {
     }
     long close(float[] target, float speed) {
         double size = Math.min(target[2]-target[0], target[3]-target[1]);
+        targetSize = (float)size;
         close = new CloseMotion(pose, new double[]{target[0],target[1],target[2],target[3],0,0,size*.22},
             Math.max(source[2]-source[0], source[3]-source[1]), speed);
-        closingAlpha = (float)pose[8]; closeDuration = close.durationMillis();
-        return closeDuration;
+        return close.durationMillis();
     }
     void closeFrame(double seconds) {
         double[] frame = close.sample(seconds);
         for (int i = 0; i < 7; i++) { pose[i*2] = frame[i*3]; pose[i*2+1] = frame[i*3+1]; }
-        float progress = (float)Math.max(0, Math.min(1, seconds * 1000 / closeDuration));
-        pose[8] = closingAlpha * (1 - NativeMotion.reveal(NativeMotion.quadratic(progress), .65f, .97f));
+
     }
+    void iconSize(float size) { targetSize=size; }
     void reopen() {
         openingElapsed = 0;
+        double size=Math.min(pose[4]-pose[0],pose[6]-pose[2]);
+        openingMorph=new dev.ioncher.bridge.IconMorph(Math.min(source[2]-source[0],source[3]-source[1]),
+            targetSize>0?targetSize:size,size,true,pose[8],pose[12]);
         for (int i = 0; i < 7; i++) {
             double target = i < 4 ? source[i] : i < 6 ? 1 : 0;
             double delta = target - pose[i * 2];
@@ -87,6 +92,8 @@ final class RecentsMotionState {
             pose[i * 2] = finished ? opening[i * 3 + 2] : opening[i * 3];
             pose[i * 2 + 1] = finished ? 0 : opening[i * 3 + 1];
         }
+        double size=Math.min(pose[4]-pose[0],pose[6]-pose[2]);
+        pose[8]=openingMorph.alpha(size);pose[12]=openingMorph.radius(size);
         return finished;
     }
 }

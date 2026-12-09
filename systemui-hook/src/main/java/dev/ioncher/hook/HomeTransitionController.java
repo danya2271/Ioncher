@@ -35,6 +35,7 @@ final class HomeTransitionController {
     private final AtomicLong ids = new AtomicLong();
     private volatile boolean lifecycleHooksReady;
     private volatile boolean mergeLifecycleReady;
+    private final java.util.LinkedHashMap<String, android.graphics.Bitmap> artworks=new java.util.LinkedHashMap<>();
     private Map<String, Rect> targets = Map.of();
     private final Map<String, Rect> launchedTargets = new java.util.LinkedHashMap<>();
     private final java.util.LinkedHashMap<Long, Ticket> tickets = new java.util.LinkedHashMap<>();
@@ -159,7 +160,23 @@ final class HomeTransitionController {
         targets = Map.copyOf(next);
         launchedTargets.keySet().retainAll(next.keySet());
     }
-    synchronized void clearTargets() { tickets.clear(); targets = Map.of(); launchedTargets.clear(); }
+    synchronized void setHomeIconArtwork(String component, android.graphics.Bitmap artwork) {
+        ComponentName name=ComponentName.unflattenFromString(Protocol.bounded(component,512));
+        if(name==null || artwork==null || artwork.isRecycled() || artwork.isMutable() ||
+            artwork.getConfig()!=android.graphics.Bitmap.Config.ARGB_8888 ||
+            artwork.getWidth()!=dev.ioncher.bridge.IconArtworkSpec.SIZE ||
+            artwork.getHeight()!=dev.ioncher.bridge.IconArtworkSpec.SIZE ||
+            artwork.getAllocationByteCount()>dev.ioncher.bridge.IconArtworkSpec.MAX_BYTES)
+            throw new IllegalArgumentException("Invalid HOME artwork");
+        // Bitmap isn't a surface capability. Keep a private immutable copy, bounded by count.
+        android.graphics.Bitmap image=artwork.copy(android.graphics.Bitmap.Config.ARGB_8888,false);
+        if(image==null) throw new IllegalArgumentException("HOME artwork copy unavailable");
+        artworks.put(name.getPackageName(),image);
+        while(artworks.size()>dev.ioncher.bridge.IconArtworkSpec.MAX_ENTRIES)
+            artworks.remove(artworks.keySet().iterator().next());
+    }
+    synchronized android.graphics.Bitmap iconArtwork(String app) { return artworks.get(app); }
+    synchronized void clearTargets() { tickets.clear(); targets = Map.of(); launchedTargets.clear(); artworks.clear(); }
     synchronized Rect iconTarget(String app) {
         Rect icon = launchedTargets.getOrDefault(app, targets.get(app));
         return icon == null ? null : new Rect(icon);
@@ -221,7 +238,7 @@ final class HomeTransitionController {
             if (group.backdropOwner == this) client.depth(backdrops.isEmpty() ? d : 0f);
             try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
                 if (wrapper.isValid()) SurfaceFrames.apply(tx, wrapper, candidate.bounds(),
-                    frame.bounds(), frame.alpha(), frame.radius(), 0, 0, corners);
+                    frame.bounds(), icon != null ? frame.alpha() : 1f, frame.radius(), 0, 0, corners);
                 if (icon != null) icon.frame(tx, frame.bounds(), 1f - frame.alpha(), 0, 0,
                     Math.min(candidate.icon().width(), candidate.icon().height()));
                 if (homeWrapper != null && homeWrapper.isValid()) {
@@ -348,6 +365,9 @@ final class HomeTransitionController {
         }
     }
     private void prepareIcon(Owned session) {
+        // Capture immutable artwork before queuing: another alias launch may replace
+        // the package cache while this transition's worker is still preparing its layer.
+        android.graphics.Bitmap image = client.iconArtwork(session.candidate.app());
         android.os.Parcel parcel = android.os.Parcel.obtain();
         SurfaceControl parent;
         try {
@@ -357,7 +377,7 @@ final class HomeTransitionController {
         client.artwork(() -> {
             TransitionIcon prepared = null;
             try { if (!session.lease.isDone() && parent.isValid()) prepared =
-                TransitionIcon.create(context, session.candidate.app(), parent); }
+                TransitionIcon.create(image, parent); }
             catch (Exception unavailable) { Log.w("IoncherHook", "Window icon unavailable", unavailable); }
             finally { parent.release(); }
             TransitionIcon artwork = prepared;
@@ -372,7 +392,7 @@ final class HomeTransitionController {
                     return;
                 }
                 try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
-                    tx.setLayer(artwork.layer, session.animationLayer + 1);
+                    tx.setLayer(artwork.layer, session.animationLayer - 1);
                     Owned.Frame pose = session.presented;
                     if (pose != null) artwork.frame(tx, pose.bounds(), 1f - pose.alpha(), 0, 0,
                         Math.min(session.candidate.icon().width(), session.candidate.icon().height()));
@@ -485,7 +505,7 @@ final class HomeTransitionController {
                 .setPosition(wrapper, candidate.bounds().left, candidate.bounds().top)
                 .setLayer(wrapper, layer).setVisibility(wrapper, true);
             if (owned.icon != null) {
-                start.setLayer(owned.icon.layer, layer + 1);
+                start.setLayer(owned.icon.layer, layer - 1);
                 owned.icon.frame(start, new RectF(candidate.icon()), candidate.opening() ? 1f : 0f, 0, 0);
             }
             Rect homeBounds = candidate.homeBounds();
