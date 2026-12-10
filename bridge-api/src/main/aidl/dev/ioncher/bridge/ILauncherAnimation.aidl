@@ -18,7 +18,7 @@ interface ILauncherAnimation {
     oneway void gestureProgress(long sessionId, float progress, int destination,
         float velocity, float horizontal);
     oneway void recentsEnded(long sessionId, boolean cancelled);
-    oneway void historyStarted(long sessionId, in Bundle[] tasks, in IHistorySession session);
+    oneway void historyStarted(long sessionId, long replacingRecentsId, in Bundle[] tasks, in IHistorySession session);
     oneway void historyProgress(long sessionId, float progress, int destination);
     oneway void historyTaskRemoved(long sessionId, int taskId);
     oneway void historyEnded(long sessionId);

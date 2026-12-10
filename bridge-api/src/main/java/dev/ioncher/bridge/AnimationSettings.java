@@ -4,7 +4,7 @@ package dev.ioncher.bridge;
 public record AnimationSettings(int openingZoom, int closingZoom, int blur, int speed) {
     public static final int MAX_ZOOM = 40, MAX_BLUR = 100, MIN_SPEED = 80, MAX_SPEED = 140;
     public static final float MAX_INSET = MAX_ZOOM / 100f;
-    public static final AnimationSettings DEFAULT = new AnimationSettings(40, 28, 100, 100);
+    public static final AnimationSettings DEFAULT = new AnimationSettings(40, 34, 95, 80);
 
     public AnimationSettings {
         if (openingZoom < 0 || openingZoom > MAX_ZOOM || closingZoom < 0 || closingZoom > MAX_ZOOM ||

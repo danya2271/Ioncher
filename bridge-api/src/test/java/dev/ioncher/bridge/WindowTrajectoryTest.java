@@ -8,10 +8,10 @@ public class WindowTrajectoryTest {
     @Test public void restingWindowMatchesThePreviousSpringAndQuadraticClose() {
         for (boolean opening : new boolean[]{false, true}) {
             var state = new WindowTrajectory(source, icon, opening, null);
-            double duration = (opening ? WindowTrajectory.OPEN_MILLIS : WindowTrajectory.CLOSE_MILLIS) / 1000.0;
+            double duration = state.durationMillis() / 1000.0;
             for (int i = 0; i < 100; i++) {
                 double t = i / 100.0, seconds = duration * t;
-                double w = 2 * Math.PI * 5.2 * seconds;
+                double w = 2 * Math.PI * 5.2 * WindowTrajectory.OPEN_MILLIS / 1000.0 * t;
                 double eased = opening ? 1 - (1 + w) * Math.exp(-w) : t * (2 - t);
                 state.advanceTo(seconds);
                 for (int axis = 0; axis < 4; axis++) {
@@ -38,7 +38,7 @@ public class WindowTrajectoryTest {
         double[] narrow = {100, 100000, 100, 100000, 101, -100000, 101, -100000, .3, 0, .5, 0, 0, 0};
         var forward = new WindowTrajectory(new float[]{200, 200, 201, 201}, icon, true, narrow);
         for (int i = 0; i <= 100; i++) {
-            forward.advanceTo(.38 * i / 100);
+            forward.advanceTo(forward.durationMillis() * i / 100000.0);
             var f = forward.snapshot();
             assertTrue(f[4] - f[0] >= 1 - 1e-10);
             assertTrue(f[6] - f[2] >= 1 - 1e-10);
@@ -64,6 +64,6 @@ public class WindowTrajectoryTest {
         double[] before=opening.snapshot();assertTrue(before[8]>0 && before[8]<1);
         var closing=new WindowTrajectory(source,icon,false,before);
         assertEquals(before[8],closing.alpha(),1e-6);
-        closing.step(.26);assertEquals(icon[0],closing.value(0),0);assertEquals(0,closing.alpha(),0);
+        closing.step(closing.durationMillis() / 1000.0);assertEquals(icon[0],closing.value(0),0);assertEquals(0,closing.alpha(),0);
     }
 }

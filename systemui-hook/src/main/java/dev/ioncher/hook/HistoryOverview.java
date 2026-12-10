@@ -20,23 +20,25 @@ import java.util.function.BooleanSupplier;
 final class HistoryOverview {
     private final Handler main;
     private final BridgeClient client;
-    private final TaskCatalogue catalogue;
+    private final Context context;
+    private TaskCatalogue catalogue; // Worker only. Reflection isn't needed to construct the overview.
     private final BooleanSupplier allowed;
     private final AtomicLong ids = new AtomicLong();
     private volatile Session active;
     private final QuickSwitchController switching;
-    HistoryOverview(Context context, Handler main, BridgeClient client, BooleanSupplier allowed)
-            throws ReflectiveOperationException {
-        this.main = main; this.client = client; this.allowed = allowed;
-        catalogue = new TaskCatalogue(context);
+    HistoryOverview(Context context, Handler main, BridgeClient client, BooleanSupplier allowed) {
+        this.context = context; this.main = main; this.client = client; this.allowed = allowed;
         switching = new QuickSwitchController(new QuickSwitchController.Tasks() {
             @Override public boolean allowed() { return active == null && allowed.getAsBoolean(); }
             @Override public List<Integer> recent() throws ReflectiveOperationException {
-                return catalogue.load().stream().map(TaskCatalogue.Task::id).toList();
+                return source().load().stream().map(TaskCatalogue.Task::id).toList();
             }
-            @Override public int foreground() { return catalogue.foregroundTask(); }
+            @Override public int foreground() {
+                var task = ForegroundTasks.current(context);
+                return task == null ? -1 : task.taskId;
+            }
             @Override public boolean launch(int task, int direction) throws ReflectiveOperationException {
-                return catalogue.switchTask(task, direction);
+                return source().switchTask(task, direction);
             }
         }, (action, delay) -> main.postDelayed(() -> client.worker(() -> {
             try { action.run(); }
@@ -44,43 +46,56 @@ final class HistoryOverview {
         }), delay), SystemClock::uptimeMillis);
 
     }
+    private TaskCatalogue source() throws ReflectiveOperationException {
+        if (catalogue == null) catalogue = new TaskCatalogue(context);
+        return catalogue;
+    }
+    private boolean homeOnTop() { return ForegroundTasks.isHome(ForegroundTasks.current(context)); }
     boolean active() { return active != null; }
     boolean allowed() { return allowed.getAsBoolean(); }
-    void checkForeground() { if (active != null && !catalogue.homeOnTop()) close(); }
-    long begin() {
-        return begin(catalogue.homeOnTop());
+    void checkForeground() {
+        Session session = active;
+        if (session != null && SystemClock.uptimeMillis() >= session.checkAfter &&
+            (!session.allowed() || !homeOnTop())) main.post(session::close);
     }
+    long begin() { return begin(homeOnTop()); }
     long begin(android.app.ActivityManager.RunningTaskInfo foreground) {
-        // ProviderInput just selected this snapshot. Revalidate before publication, not
-        // with a second synchronous task query on the direction-lock input sample.
+        // Reuse the direction-lock snapshot. Revalidate before publication.
         return begin(ForegroundTasks.isHome(foreground));
     }
     private long begin(boolean homeOnTop) {
         if (active != null || !homeOnTop || !allowed.getAsBoolean()) return 0;
-        Session session = new Session(ids.incrementAndGet());
+        Session session = new Session(ids.incrementAndGet(), allowed, 0);
         if (!main.postDelayed(session.timeout, 1500)) return 0;
         active = session;
         client.worker(() -> {
             try {
                 if (active != session || session.closed.get()) return;
                 switching.reset();
+                TaskCatalogue catalogue = source();
                 List<TaskCatalogue.Task> tasks = catalogue.load();
+                boolean stillHome = catalogue.homeOnTop();
                 main.post(() -> {
-                    if (active != session || session.closed.get() || !allowed.getAsBoolean() || !catalogue.homeOnTop()) {
+                    if (active != session || session.closed.get() || !session.allowed() || !stillHome) {
                         session.close(); return;
                     }
-                    session.ids = tasks.stream().map(TaskCatalogue.Task::id).collect(java.util.stream.Collectors.toUnmodifiableSet());
-                    session.published = true;
-                    main.removeCallbacks(session.timeout);
-                    main.postDelayed(session.timeout, 120000);
-                    client.historyStarted(session.id, tasks.stream().map(TaskCatalogue.Task::bundle).toArray(Bundle[]::new), session.commands);
-                    client.historyProgress(session.id, session.progress, session.destination);
+                    session.publish(catalogue, tasks, 0);
                 });
             } catch (ReflectiveOperationException | RuntimeException error) {
                 Log.w("IoncherHook", "Task catalogue unavailable", error); main.post(session::close);
             }
         });
         return session.id;
+    }
+    /** The visual overview is already settled on HOME; drop the live Shell controller. */
+    boolean adopt(long recentsId, TaskCatalogue source, List<TaskCatalogue.Task> tasks, BooleanSupplier stillAllowed) {
+        if (!stillAllowed.getAsBoolean()) return false;
+        close();
+        Session session = new Session(ids.incrementAndGet(), stillAllowed, SystemClock.uptimeMillis() + 500);
+        session.progress = 1f;
+        session.destination = Protocol.GESTURE_RECENTS;
+        active = session;
+        return session.publish(source, tasks, recentsId);
     }
     void progress(long id, float value, int destination) {
         Session session = active;
@@ -114,10 +129,26 @@ final class HistoryOverview {
         final Set<Integer> thumbnails = java.util.concurrent.ConcurrentHashMap.newKeySet();
         volatile Set<Integer> ids = Set.of();
         volatile boolean published;
+        private final BooleanSupplier enabled;
+        final long checkAfter;
+        private TaskCatalogue tasks; // Published before sending the commands.
         float progress;
         int destination = Protocol.GESTURE_DRAG;
         final Runnable timeout = this::close;
-        Session(long id) { this.id = id; }
+        Session(long id, BooleanSupplier enabled, long checkAfter) {
+            this.id = id; this.enabled = enabled; this.checkAfter = checkAfter;
+        }
+        boolean allowed() { return enabled.getAsBoolean(); }
+        boolean publish(TaskCatalogue source, List<TaskCatalogue.Task> inventory, long recentsId) {
+            tasks = source;
+            ids = inventory.stream().map(TaskCatalogue.Task::id).collect(java.util.stream.Collectors.toUnmodifiableSet());
+            main.removeCallbacks(timeout);
+            if (!main.postDelayed(timeout, 120000)) { close(); return false; }
+            published = true;
+            client.historyStarted(id, recentsId, inventory.stream().map(TaskCatalogue.Task::bundle).toArray(Bundle[]::new), commands);
+            if (recentsId == 0) client.historyProgress(id, progress, destination);
+            return true;
+        }
         void close() {
             if (!closed.compareAndSet(false, true)) return;
             main.removeCallbacks(timeout);
@@ -125,7 +156,7 @@ final class HistoryOverview {
             if (published) client.historyEnded(id);
         }
         boolean valid(int task) {
-            return active == this && !closed.get() && ids.contains(task) && allowed.getAsBoolean();
+            return active == this && !closed.get() && ids.contains(task) && allowed();
         }
         final IHistorySession commands = new IHistorySession.Stub() {
             @Override public void finish(long token) {
@@ -136,9 +167,9 @@ final class HistoryOverview {
                 if (token != id || !valid(task) || !mutation.compareAndSet(false, true)) return;
                 client.worker(() -> {
                     try {
-                        if (valid(task) && catalogue.homeOnTop() && catalogue.load().stream().anyMatch(t -> t.id() == task)) {
+                        if (valid(task) && tasks.homeOnTop() && tasks.load().stream().anyMatch(t -> t.id() == task)) {
                             main.post(Session.this::close);
-                            catalogue.launch(task);
+                            tasks.launch(task);
                         }
                     } catch (ReflectiveOperationException | RuntimeException error) { Log.w("IoncherHook", "History launch refused", error); }
                     finally { mutation.set(false); }
@@ -149,8 +180,8 @@ final class HistoryOverview {
                 if (token != id || !valid(task) || !mutation.compareAndSet(false, true)) return;
                 client.worker(() -> {
                     try {
-                        if (valid(task) && catalogue.homeOnTop() && catalogue.load().stream().anyMatch(t -> t.id() == task) &&
-                            catalogue.remove(task)) {
+                        if (valid(task) && tasks.homeOnTop() && tasks.load().stream().anyMatch(t -> t.id() == task) &&
+                            tasks.remove(task)) {
                             main.post(() -> {
                                 if (!valid(task)) return;
                                 HashSet<Integer> updated = new HashSet<>(ids); updated.remove(task); ids = Set.copyOf(updated);
@@ -167,8 +198,8 @@ final class HistoryOverview {
                 client.snapshot(() -> {
                     Bitmap image = null;
                     try {
-                        if (!valid(task) || !catalogue.homeOnTop()) return;
-                        if (catalogue.load().stream().anyMatch(t -> t.id() == task)) image = catalogue.thumbnail(task);
+                        if (!valid(task) || !tasks.homeOnTop()) return;
+                        if (tasks.load().stream().anyMatch(t -> t.id() == task)) image = tasks.thumbnail(task);
                         if (valid(task)) callback.thumbnail(id, task, image);
                     } catch (ReflectiveOperationException | android.os.RemoteException | RuntimeException error) {
                         Log.w("IoncherHook", "History thumbnail unavailable", error);

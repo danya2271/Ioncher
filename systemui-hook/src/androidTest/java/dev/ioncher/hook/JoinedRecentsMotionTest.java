@@ -77,7 +77,7 @@ public class JoinedRecentsMotionTest {
             assertTrue(motion.awaitLaunch(SystemClock.uptimeMillis()));
             assertTrue(motion.join(task(3),now+110_000_000));motion.doFrame(now+110_000_000);
             assertEquals("Third launch reset second window",second,output.bounds[1]);
-            motion.doFrame(now+550_000_000);
+            motion.doFrame(now+650_000_000);
             assertNotNull(output.commit);assertEquals(0,output.completions);
             assertEquals(new RectF(0,0,1080,1920),output.bounds[2]);
             assertEquals(0,output.alpha[0],0);assertEquals(0,output.alpha[1],0);assertEquals(1,output.alpha[2],0);
@@ -94,10 +94,40 @@ public class JoinedRecentsMotionTest {
             motion.update(0,Protocol.GESTURE_DRAG,0,0);motion.doFrame(now+90_000_000);
             assertEquals("Catch snapped opening window",before,output.bounds[1]);
             motion.update(.1f,Protocol.GESTURE_HOME,2,0);motion.doFrame(now+110_000_000);
-            motion.doFrame(now+550_000_000);
+            motion.doFrame(now+650_000_000);
             assertEquals(new RectF(task(2).getParcelable("icon",Rect.class)),output.bounds[1]);
             assertNotNull(output.commit);output.commit.committed(1);
             assertEquals(1,output.completions);assertTrue(output.home);
+        });
+    }
+    @Test public void nextAppCanJoinWhileTheLastHomeFrameIsWaitingForAck() throws Exception {
+        shell((motion,output)->{
+            long now=System.nanoTime(); motion.update(.4f,Protocol.GESTURE_HOME,2,0); motion.doFrame(now);
+            motion.doFrame(now+350_000_000); var oldEndpoint=output.commit;
+            assertNotNull(oldEndpoint);
+            assertTrue(motion.awaitLaunch(SystemClock.uptimeMillis()));
+            oldEndpoint.committed(1); assertEquals(0,output.completions);
+            assertTrue(motion.join(task(2),now+350_000_000)); motion.presentJoin();
+            assertEquals(new RectF(task(1).getParcelable("icon",Rect.class)),output.bounds[0]);
+            assertEquals(new RectF(task(2).getParcelable("icon",Rect.class)),output.bounds[1]);
+            motion.doFrame(now+835_000_000);
+            assertNotSame(oldEndpoint,output.commit);
+            oldEndpoint.committed(1); assertEquals(0,output.completions);
+            output.commit.committed(1); assertEquals(1,output.completions); assertFalse(output.home);
+        });
+    }
+    @Test public void sameAppReopensFromTheLastHomeFrameAndIgnoresItsOldAck() throws Exception {
+        shell((motion,output)->{
+            long now=System.nanoTime(); motion.update(.4f,Protocol.GESTURE_HOME,2,0); motion.doFrame(now);
+            motion.doFrame(now+350_000_000); var oldEndpoint=output.commit; RectF before=output.bounds[0];
+            assertNotNull(oldEndpoint); assertTrue(motion.requestReopen());
+            assertTrue(motion.reopen()); motion.doFrame(now+350_000_001);
+            assertEquals(before,output.bounds[0]);
+            oldEndpoint.committed(1); assertEquals(0,output.completions);
+            motion.doFrame(now+840_000_000);
+            assertNotSame(oldEndpoint,output.commit);
+            assertEquals(new RectF(0,0,1080,1920),output.bounds[0]);
+            output.commit.committed(1); assertEquals(1,output.completions); assertFalse(output.home);
         });
     }
     @Test public void missingOrCancelledOpeningCannotParkHomeForever() throws Exception {
@@ -121,7 +151,7 @@ public class JoinedRecentsMotionTest {
             assertEquals(old,output.bounds[0]);assertEquals(second,output.bounds[1]);
             assertEquals("Existing task was duplicated",2,output.bounds.length);
             assertTrue("Reused window stayed behind a closing app",motion.layer(1)>motion.layer(2));
-            motion.doFrame(now+500_000_000);
+            motion.doFrame(now+650_000_000);
             assertEquals(new RectF(0,0,1080,1920),output.bounds[0]);assertEquals(0,output.alpha[1],0);
             output.commit.committed(1);assertEquals(1,output.completions);assertFalse(output.home);
         });
@@ -148,7 +178,7 @@ public class JoinedRecentsMotionTest {
             motion.doFrame(now+500_000_000);
             assertNull("First arrival completed with a second window still pending",output.commit);
             assertTrue("First arrival erased second launch admission",motion.join(task(3),now+500_000_000));
-            motion.doFrame(now+950_000_000);
+            motion.doFrame(now+1_020_000_000);
             assertEquals(3,output.bounds.length);assertNotNull(output.commit);
             assertEquals(new RectF(0,0,1080,1920),output.bounds[2]);
             output.commit.committed(1);assertEquals(1,output.completions);

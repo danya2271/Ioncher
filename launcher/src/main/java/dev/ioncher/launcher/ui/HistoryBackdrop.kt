@@ -7,14 +7,17 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.widget.FrameLayout
 import dev.ioncher.launcher.HomeActivity
+import dev.ioncher.launcher.motion.AnimationPreferences
 
 /** HOME history alone uses an app-owned window so blur covers desktop and wallpaper. */
 class HistoryBackdrop(private val activity: HomeActivity, private val parent: FrameLayout,
                       private val panel: RecentsPanel) {
     private var dialog: Dialog? = null
     private var radius = -1
+    private var blurStrength = 1f
     fun show() {
         if (dialog != null || activity.isDestroyed || activity.isFinishing) return
+        blurStrength = AnimationPreferences.current.blurOpacity()
         val overlay = Dialog(activity, dev.ioncher.launcher.R.style.Theme_Ioncher_Overview).apply {
             setCancelable(false)
             window?.apply {
@@ -46,7 +49,7 @@ class HistoryBackdrop(private val activity: HomeActivity, private val parent: Fr
     }
     fun progress(value: Float) {
         val window = dialog?.window ?: return
-        val next = (minOf(96f, 26f * activity.resources.displayMetrics.density) *
+        val next = (minOf(96f, 26f * activity.resources.displayMetrics.density) * blurStrength *
             dev.ioncher.launcher.motion.MotionTiming.reveal(value, 0f, 1f)).toInt()
         if (next == radius) return
         radius = next

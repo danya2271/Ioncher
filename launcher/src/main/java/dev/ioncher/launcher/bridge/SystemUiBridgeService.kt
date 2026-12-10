@@ -52,18 +52,24 @@ class SystemUiBridgeService : Service() {
             require(packages.all { it.length in 1..256 && it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) })
             HomeIconVisibility.state(id, recents, packages, ready)
         }
-        override fun historyStarted(id: Long, tasks: Array<Bundle>?, commands: IHistorySession?) {
+        override fun historyStarted(id: Long, replacingRecentsId: Long, tasks: Array<Bundle>?, commands: IHistorySession?) {
             authenticate()
-            require(id > 0 && tasks != null && tasks.size <= 32 && commands != null)
+            require(id > 0 && replacingRecentsId >= 0 && tasks != null && tasks.size <= 32 && commands != null)
             require((clientCapabilities() and Protocol.CAP_RECENTS_CLIENT) != 0)
             require(tasks.map { it.getInt("taskId", -1) }.toSet().size == tasks.size)
             require(tasks.all {
                 val bounds = it.getParcelable("bounds", android.graphics.Rect::class.java)
                 it.getInt("taskId", -1) >= 0 && it.getString("package")?.length in 1..256 &&
                     (it.getString("title")?.length ?: 0) <= 160 && bounds != null &&
-                    bounds.width() in 1..16384 && bounds.height() in 1..16384
+                    bounds.width() in 1..16384 && bounds.height() in 1..16384 &&
+                    it.keySet().all { key -> key in setOf("taskId", "package", "title", "bounds") }
             })
-            history.start(id, tasks, commands)
+            if (replacingRecentsId == 0L) history.start(id, tasks, commands)
+            else recents.continueAsHistory(replacingRecentsId, { history.show(id, tasks, commands, true) },
+                {
+                    recents.ended(replacingRecentsId)
+                    runCatching { commands.finish(id) }
+                })
         }
         override fun historyProgress(id: Long, progress: Float, destination: Int) {
             authenticate()

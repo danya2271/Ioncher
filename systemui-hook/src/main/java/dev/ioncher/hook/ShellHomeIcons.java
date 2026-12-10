@@ -20,6 +20,7 @@ final class ShellHomeIcons implements AutoCloseable {
     private int generation;
     private boolean ready, closed, releasing;
     private String[] packages = new String[0];
+    private java.util.Set<String> confirmed = java.util.Set.of();
     private final Runnable release = this::close;
     private Runnable handoffComplete;
     private final Runnable handoffTimeout = this::finishHandoff;
@@ -37,16 +38,27 @@ final class ShellHomeIcons implements AutoCloseable {
         this.shell = shell; this.unavailable = unavailable;
     }
     boolean keepsHidden(String target) {
-        return ready && !closed && !releasing && java.util.Arrays.asList(packages).contains(target);
+        return !closed && !releasing && confirmed.contains(target);
+    }
+    boolean canReplaceIcon(String app) {
+        return !closed && !releasing && (confirmed.contains(app) || (maskUntilReady && !ready));
     }
     void hide(String[] packages) { hide(packages, false); }
     void hide(String[] packages, boolean hiddenInCurrentBuffer) {
+        update(packages, hiddenInCurrentBuffer, false);
+    }
+    /** Keep the already prepared HOME buffer visible while a joined app hides its icon. */
+    void extend(String[] packages) { update(packages, false, true); }
+    private void update(String[] packages, boolean hiddenInCurrentBuffer, boolean extend) {
         if (closed || releasing) return;
         this.packages = packages.clone();
         owner.removeCallbacks(renew);
         owner.postDelayed(renew, recents ? 5000 : 500);
         int token = ++generation;
-        ready = hiddenInCurrentBuffer;
+        if (!extend) {
+            ready = hiddenInCurrentBuffer;
+            confirmed = ready ? java.util.Set.copyOf(java.util.Arrays.asList(packages)) : java.util.Set.of();
+        }
         apply();
         owner.removeCallbacks(unavailable);
         // HOME may already be stopped during OPEN. Never gate opening on its renderer.
@@ -56,7 +68,9 @@ final class ShellHomeIcons implements AutoCloseable {
                 client.authenticateLauncher();
                 if (session != id) return;
                 shell.execute(() -> {
-                    if (closed || releasing || token != generation || ready) return;
+                    if (closed || releasing || token != generation) return;
+                    confirmed = java.util.Set.copyOf(java.util.Arrays.asList(ShellHomeIcons.this.packages));
+                    if (ready) return;
                     ready = true;
                     owner.removeCallbacks(unavailable);
                     apply();

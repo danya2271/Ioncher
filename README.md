@@ -1,14 +1,14 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.31-dev, protocol 18, versionCode 33**.
+adapter. Current development build: **0.1.32-dev, protocol 19, versionCode 34**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
 App opening uses the original fast spring, and an ordinary return uses quadratic
 ease-out. Wallpaper zoom and blur have a separate quick-start, gradual-braking curve
-that runs through the whole transition. Defaults: 1.40× on opening, 1.28× to 1× on a
-fresh HOME return. An immediate HOME swipe still blends from the current window,
+that runs through the whole transition. Defaults: 1.40× on opening, 1.34× to 1× on a
+fresh HOME return, 95% blur and 80% speed. An immediate HOME swipe still blends from the current window,
 zoom and blur rather than restarting them. Static and live wallpaper use a Shell
 layer or a cached compositor mirror; otherwise, Android limits the zoom range.
 
@@ -16,7 +16,8 @@ In launcher settings, **Анимации приложений** controls both zo
 and speed. Changes are saved and sent to SystemUI as you move a slider. The next
 transition uses the new settings without a restart; an active transition keeps its
 profile to avoid a jump. The animation does not poll settings or read disk per frame.
-Protocol 18 requires updated companion packages.
+Existing preferences are preserved; **Сбросить** selects the new defaults.
+Protocol 19 requires updated companion packages.
 See `docs/COMPATIBILITY.md` and `docs/VERIFICATION.md` for test scope.
 
 ## Components
@@ -58,7 +59,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.31-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.32-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror
@@ -84,7 +85,7 @@ LSPosed or an injection runtime, and does not configure their scopes.
 `systemui-hook-modern.apk` requires libxposed API 101+. Install one hook variant.
 Zygisk release numbers are a different version namespace.
 
-Protocol 18 rejects incompatible companion protocol versions. Update launcher, hook and module together,
+Protocol 19 rejects incompatible companion protocol versions. Update launcher, hook and module together,
 then reboot to reload injected code and system payloads. To recover, disable the
 Ioncher module and/or LSPosed hook, reboot and select the previous HOME. Installed
 launcher/hook updates remain until explicitly uninstalled.
@@ -92,7 +93,7 @@ launcher/hook updates remain until explicitly uninstalled.
 ## Motion and overview
 
 Opening uses a 5.2 Hz critically damped spring and ordinary closing uses quadratic
-ease-out. At the default speed, they reach the exact endpoint at 380 ms and 260 ms.
+ease-out. At 100% speed, they reach the exact endpoint at 380 ms and 260 ms.
 For a live reversal, a 64 ms blend joins the new trajectory without extending
 settlement. Compatible Shell transitions transfer the last pose and the shared
 backdrop to one writer at a time, retaining completion/watchdog recovery. HOME
@@ -103,7 +104,7 @@ HOME gesture motion now runs on Shell's Choreographer in SystemUI, using the C++
 backend. Input no longer makes a SystemUI -> launcher -> SystemUI round trip before the
 window can follow the finger. Launcher UI prepares in parallel and cannot submit competing
 frames. Recents/CANCEL receive an explicit numeric-pose handoff to the launcher animator.
-At the default speed, gesture closing uses the velocity-corrected quadratic path
+At 100% speed, gesture closing uses the velocity-corrected quadratic path
 over **140–260 ms**, selected from remaining travel and speed. Opposing/excessive momentum
 is limited so a returning icon cannot fly away from its target. A second eligible swipe
 can catch a HOME return before its endpoint. Completion still waits for a compositor
@@ -126,6 +127,12 @@ endpoint. A validated `TransitionUtil.newTarget` adapter seeds the incoming tran
 unknown contracts retain the platform endpoint/recovery path. HOME settlement uses the
 bounded native velocity-corrected curve. This path has A14 emulator regression and
 SystemUI contract/transaction coverage; physical LSPosed pacing remains unverified.
+
+Overview uses the same settled task catalogue and controls whether entered from
+HOME or a supported app gesture. The HOME entry scales and raises the cards.
+App entry fades the live surfaces into the catalogue, finishes the Shell controller,
+and keeps the visible panel and selection. Swiping up on a card or tapping its close
+button removes the task; remaining cards animate from their presented positions.
 
 Overview uses an overlapping stack: older cards sit to the left, retreat in scale,
 and move under the centered card. Pull right to browse older tasks. The stack uses

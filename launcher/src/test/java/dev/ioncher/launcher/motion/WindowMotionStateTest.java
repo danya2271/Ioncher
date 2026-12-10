@@ -1,5 +1,6 @@
 package dev.ioncher.launcher.motion;
 
+import dev.ioncher.bridge.AnimationSettings;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -8,11 +9,11 @@ public class WindowMotionStateTest {
     private final MotionRect icon = new MotionRect(60, 2000, 200, 2140);
     @Test public void contentBecomesOpaqueEarlyAndStaysOpaqueWhileClosing() {
         var launch = new WindowMotionState(source, icon, true, null);
-        launch.step(.06);
+        launch.step(.075);
         assertEquals(1f, launch.getAlpha(), 0f);
         assertTrue(launch.getDepth() < .7f);
         var close = new WindowMotionState(source, icon, false, null);
-        close.step(WindowMotionState.CLOSE_MILLIS / 2000.0);
+        close.step(AnimationSettings.DEFAULT.duration(WindowMotionState.CLOSE_MILLIS) / 2000.0);
         assertEquals(1f, close.getAlpha(), 0f);
         assertTrue(close.getBounds().getWidth() < source.getWidth() * .5f);
     }
@@ -48,9 +49,9 @@ public class WindowMotionStateTest {
         assertEquals(source, a.getBounds());
         assertEquals(1f, a.getAlpha(), 0f);
     }
-    @Test public void openingHasNoTailBeyond380Millis() {
+    @Test public void openingHasNoTailBeyondConfiguredDuration() {
         var launch = new WindowMotionState(source, icon, true, null);
-        launch.step(.38);
+        launch.step(AnimationSettings.DEFAULT.duration(WindowMotionState.OPEN_MILLIS) / 1000.0);
         assertTrue(launch.settled());
         assertEquals(source, launch.getBounds());
         assertEquals(1f, launch.getAlpha(), 0);
@@ -63,7 +64,7 @@ public class WindowMotionStateTest {
         assertEquals(.46f,adopted.getAlpha(),.000001f);
         assertEquals(.53f,adopted.getDepth(),.000001f);
         assertEquals(24,adopted.getRadius(),0);
-        adopted.step(.38);assertEquals(source,adopted.getBounds());
+        adopted.step(AnimationSettings.DEFAULT.duration(WindowMotionState.OPEN_MILLIS) / 1000.0);assertEquals(source,adopted.getBounds());
         snapshot[0]=999;assertEquals(source,adopted.getBounds());
     }
     @Test public void repeatedRapidReversalsKeepContinuousValidGeometry() {

@@ -15,7 +15,7 @@ public class GestureBackdropDeviceTest {
     @Test public void windowToGestureTransfersTheExactSharedBackdrop() {
         assertTrue(NativeMotion.available());
         var window = new WindowTrajectory(SOURCE, ICON, true, null);
-        window.step(.19);
+        window.step(window.durationMillis() / 2000.0);
         var handoff = new GestureHandoff();
         handoff.backdrop(window.depth(), window.wallpaperInset(), (float) window.snapshot()[11], window.wallpaperVelocity());
         var gesture = new RecentsMotionState(SOURCE, window.snapshot(), handoff.backdropDepth(), handoff.wallpaperInset());
@@ -38,6 +38,6 @@ public class GestureBackdropDeviceTest {
         handoff.backdrop(.3f, .1f, 1f, 2f);
         handoff.clear();
         assertEquals(1f, handoff.backdropDepth(), 0);
-        assertEquals(.28f, handoff.wallpaperInset(), 0);
+        assertEquals(.34f, handoff.wallpaperInset(), 0);
     }
 }

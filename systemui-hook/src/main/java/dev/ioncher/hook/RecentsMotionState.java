@@ -132,6 +132,14 @@ final class RecentsMotionState {
         retargetBackdrop(initialBackdrop, initialWallpaperInset, continuing);
         opening = new WindowTrajectory(source, icon != null ? icon : source, true, pose, wallpaperInset, 0f, continuing, settings);
     }
+    void reopen(float initialBackdrop, float initialInset, float fromBackdropSpeed, float fromInsetSpeed,
+                boolean continuingWindow) {
+        dragOverlap = null;
+        backdropSpeed = fromBackdropSpeed; wallpaperSpeed = fromInsetSpeed;
+        retargetBackdrop(initialBackdrop, initialInset, true);
+        opening = new WindowTrajectory(source, icon != null ? icon : source, true, pose, wallpaperInset, 0f,
+            continuingWindow, settings);
+    }
     boolean reopenFrame(double seconds) {
         opening.advanceTo(seconds);
         opening.copySnapshot(pose);

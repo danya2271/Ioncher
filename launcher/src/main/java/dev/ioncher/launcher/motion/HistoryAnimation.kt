@@ -14,6 +14,8 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
     interface Host : RecentsAnimation.Host {
         fun showHistory(tasks: List<Bundle>, select: (Int) -> Unit, dismiss: (Int) -> Unit,
                         home: () -> Unit, visible: (List<Int>) -> Unit)
+        fun adoptHistory(tasks: List<Bundle>, select: (Int) -> Unit, dismiss: (Int) -> Unit,
+                         home: () -> Unit, visible: (List<Int>) -> Unit) = showHistory(tasks, select, dismiss, home, visible)
         fun thumbnail(taskId: Int, image: Bitmap?)
         fun removeTask(taskId: Int)
     }
@@ -36,25 +38,28 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
     fun start(sessionId: Long, tasks: Array<Bundle>, commands: IHistorySession) {
         main.post {
             if (RecentsAnimation.active) { runCatching { commands.finish(sessionId) }; return@post }
-            closeCurrent(true)
-            val host = RecentsAnimation.host as? Host
-            if (host == null) { runCatching { commands.finish(sessionId) }; return@post }
-            id = sessionId; session = commands; ids = tasks.map { it.getInt("taskId") }.toSet()
-            val current = ++token
-            progress = 0f; destination = Protocol.GESTURE_DRAG; active = true
-            backdrop?.invoke(true, 0f)
-            motion = FrameMotion { value ->
-                if (token == current && session != null) {
-                    progress = value
-                    host.progress(value)
-                    RecentsAnimation.environment?.invoke(value)
-                    backdrop?.invoke(true, value)
-                }
-            }
-            host.showHistory(tasks.toList(), { task -> select(current, task) }, { task -> dismiss(current, task) },
-                { settle(current, false) }, { visible -> requestThumbnails(current, visible) })
-            host.progress(0f)
+            show(sessionId, tasks, commands, false)
         }
+    }
+    // Called on main by RecentsAnimation before it releases the launcher-side live session.
+    fun show(sessionId: Long, tasks: Array<Bundle>, commands: IHistorySession, adopted: Boolean) {
+        closeCurrent(true)
+        val host = RecentsAnimation.host as? Host
+        if (host == null) { runCatching { commands.finish(sessionId) }; return }
+        id = sessionId; session = commands; ids = tasks.map { it.getInt("taskId") }.toSet()
+        val current = ++token
+        progress = if (adopted) 1f else 0f
+        destination = if (adopted) Protocol.GESTURE_RECENTS else Protocol.GESTURE_DRAG
+        active = true
+        backdrop?.invoke(true, progress)
+        val selectTask: (Int) -> Unit = { select(current, it) }
+        val dismissTask: (Int) -> Unit = { dismiss(current, it) }
+        val home: () -> Unit = { settle(current, false) }
+        val thumbnails: (List<Int>) -> Unit = { requestThumbnails(current, it) }
+        if (adopted) host.adoptHistory(tasks.toList(), selectTask, dismissTask, home, thumbnails)
+        else host.showHistory(tasks.toList(), selectTask, dismissTask, home, thumbnails)
+        host.progress(progress)
+        RecentsAnimation.environment?.invoke(progress)
     }
     fun progress(sessionId: Long, value: Float, target: Int) {
         main.post {
@@ -83,7 +88,7 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
                 if (!show && fraction == 1f) closeCurrent(true)
             }
         }
-        motion?.start(320, MotionTiming::window)
+        motion?.start(320, if (show) dev.ioncher.bridge.NativeMotion::quadratic else MotionTiming::window)
     }
     private fun select(current: Long, task: Int) {
         if (current != token || task !in ids || session == null || pendingAction) return

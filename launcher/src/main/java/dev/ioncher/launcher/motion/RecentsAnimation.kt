@@ -79,6 +79,9 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
     private var panelStart = 0f
     private var selectedTask: Int? = null
     private var endpoint: FrameCompletion? = null
+    private var overviewEndpoint: FrameCompletion? = null
+    private var catalogueReady = false // Motion looper only.
+    private val overviewCommitTimeout = Runnable { overviewEndpoint?.timeout() }
     private val commitTimeout = Runnable { endpoint?.timeout() }
     private var pendingGesture: Gesture? = null
     private var earlyGesture: Pair<Long, Gesture>? = null
@@ -285,7 +288,13 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                 }
             })
             // Rebuilding metadata must not flash a fully transparent panel during a drag.
-            animation.post { if (generation == token) publishPanel(panelProgress) }
+            animation.post {
+                if (generation == token) {
+                    catalogueReady = true
+                    if (destination == Protocol.GESTURE_RECENTS) frame(settlementProgress)
+                    else publishPanel(panelProgress)
+                }
+            }
             animation.post {
                 if (generation == token && destination == Protocol.GESTURE_HOME)
                     main.post { if (token == uiGeneration.get()) ui.returningHome() }
@@ -361,6 +370,8 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
     private fun settle(target: Int, velocity: Float = 0f) {
         if (target == destination || endpoint != null || session == null || shellDriven) return
         motion?.close()
+        overviewEndpoint?.cancel(); overviewEndpoint = null
+        animation.removeCallbacks(overviewCommitTimeout)
         if (destination == Protocol.GESTURE_RECENTS && target != Protocol.GESTURE_RECENTS)
             tasks.forEachIndexed { i, task -> if (task.id in previewReady) frameAlphas[i] = 1f }
         frameAlphas.copyInto(settleAlphas)
@@ -452,8 +463,9 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                     renderedProgress = sample[15].toFloat().coerceIn(0f, 1f)
                     radius = sample[18].toFloat().coerceIn(0f, 4096f)
                 }
-                if (destination == Protocol.GESTURE_RECENTS && task.id in previewReady) {
-                    // Once settled, snapshot cards share one draw/hit order with older tasks.
+                if (destination == Protocol.GESTURE_RECENTS && (catalogueReady || task.id in previewReady)) {
+                    // End on the exact snapshot catalogue, including the normal placeholder
+                    // when Android has no safe snapshot for the task.
                     alpha *= 1f - MotionTiming.reveal(p, .72f, 1f)
                 }
                 track.record(bounds)
@@ -481,7 +493,13 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                     }
                 }
             }.also { endpoint = it; animation.postDelayed(commitTimeout, 160) } else null
-            val ack = gate?.let { gateValue ->
+            val overviewGate = if (catalogueReady && !shellDriven && p == 1f && destination == Protocol.GESTURE_RECENTS && overviewEndpoint == null)
+                FrameCompletion {
+                    if (generation == token && destination == Protocol.GESTURE_RECENTS)
+                        runCatching { session?.overviewSettled(sessionId) }
+                }.also { overviewEndpoint = it; animation.postDelayed(overviewCommitTimeout, 160) }
+                else null
+            val ack = (gate ?: overviewGate)?.let { gateValue ->
                 object : IFrameCommit.Stub() {
                     override fun committed(committedId: Long) {
                         authenticate()
@@ -511,6 +529,20 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
             frameGeometry[offset + 6] = start.right; frameGeometry[offset + 7] = start.bottom
             frameGeometry[offset + 8] = end.left; frameGeometry[offset + 9] = end.top
             frameGeometry[offset + 10] = end.right; frameGeometry[offset + 11] = end.bottom
+        }
+    }
+    fun continueAsHistory(sessionId: Long, show: () -> Unit, unavailable: () -> Unit) {
+        main.post {
+            if (startingId != sessionId || catalogueId != sessionId || !active) {
+                unavailable(); return@post
+            }
+            startingId = 0L
+            uiGeneration.incrementAndGet() // Invalidate queued live UI updates without hiding the panel.
+            catalogueId = 0L; catalogue = emptyList(); thumbnailsRequested.clear(); inputDown = 0L
+            host?.setOnGeometryChanged(null)
+            active = false
+            animation.post { if (id == sessionId) closeCurrent(false) }
+            show()
         }
     }
     fun ended(sessionId: Long) {
@@ -555,9 +587,12 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
         val token = generation
         if (notify) runCatching { session?.finish(id, false) }
         session = null
+        catalogueReady = false
         shellDriven = false
         joinedWindows = false
         endpoint?.cancel(); endpoint = null
+        overviewEndpoint?.cancel(); overviewEndpoint = null
+        animation.removeCallbacks(overviewCommitTimeout)
         animation.removeCallbacks(commitTimeout)
         pendingGesture = null; gestureQueued = false
         choreographer.removeFrameCallback(gestureFrame)

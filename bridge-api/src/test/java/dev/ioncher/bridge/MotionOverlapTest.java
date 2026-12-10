@@ -27,7 +27,7 @@ public class MotionOverlapTest {
             assertEquals(incoming.value(2), returning.value(2), 1e-6);
             assertEquals(incoming.snapshot()[5], returning.snapshot()[5], .1);
             assertEquals(incoming.wallpaperVelocity(), returning.wallpaperVelocity(), .0001);
-            returning.advanceTo(.26);
+            returning.advanceTo(returning.durationMillis() / 1000.0);
             assertTrue(returning.settled());
             assertEquals(icon[0], returning.value(0), 0);
             assertEquals(0f, returning.wallpaperInset(), 0);

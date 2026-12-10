@@ -4,13 +4,14 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class AnimationSettingsTest {
-    @Test public void defaultsRetainThePreviousTimingAndEnforceBounds() {
+    @Test public void defaultsUseTheRequestedProfileAndEnforceBounds() {
         var defaults = AnimationSettings.DEFAULT;
-        assertEquals(380, defaults.duration(380));
-        assertEquals(260, defaults.duration(260));
+        assertEquals(475, defaults.duration(380));
+        assertEquals(325, defaults.duration(260));
         assertEquals(.40f, defaults.openingInset(), 0);
-        assertEquals(.28f, defaults.closingInset(), 0);
-        assertEquals(1f, defaults.blurOpacity(), 0);
+        assertEquals(.34f, defaults.closingInset(), 0);
+        assertEquals(.95f, defaults.blurOpacity(), 0);
+        assertEquals(80, defaults.speed());
         assertEquals(100, new AnimationSettings(0, 0, 0, AnimationSettings.MAX_SPEED).duration(140));
         assertThrows(IllegalArgumentException.class, () -> new AnimationSettings(-1, 28, 100, 100));
         assertThrows(IllegalArgumentException.class, () -> new AnimationSettings(40, 41, 100, 100));

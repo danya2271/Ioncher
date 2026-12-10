@@ -28,12 +28,15 @@ import java.util.concurrent.ConcurrentHashMap
 class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Host {
     private data class Card(val id: Int, val source: Rect, val column: FrameLayout,
                             val slot: FrameLayout, val title: TextView, val image: ImageView,
-                            val close: TextView?, val live: Boolean)
+                            val close: TextView, var dismissible: Boolean, var distance: Float = 0f, var reflow: Float = 0f,
+                            var dismissY: Float = 0f,
+                            var dismissTimeout: Runnable? = null)
     private val slots = mutableListOf<Card>()
     private val labels = ConcurrentHashMap<String, CharSequence>()
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var geometryChanged: (() -> Unit)? = null
     private var homeAction: (() -> Unit)? = null
+    private var selectAction: ((Int) -> Unit)? = null
     private var dismissAction: ((Int) -> Unit)? = null
     private var visibleTasks: ((List<Int>) -> Unit)? = null
     private var lastVisible = emptyList<Int>()
@@ -51,6 +54,10 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
     private var touchCard: Card? = null
     private var tracker: VelocityTracker? = null
     private var snap: FrameMotion? = null
+    private var reflow: FrameMotion? = null
+    private var reflowRemaining = 0f
+    private var entryMotion = false
+    private var entry = 1f
     private val cardMotions = mutableMapOf<Int, FrameMotion>()
     private val dismissed = mutableSetOf<Int>()
     private val empty = TextView(context).apply {
@@ -86,24 +93,29 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
             card.title.layoutParams = LayoutParams(bounds.width.toInt() - dp(48), dp(40)).apply {
                 leftMargin = bounds.left.toInt(); topMargin = bounds.top.toInt() - dp(42)
             }
-            card.close?.layoutParams = LayoutParams(dp(48), dp(40)).apply {
+            card.close.layoutParams = LayoutParams(dp(48), dp(40)).apply {
                 leftMargin = bounds.right.toInt() - dp(48); topMargin = bounds.top.toInt() - dp(42)
             }
         }
         render()
     }
-    private fun render() {
+    private fun render(notifyGeometry: Boolean = true) {
         val v = viewport()
-        slots.forEachIndexed { index, card ->
-            val distance = index - position
+        for (index in slots.indices) {
+            val card = slots[index]
+            val distance = index - position + card.reflow * reflowRemaining
+            card.distance = distance
             card.column.pivotX = v.width / 2; card.column.pivotY = v.height / 2
             card.column.translationX = OverviewPager.offset(distance, v.width)
-            card.column.scaleX = OverviewPager.scale(distance)
+            card.column.translationY = card.dismissY + v.height * .09f * (1f - entry)
+            card.column.scaleX = OverviewPager.scale(distance) * (1f - .14f * (1f - entry))
             card.column.scaleY = card.column.scaleX
             card.column.translationZ = OverviewPager.layer(distance)
         }
-        geometryChanged?.invoke()
-        publishVisible()
+        if (notifyGeometry) {
+            geometryChanged?.invoke()
+            publishVisible()
+        }
     }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh); arrangeCards()
@@ -115,43 +127,65 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
                              home: () -> Unit, visible: (List<Int>) -> Unit) {
         showCards(tasks, select, dismiss, home, visible)
     }
+    override fun adoptHistory(tasks: List<Bundle>, select: (Int) -> Unit, dismiss: (Int) -> Unit,
+                              home: () -> Unit, visible: (List<Int>) -> Unit) {
+        selectAction = select; dismissAction = dismiss; homeAction = home; visibleTasks = visible
+        returningHome = false; entryMotion = true; entry = 1f
+        val wanted = tasks.map { it.getInt("taskId") }.toSet()
+        val previous = slots.associateBy { it.id }
+        val selected = slots.getOrNull(OverviewPager.destination(position, 0f, slots.size))?.id
+        val oldDistances = slots.associate { it.id to it.distance }
+        slots.filter { it.id !in wanted }.forEach(::discardCard)
+        slots.clear()
+        tasks.forEach { task -> slots += previous[task.getInt("taskId")] ?: createCard(task) }
+        position = slots.indexOfFirst { it.id == selected }.takeIf { it >= 0 }?.toFloat()
+            ?: position.coerceIn(0f, (slots.size - 1).coerceAtLeast(0).toFloat())
+        slots.forEach { it.dismissible = true; it.close.visibility = VISIBLE }
+        visibility = VISIBLE; alpha = 1f
+        lastVisible = emptyList() // Retry missing thumbnails with the new session's commands.
+        empty.visibility = if (slots.isEmpty()) VISIBLE else GONE
+        animateReflow(oldDistances)
+        arrangeCards()
+    }
     private fun showCards(tasks: List<Bundle>, select: (Int) -> Unit, dismiss: ((Int) -> Unit)?,
                           home: () -> Unit, visible: ((List<Int>) -> Unit)?) {
         hide()
-        homeAction = home; dismissAction = dismiss; visibleTasks = visible
-        returningHome = false
-        tasks.forEach { task ->
-            val id = task.getInt("taskId"); val app = task.getString("package").orEmpty()
-            val column = FrameLayout(context).apply { clipChildren = false }
-            val title = TextView(context).apply {
-                text = labels[app] ?: task.getString("title") ?: app
-                textSize = 16f; setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER_VERTICAL; maxLines = 1
-            }
-            val slot = FrameLayout(context).apply {
-                contentDescription = "Открыть: ${title.text}"; isFocusable = true
-                background = GradientDrawable().apply {
-                    setColor(0xFF24242A.toInt()); cornerRadius = dp(28).toFloat()
-                }
-                clipToOutline = true
-                setOnClickListener { if (id !in dismissed) select(id) }
-            }
-            val image = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-            slot.addView(image, LayoutParams(-1, -1))
-            val live = task.getBoolean("live", false)
-            val close = dismiss?.takeUnless { live }?.let { TextView(context).apply {
-                text = "×"; textSize = 28f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
-                contentDescription = "Закрыть: ${title.text}"; isFocusable = true
-                setOnClickListener { slots.firstOrNull { it.id == id }?.let(::animateDismiss) }
-            } }
-            column.addView(slot); column.addView(title); close?.let(column::addView)
-            slots += Card(id, Rect(requireNotNull(task.getParcelable("bounds", Rect::class.java))),
-                column, slot, title, image, close, live)
-            addView(column, 0)
-        }
+        selectAction = select; homeAction = home; dismissAction = dismiss; visibleTasks = visible
+        entryMotion = dismiss != null && tasks.none { it.getBoolean("live", false) }
+        entry = if (entryMotion) 0f else 1f
+        tasks.forEach { slots += createCard(it) }
         position = 0f; visibility = VISIBLE; alpha = 0f
         empty.visibility = if (slots.isEmpty()) VISIBLE else GONE
         arrangeCards()
+    }
+    private fun createCard(task: Bundle): Card {
+        val id = task.getInt("taskId"); val app = task.getString("package").orEmpty()
+        val column = FrameLayout(context).apply { clipChildren = false }
+        val title = TextView(context).apply {
+            text = labels[app] ?: task.getString("title") ?: app
+            textSize = 16f; setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER_VERTICAL; maxLines = 1
+        }
+        val slot = FrameLayout(context).apply {
+            contentDescription = "Открыть: ${title.text}"; isFocusable = true
+            background = GradientDrawable().apply {
+                setColor(0xFF24242A.toInt()); cornerRadius = dp(28).toFloat()
+            }
+            clipToOutline = true
+            setOnClickListener { if (id !in dismissed) selectAction?.invoke(id) }
+        }
+        val image = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        slot.addView(image, LayoutParams(-1, -1))
+        val dismissible = !task.getBoolean("live", false)
+        val close = TextView(context).apply {
+            text = "×"; textSize = 28f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            contentDescription = "Закрыть: ${title.text}"; isFocusable = true
+            visibility = if (dismissAction != null && dismissible) VISIBLE else GONE
+            setOnClickListener { slots.firstOrNull { it.id == id }?.let(::animateDismiss) }
+        }
+        column.addView(slot); column.addView(title); column.addView(close)
+        addView(column, 0)
+        return Card(id, Rect(requireNotNull(task.getParcelable("bounds", Rect::class.java))), column, slot, title, image, close, dismissible)
     }
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
@@ -190,7 +224,7 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
         return false
     }
     override fun dispatchTouchEvent(event: MotionEvent): Boolean =
-        if (returningHome) false else super.dispatchTouchEvent(event)
+        if (returningHome || alpha <= 0f) false else super.dispatchTouchEvent(event)
     override fun returningHome() { returningHome = true; releaseTouch() }
     override fun onTouchEvent(event: MotionEvent): Boolean {
         tracker?.addMovement(event)
@@ -211,7 +245,7 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
                         OverviewPager.stride(viewport().width), slots.size)
                     render()
                 } else if (axis == 2) touchCard?.let {
-                    it.column.translationY = minOf(0f, event.getY(i) - downY)
+                    moveCard(it, minOf(0f, event.getY(i) - downY))
                 }
             }
             MotionEvent.ACTION_UP -> {
@@ -231,12 +265,12 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
     private fun chooseAxis(dx: Float, dy: Float): Int =
         if (kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.15f) 1
         else if (bottomGesture || touchCard == null) 3
-        else if (dismissAction != null && touchCard?.live != true) 2 else 0
+        else if (dismissAction != null && touchCard?.dismissible == true && touchCard?.id !in dismissed) 2 else 0
     private fun settleTouch(cancelled: Boolean) {
         tracker?.computeCurrentVelocity(1000, 8000f)
         if (axis == 2) touchCard?.let { card ->
             val velocity = if (cancelled) 0f else tracker?.getYVelocity(pointer) ?: 0f
-            if (!cancelled && OverviewPager.dismiss(card.column.translationY, velocity, geometry(card).height))
+            if (!cancelled && OverviewPager.dismiss(card.dismissY, velocity, geometry(card).height))
                 animateDismiss(card)
             else settleCard(card, 0f, false)
         } else if (axis != 3) snapTo(if (cancelled) 0f else (tracker?.getXVelocity(pointer) ?: 0f) /
@@ -260,17 +294,28 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
         }.also { it.start(650) { fraction -> fraction } }
     }
     private fun animateDismiss(card: Card) {
-        if (card.id in dismissed || dismissAction == null) return
+        if (card.id in dismissed || !card.dismissible || dismissAction == null) return
         dismissed += card.id
         settleCard(card, -viewport().height, true)
     }
     private fun settleCard(card: Card, target: Float, dismiss: Boolean) {
         cardMotions.remove(card.id)?.close()
-        val start = card.column.translationY
+        val start = card.dismissY
+        val startAlpha = card.column.alpha
         cardMotions[card.id] = FrameMotion { fraction ->
-            card.column.translationY = start + (target - start) * fraction
-            if (dismiss) card.column.alpha = 1f - fraction
-            if (fraction == 1f && dismiss) dismissAction?.invoke(card.id)
+            moveCard(card, start + (target - start) * fraction)
+            if (dismiss) card.column.alpha = startAlpha * (1f - fraction)
+            if (fraction == 1f && dismiss) {
+                // A rejected task request must not leave an invisible, untappable card.
+                val timeout = Runnable {
+                    card.dismissTimeout = null
+                    if (slots.contains(card) && dismissed.remove(card.id)) settleCard(card, 0f, false)
+                }
+                card.dismissTimeout = timeout
+                postDelayed(timeout, 1500)
+                dismissAction?.invoke(card.id)
+            }
+            if (!dismiss && card.column.alpha < 1f) card.column.alpha = startAlpha + (1f - startAlpha) * fraction
         }.also { it.start(if (dismiss) 240 else 280) }
     }
     fun labels(entries: Map<String, CharSequence>) { labels.putAll(entries) }
@@ -286,9 +331,17 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
         val xy = IntArray(2); getLocationOnScreen(xy)
         return screenBounds(card).apply { offset(xy[0], xy[1]) }
     }
+    private fun entryOffset() = viewport().height * .09f * (1f - entry)
     override fun progress(value: Float) {
-        if (value == 0f && returningHome) returningHome = false
-        alpha = MotionTiming.reveal(value, .15f, .85f)
+        alpha = if (entryMotion) MotionTiming.reveal(value, 0f, .85f) else MotionTiming.reveal(value, .15f, .85f)
+        if (entryMotion) {
+            entry = value.coerceIn(0f, 1f)
+            render(false)
+        }
+    }
+    private fun moveCard(card: Card, offset: Float) {
+        card.dismissY = offset
+        card.column.translationY = offset + entryOffset()
     }
     private fun publishVisible() {
         val first = position.toInt()
@@ -307,21 +360,47 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
     override fun removeTask(taskId: Int) {
         val card = slots.find { it.id == taskId } ?: return
         val index = slots.indexOf(card)
-        cardMotions.remove(taskId)?.close()
-        card.image.setImageDrawable(null); removeView(card.column); slots.remove(card)
-        thumbnails.remove(taskId)
-        dismissed.remove(taskId)
-        if (index < position) position = (position - 1).coerceAtLeast(0f)
+        val previousPosition = position
+        val anchor = OverviewPager.destination(position, 0f, slots.size)
+        val distances = slots.associate { it.id to it.distance }
+        if (touchCard === card) releaseTouch()
+        discardCard(card); slots.remove(card)
+        position = (anchor - if (index < anchor) 1 else 0).coerceIn(0, (slots.size - 1).coerceAtLeast(0)).toFloat()
+        if (pointer >= 0) downPosition += position - previousPosition
         empty.visibility = if (slots.isEmpty()) VISIBLE else GONE
-        arrangeCards(); snapTo(0f)
+        animateReflow(distances)
+    }
+    private fun animateReflow(distances: Map<Int, Float>) {
+        snap?.close(); snap = null
+        reflow?.close(); reflow = null
+        slots.forEachIndexed { index, card ->
+            val distance = index - position
+            card.reflow = (distances[card.id] ?: distance) - distance
+        }
+        if (slots.none { kotlin.math.abs(it.reflow) > .0001f }) {
+            reflowRemaining = 0f
+            render()
+            return
+        }
+        reflow = FrameMotion { fraction ->
+            reflowRemaining = 1f - fraction
+            render()
+        }.also { it.start(250) { dev.ioncher.bridge.NativeMotion.quadratic(it) } }
+    }
+    private fun discardCard(card: Card) {
+        card.dismissTimeout?.let(::removeCallbacks)
+        cardMotions.remove(card.id)?.close()
+        card.image.setImageDrawable(null); removeView(card.column)
+        thumbnails.remove(card.id); dismissed.remove(card.id)
     }
     override fun hide() {
-        snap?.close(); snap = null; cardMotions.values.forEach { it.close() }; cardMotions.clear(); releaseTouch()
-        visibility = GONE; slots.forEach { it.image.setImageDrawable(null); removeView(it.column) }
+        snap?.close(); snap = null; reflow?.close(); reflow = null; reflowRemaining = 0f
+        releaseTouch()
+        visibility = GONE; slots.forEach(::discardCard)
         slots.clear(); dismissed.clear(); position = 0f
         thumbnails.evictAll()
-        returningHome = false
-        homeAction = null; dismissAction = null; visibleTasks = null; lastVisible = emptyList()
+        returningHome = false; entryMotion = false; entry = 1f
+        selectAction = null; homeAction = null; dismissAction = null; visibleTasks = null; lastVisible = emptyList()
     }
     override fun setOnGeometryChanged(callback: (() -> Unit)?) { geometryChanged = callback }
     override fun input(event: MotionEvent) {

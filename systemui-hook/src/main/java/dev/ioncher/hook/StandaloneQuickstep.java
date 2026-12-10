@@ -34,7 +34,6 @@ final class StandaloneQuickstep {
             long now = SystemClock.uptimeMillis();
             if (now < nextEligibilityCheck) return;
             nextEligibilityCheck = now + 500;
-            if (policy.phase() == QuickstepHandoff.ACTIVE) history.checkForeground();
             if (policy.phase() == QuickstepHandoff.STOCK && !failed && eligible() && overview.ready()) {
                 IQuickstepControl candidate = client.quickstepControl();
                 if (candidate != null && candidate.asBinder().isBinderAlive()) {

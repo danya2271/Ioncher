@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-11. Version 0.1.31-dev, protocol 18, versionCode 33.
+Updated: 2026-12-11. Version 0.1.32-dev, protocol 19, versionCode 34.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,39 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.31 — restored window motion and live animation settings
+## Current 0.1.32 — unified overview and interruptible HOME return
+
+When started from HOME, the overview cards rise, grow and fade into the stack.
+Task removal preserves each remaining card's displayed position and scale on the
+first frame, then animates the gap closed. A rejected removal restores the card.
+When started from an eligible fullscreen app, the live transition still follows
+the gesture. The overview endpoint fades the live task layers into the catalogue
+and completes the Shell controller without a user-leave hint. The same visible
+panel is then adopted by ordinary HOME history, preserving its selected page and
+cached thumbnails. Both paths use the same task selection and dismissal commands
+once settled. The catalogue still excludes pinned, off-display, or other-user
+tasks and uses Android-provided sanitized snapshots. If a safe snapshot is not
+available, the normal placeholder is shown rather than capturing the task.
+
+A launch during a live HOME return can reverse the same task or add a different
+fullscreen opening task while the outgoing task continues to its icon. The first
+frame uses the presented geometry/backdrop. If the closing endpoint was submitted
+but not accepted yet, an admitted launch invalidates that old acknowledgement and
+its fallback. A pending claim does not freeze the closing motion. Merged ordinary
+window transitions can also preserve the live pose and artwork when opening again.
+Shell still owns the lifecycle, and unsupported targets or expired admissions fall
+back to platform completion. Existing PiP handling remains in place.
+
+Default animation profile: opening zoom +40%, closing zoom +34%, blur 95%, speed
+80%. The normal opening and closing durations at 80% are 475 and 325 ms. Saved
+profiles are not migrated or overwritten; reset restores these new defaults.
+Protocol 19 adds the settled-overview acknowledgement and panel handoff event.
+Update the launcher, hook, provider and overlay together. The Android 14 emulator
+checks catalogue adoption, card motion and repeated-launch/commit ordering with
+fixtures; no physical LSPosed compositor or Android 15–17/OEM runtime verification
+was performed.
+
+## 0.1.31 — restored window motion and live animation settings
 
 The original 5.2 Hz opening spring, ordinary quadratic close, and velocity-aware
 HOME settlement replace the slow ease-in-out window trajectory from 0.1.30. At

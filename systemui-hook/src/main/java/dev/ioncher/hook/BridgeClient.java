@@ -100,8 +100,9 @@ final class BridgeClient implements ServiceConnection {
             authenticateLauncher();
             HomeTransitionController controller = windows;
             if (controller == null || !controller.prepareLaunch(component, user, icon, uptime)) return false;
+            ComponentName prepared = controller.preparedComponent(uptime);
             InteractiveRecents recents = interactive;
-            if (recents != null && !recents.prepareLaunch(component, icon, uptime)) {
+            if (prepared == null || (recents != null && !recents.prepareLaunch(prepared, icon, uptime))) {
                 controller.cancelLaunch(uptime); return false;
             }
             wallpaperMirror.warm();
@@ -288,13 +289,17 @@ final class BridgeClient implements ServiceConnection {
         return controller != null && controller.canOverlapGesture(taskId);
     }
     void warmWallpaper() { wallpaperMirror.warm(); }
+    void consumeLaunchTicket(long time) {
+        HomeTransitionController controller = windows;
+        if (controller != null) controller.cancelLaunch(time);
+    }
     void beforeGesture(boolean preserve, java.util.function.Consumer<GestureHandoff> ready) {
         wallpaperMirror.warm();
         HomeTransitionController controller = windows;
         if (controller == null) ready.accept(new GestureHandoff()); else controller.finishForGesture(preserve, ready);
     }
     private void historyCall(RemoteHistory action) {
-        worker.post(() -> {
+        motion(() -> {
             try {
                 ILauncherAnimation target = animation;
                 if (target != null && remote != null) action.run(target);
@@ -302,8 +307,9 @@ final class BridgeClient implements ServiceConnection {
         });
     }
     @FunctionalInterface private interface RemoteHistory { void run(ILauncherAnimation target) throws RemoteException; }
-    void historyStarted(long id, android.os.Bundle[] tasks, dev.ioncher.bridge.IHistorySession session) {
-        historyCall(target -> target.historyStarted(id, tasks, session));
+    void historyStarted(long id, long recentsId, android.os.Bundle[] tasks, dev.ioncher.bridge.IHistorySession session) {
+        // Continuation, outgoing end, and later catalogue events keep Binder order.
+        historyCall(target -> target.historyStarted(id, recentsId, tasks, session));
     }
     void historyProgress(long id, float progress, int destination) {
         historyCall(target -> target.historyProgress(id, progress, destination));
@@ -431,6 +437,8 @@ final class BridgeClient implements ServiceConnection {
             recentsEnabled = recentsAvailable.getAsBoolean() &&
                 (capabilities & Protocol.CAP_INTERACTIVE_RECENTS) != 0;
             updateWallpaperAvailability(bridge);
+            InteractiveRecents controller = interactive;
+            if (controller != null) controller.checkOverviewForeground();
             if (lastCapabilities != capabilities || lastRecents != recentsEnabled) {
                 Log.i("IoncherHook", "Client capabilities=" + capabilities +
                     ", interactive adapter ready=" + recentsAvailable.getAsBoolean());

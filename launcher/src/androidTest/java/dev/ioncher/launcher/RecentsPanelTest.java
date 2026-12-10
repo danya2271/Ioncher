@@ -184,6 +184,77 @@ public class RecentsPanelTest {
             });
         }
     }
+    @Test public void homeOverviewRisesAndGrowsBeforeSettling() {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            RecentsPanel panel = new RecentsPanel(activity.getActivity());
+            panel.layout(0, 0, 1080, 1920);
+            panel.showHistory(List.of(task(40)), id -> kotlin.Unit.INSTANCE, id -> kotlin.Unit.INSTANCE,
+                () -> kotlin.Unit.INSTANCE, ids -> kotlin.Unit.INSTANCE);
+            Rect first = panel.cardBounds(40);
+            assertEquals(0f, panel.getAlpha(), 0f);
+            panel.progress(.5f);
+            Rect middle = panel.cardBounds(40);
+            assertTrue(panel.getAlpha() > 0f && panel.getAlpha() < 1f);
+            panel.progress(1f);
+            Rect last = panel.cardBounds(40);
+            assertTrue(first.centerY() > middle.centerY() && middle.centerY() > last.centerY());
+            assertTrue(first.width() < middle.width() && middle.width() < last.width());
+            panel.hide();
+        });
+    }
+    @Test public void adoptedLiveCardCanBeDismissedAndRemainingCardsReflowWithoutASnap() throws Exception {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var ref = new AtomicReference<RecentsPanel>();
+        var dismissed = new java.util.concurrent.LinkedBlockingQueue<Integer>();
+        instrumentation.runOnMainSync(() -> {
+            var panel = new RecentsPanel(activity.getActivity());
+            ref.set(panel);
+            ((FrameLayout) activity.getActivity().findViewById(android.R.id.content))
+                .addView(panel, new FrameLayout.LayoutParams(-1, -1));
+            Bundle live = task(40); live.putBoolean("live", true);
+            panel.showHistory(List.of(live, task(41), task(42)), id -> kotlin.Unit.INSTANCE,
+                id -> { fail("Live controller must not dismiss a task"); return kotlin.Unit.INSTANCE; },
+                () -> kotlin.Unit.INSTANCE, ids -> kotlin.Unit.INSTANCE);
+            panel.progress(1);
+            Rect before = panel.cardBounds(40);
+            panel.adoptHistory(List.of(task(40), task(41), task(42)), id -> kotlin.Unit.INSTANCE,
+                id -> { dismissed.add(id); return kotlin.Unit.INSTANCE; }, () -> kotlin.Unit.INSTANCE,
+                ids -> kotlin.Unit.INSTANCE);
+            assertEquals(before, panel.cardBounds(40));
+        });
+        instrumentation.waitForIdleSync();
+        var panel = ref.get();
+        try {
+            instrumentation.runOnMainSync(() -> {
+                Rect card = panel.cardBounds(40);
+                long now = SystemClock.uptimeMillis();
+                int[] origin = new int[2]; panel.getLocationOnScreen(origin);
+                float x = card.centerX() - origin[0], y = card.centerY() - origin[1];
+                event(panel, now, now, 0, x, y);
+                event(panel, now, now + 40, 2, x, y - card.height() * .1f);
+                event(panel, now, now + 100, 2, x, y - card.height() * .4f);
+                event(panel, now, now + 130, 1, x, y - card.height() * .4f);
+            });
+            assertEquals(Integer.valueOf(40), dismissed.poll(2, java.util.concurrent.TimeUnit.SECONDS));
+            WorkspaceDragTest.main(() -> {
+                Rect before = panel.cardBounds(41), older = panel.cardBounds(42);
+                panel.removeTask(40);
+                assertEquals("First reflow frame moved the next card", before, panel.cardBounds(41));
+                assertEquals(older, panel.cardBounds(42));
+                var motion = (dev.ioncher.launcher.motion.FrameMotion) WorkspaceDragTest.field(panel, "reflow");
+                long start = (Long) WorkspaceDragTest.field(motion, "start");
+                motion.doFrame(start + 100_000_000);
+                Rect middle = panel.cardBounds(41);
+                assertTrue(middle.centerX() > before.centerX() && middle.centerX() < panel.getWidth() / 2);
+                motion.doFrame(start + 250_000_000);
+                assertEquals(panel.getWidth() / 2f, panel.cardBounds(41).exactCenterX(), 2f);
+                motion.close();
+            });
+        } finally {
+            instrumentation.runOnMainSync(() -> { panel.hide(); ((FrameLayout) panel.getParent()).removeView(panel); });
+        }
+    }
     @Test public void forwardedConsumerTapReachesHomeWhileOverviewIsReturning() {
         var instrumentation = InstrumentationRegistry.getInstrumentation();
         var frame = new AtomicReference<FrameLayout>();

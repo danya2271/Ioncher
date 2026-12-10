@@ -56,7 +56,6 @@ final class ConfiguredQuickstep implements ServiceConnection, ConfiguredEndpoint
                 boolean allowed = eligible();
                 recovery.eligibility(allowed);
                 if (active) {
-                    history.checkForeground();
                     if (!allowed || control == null || !control.asBinder().isBinderAlive()) rollback();
                 } else if (redirected && !draining) {
                     if (!allowed) rollback();

@@ -10,24 +10,24 @@ public class RecentsMotionStateTest {
             assertTrue(state.pose[4] - state.pose[0] < 1080);
             double[] before=state.pose.clone();
             long duration=state.close(new float[]{80,1900,220,2040},4);
-            assertTrue(duration<=260);
+            assertTrue(duration<=325);
             state.closeFrame(0); assertEquals(before[0],state.pose[0],0);
             for (int frame=0;frame/hz<duration/1000.0;frame++) {
                 state.closeFrame(frame/hz);
                 assertTrue(state.pose[4]>state.pose[0]);assertTrue(state.pose[6]>state.pose[2]);
             }
-            state.closeFrame(.26);
+            state.closeFrame(duration / 1000.0);
             assertEquals(80,state.pose[0],0);assertEquals(1900,state.pose[2],0);
             assertEquals(0,state.pose[8],0);assertEquals(0,state.pose[10],0);
         }
     }
-    @Test public void homeSettlementUses128PercentAndKeepsZoomAndBlurInStep() {
+    @Test public void homeSettlementUses134PercentAndKeepsZoomAndBlurInStep() {
         float[] source = {0, 0, 1080, 2400}, icon = {80, 1900, 220, 2040};
         for (int hz : new int[]{60, 90, 120}) for (float speed : new float[]{0, 3, 8}) {
             var gesture = new RecentsMotionState(source, null);
             gesture.drag(.4f, 0, 1_000_000_000L);
             assertEquals(1f, gesture.backdrop(), 0);
-            assertEquals(1.28f, WallpaperZoom.scale(gesture.wallpaperInset()), 0);
+            assertEquals(1.34f, WallpaperZoom.scale(gesture.wallpaperInset()), 0);
             float previous = 1;
             long duration = gesture.close(icon, speed);
             for (int i = 0; i <= Math.ceil(duration / 1000.0 * hz); i++) {
@@ -35,7 +35,7 @@ public class RecentsMotionStateTest {
                 float depth = gesture.backdrop();
                 assertTrue(depth >= 0 && depth <= previous);
                 assertTrue(previous - depth <= 2000.0 / (duration * hz) + .000001);
-                assertEquals(.28f * depth, gesture.wallpaperInset(), .000001f);
+                assertEquals(.34f * depth, gesture.wallpaperInset(), .000001f);
                 previous = depth;
             }
             assertEquals(0f, previous, 0);
@@ -54,10 +54,10 @@ public class RecentsMotionStateTest {
         gesture.reopen(.3f, .17f); gesture.reopenFrame(0);
         assertEquals(.3f, gesture.backdrop(), 0);
         assertEquals(.17f, gesture.wallpaperInset(), 0);
-        gesture.reopenFrame(.19);
+        gesture.reopenFrame(.2375);
         assertEquals(.825f, gesture.backdrop(), .000001f);
         assertEquals(.3425f, gesture.wallpaperInset(), .000001f);
-        gesture.reopenFrame(.38);
+        gesture.reopenFrame(.475);
         assertEquals(1f, gesture.backdrop(), 0);
         assertEquals(.4f, gesture.wallpaperInset(), 0);
     }
@@ -97,7 +97,7 @@ public class RecentsMotionStateTest {
                 state.rebase();before=state.pose.clone();time+=200_000_000L;
                 state.drag(0,0,time);assertArrayEquals(before,state.pose,0);
             }
-            state.reopen();assertTrue(state.reopenFrame(.38));
+            state.reopen();assertTrue(state.reopenFrame(.475));
             assertEquals(0,state.pose[0],0);assertEquals(2400,state.pose[6],0);
             assertEquals(1,state.pose[8],0);assertEquals(1,state.pose[10],0);assertEquals(0,state.pose[12],0);
         }

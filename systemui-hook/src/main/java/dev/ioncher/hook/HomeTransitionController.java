@@ -203,6 +203,10 @@ final class HomeTransitionController {
         Rect icon = launchedTargets.getOrDefault(app, targets.get(app));
         return icon == null ? null : new Rect(icon);
     }
+    synchronized ComponentName preparedComponent(long time) {
+        Ticket ticket = tickets.get(time);
+        return ticket == null ? null : ticket.component();
+    }
     synchronized void cancelLaunch(long time) {
         tickets.remove(time);
     }
@@ -518,7 +522,6 @@ final class HomeTransitionController {
             owned.homeIcons = new ShellHomeIcons(client, owned.id, false, !candidate.opening(), shell,
                 () -> session.lease.finish(TransitionLease.Reason.CANCELLED));
             owned.homeIcons.hide(new String[]{candidate.app()});
-            prepareIcon(owned);
             owned.homeWrapper = buildLayer(candidate.root(), "Ioncher home motion", false);
             if (parent != null) {
                 // Transfer shared HOME/backdrop ownership. Never have two writers for them.
@@ -614,20 +617,27 @@ final class HomeTransitionController {
                 if (prior != null) {
                     Owned.Frame pose;
                     synchronized (prior) { pose = prior.presented; }
+                    // Keep the already prepared artwork in the same compositor transaction
+                    // as the new wrapper; never drop an in-flight icon back into HOME.
+                    if (prior.icon != null && prior.icon.layer.isValid()) {
+                        owned.icon = prior.icon;
+                        start.reparent(owned.icon.layer, candidate.root()).setLayer(owned.icon.layer, layer - 1);
+                        prior.icon = null;
+                    }
                     if (pose != null) {
-                        initialFrame = new Owned.Frame(new RectF(pose.bounds()), pose.alpha(),
+                        float alpha = owned.icon != null ? pose.alpha() : 1f;
+                        initialFrame = new Owned.Frame(new RectF(pose.bounds()), alpha,
                             initialDepth, pose.radius(), initialInset, null);
                         SurfaceFrames.apply(start, wrapper, candidate.bounds(), pose.bounds(),
-                            pose.alpha(), pose.radius(), 0, 0, owned.corners);
+                            alpha, pose.radius(), 0, 0, owned.corners);
                         if (owned.icon != null)
-                            owned.icon.frame(start, pose.bounds(), 1f - pose.alpha(), 0, 0,
+                            owned.icon.frame(start, pose.bounds(), 1f - alpha, 0, 0,
                                 Math.min(candidate.icon().width(), candidate.icon().height()));
                         if (prior.localMotion != null) {
                             double[] outgoing = prior.localMotion.snapshot();
                             for (int i = 0; i < 4; i++) initialMotion[i * 2 + 1] = outgoing[i * 2 + 1];
                         }
                     }
-                    // The same task has changed wrapper; its old artwork is no longer a writer.
                     start.setAlpha(prior.wrapper, 0f);
                     if (prior.icon != null) start.setAlpha(prior.icon.layer, 0f);
                     prior.superseded = true;
@@ -641,6 +651,7 @@ final class HomeTransitionController {
                 initialMotion[11] = initialBlurVelocity;
             }
             start.apply();
+            if (owned.icon == null) prepareIcon(owned);
             synchronized (owned) {
                 owned.presented = initialFrame;
             }
@@ -860,7 +871,9 @@ final class HomeTransitionController {
         if (type < 1 || type > 4 || (Integer) call(info, "getFlags") != 0 ||
             (Integer) call(info, "getRootCount") != 1) return null;
         List<?> changes = (List<?>) call(info, "getChanges");
-        if (changes.size() < 2 || changes.size() > 64) return null;
+        // A launch merged into an owned return can omit the already visible HOME target.
+        // It still needs an independent app change and a matching one-use launch ticket.
+        if (changes.size() < (parent == null ? 2 : 1) || changes.size() > 64) return null;
         Object root = info.getClass().getMethod("getRoot", int.class).invoke(info, 0);
         if ((Integer) call(root, "getDisplayId") != 0) return null;
         Point rootOffset = (Point) call(root, "getOffset");
@@ -935,7 +948,7 @@ final class HomeTransitionController {
             tickets.entrySet().removeIf(entry -> now - entry.getValue().time() > 1500);
             int taskUser = (Integer) field(task, "userId");
             Ticket pending = tickets.values().stream().filter(value ->
-                value.component().getPackageName().equals(component.getPackageName()) && value.userId() == taskUser)
+                LaunchIdentity.matchesTask(value.component(), task) && value.userId() == taskUser)
                 .findFirst().orElse(null);
             if (pending == null) return null;
             icon = pending.icon();

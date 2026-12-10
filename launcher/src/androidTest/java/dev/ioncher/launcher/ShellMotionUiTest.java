@@ -64,6 +64,7 @@ public class ShellMotionUiTest {
             @Override public void removeTask(int id){}
         };
         var commands=new IRecentsSession.Stub(){
+                    @Override public void overviewSettled(long id) {}
             @Override public void frame(long id,int[] ids,RectF[] b,float[] a,float[] r,float d,int target,IFrameCommit commit){
                 frames.incrementAndGet();
                 if(ids.length==2) expandedFrame.countDown();
@@ -187,6 +188,93 @@ public class ShellMotionUiTest {
             releaseMain.countDown();motion.destroy();
             instrumentation.runOnMainSync(()->{RecentsAnimation.Companion.setHost(null);((FrameLayout)activity.getActivity().findViewById(android.R.id.content)).removeView(surface.get());});
             instrumentation.waitForIdleSync();
+        }
+    }
+    @Test public void settledAppOverviewHandsTheSamePanelToHistoryWithoutReplayingEntry() throws Exception {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var panel = new AtomicReference<dev.ioncher.launcher.ui.RecentsPanel>();
+        var previousHost = RecentsAnimation.Companion.getHost();
+        var previousBackdrop = HistoryAnimation.Companion.getBackdrop();
+        var faded = new CountDownLatch(1);
+        var adopted = new CountDownLatch(1);
+        var failure = new AtomicReference<Throwable>();
+        var completions = new AtomicInteger();
+        var handles = new AtomicInteger();
+        var motion = new RecentsAnimation(() -> kotlin.Unit.INSTANCE);
+        var history = new HistoryAnimation(() -> kotlin.Unit.INSTANCE);
+        var commands = new IRecentsSession.Stub() {
+            @Override public void frame(long id, int[] ids, RectF[] bounds, float[] alpha, float[] radius,
+                                        float depth, int target, IFrameCommit commit) {
+                if (target != Protocol.GESTURE_RECENTS || commit == null) return;
+                try {
+                    assertEquals(0f, alpha[0], 0f);
+                    handles.incrementAndGet();
+                    commit.committed(id); commit.committed(id);
+                } catch (Throwable error) { failure.set(error); faded.countDown(); }
+            }
+            @Override public void overviewSettled(long id) { completions.incrementAndGet(); faded.countDown(); }
+            @Override public void finish(long id, boolean home) { failure.set(new AssertionError("Live session finished twice")); }
+            @Override public void launchTask(long id, int task) { fail("Unexpected task launch"); }
+        };
+        var catalogue = new IHistorySession.Stub() {
+            @Override public void finish(long id) {}
+            @Override public void dismissTask(long id, int task) {}
+            @Override public void launchTask(long id, int task) {}
+            @Override public void requestThumbnail(long id, int task, ITaskThumbnail callback) {}
+        };
+        var meta = new Bundle();
+        meta.putInt("taskId", 42); meta.putString("package", "test.app");
+        meta.putParcelable("bounds", new Rect(0,0,1080,1920));
+        var live = new Bundle(meta);
+        live.putBoolean("shellMotion", true);
+        live.putParcelable("leash", new SurfaceControl.Builder().setName("Test overview task").build());
+        try {
+            instrumentation.runOnMainSync(() -> {
+                var view = new dev.ioncher.launcher.ui.RecentsPanel(activity.getActivity());
+                ((FrameLayout) activity.getActivity().findViewById(android.R.id.content))
+                    .addView(view, new FrameLayout.LayoutParams(-1, -1));
+                panel.set(view);
+                RecentsAnimation.Companion.setHost(view);
+                HistoryAnimation.Companion.setBackdrop(null);
+            });
+            motion.start(903, new Bundle[]{live}, commands);
+            var preview = new Bundle(meta); preview.putBoolean("live", true);
+            motion.catalogue(903, new Bundle[]{preview}, catalogue);
+            var pose = new Bundle(); pose.putInt("taskId", 42);
+            pose.putDoubleArray("motion", new double[]{250,0,400,0,830,0,1430,0,1,0,.4,0,24,0});
+            motion.takeover(903, new Bundle[]{pose}, .4f, Protocol.GESTURE_RECENTS, 0, 0);
+            assertTrue("The overview endpoint did not acquire confirmation", faded.await(2, TimeUnit.SECONDS));
+            if (failure.get() != null) throw new AssertionError(failure.get());
+            instrumentation.runOnMainSync(() -> {
+                var before = panel.get().cardBounds(42);
+                motion.continueAsHistory(903, () -> {
+                    try {
+                        history.show(11, new Bundle[]{meta}, catalogue, true);
+                        assertEquals(before, panel.get().cardBounds(42));
+                        assertEquals(1f, panel.get().getAlpha(), 0f);
+                    } catch (Throwable error) { failure.set(error); }
+                    finally { adopted.countDown(); }
+                    return kotlin.Unit.INSTANCE;
+                }, () -> {
+                    failure.set(new AssertionError("The settled panel was not adopted"));
+                    adopted.countDown(); return kotlin.Unit.INSTANCE;
+                });
+            });
+            assertTrue(adopted.await(2, TimeUnit.SECONDS));
+            motion.ended(903); drainMotion(motion); instrumentation.waitForIdleSync();
+            assertEquals(1, handles.get()); assertEquals(1, completions.get());
+            assertFalse(RecentsAnimation.Companion.getActive());
+            assertTrue(HistoryAnimation.Companion.getActive());
+            assertEquals(android.view.View.VISIBLE, panel.get().getVisibility());
+            if (failure.get() != null) throw new AssertionError(failure.get());
+        } finally {
+            history.close(); motion.destroy(); instrumentation.waitForIdleSync();
+            instrumentation.runOnMainSync(() -> {
+                RecentsAnimation.Companion.setHost(previousHost);
+                HistoryAnimation.Companion.setBackdrop(previousBackdrop);
+                var view = panel.get();
+                if (view != null) ((FrameLayout) view.getParent()).removeView(view);
+            });
         }
     }
 }

@@ -11,6 +11,12 @@ final class LaunchIdentity {
         }
         return false;
     }
+    static boolean matchesTask(android.content.ComponentName request, android.app.ActivityManager.RunningTaskInfo task) {
+        if (request == null || task == null || task.baseActivity == null ||
+            !request.getPackageName().equals(task.baseActivity.getPackageName())) return false;
+        return request.equals(task.baseActivity) || request.equals(task.topActivity) ||
+            (task.baseIntent != null && request.equals(task.baseIntent.getComponent()));
+    }
     private static String canonical(String component, String targetActivity) {
         if (component == null || component.length() > 512) return null;
         int separator = component.indexOf('/');

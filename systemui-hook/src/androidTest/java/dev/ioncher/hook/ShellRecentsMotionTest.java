@@ -35,7 +35,7 @@ public class ShellRecentsMotionTest {
             try {
                 var opening = new dev.ioncher.bridge.WindowTrajectory(new float[]{0,0,1080,1920},
                     new float[]{80,1600,220,1740}, true, null);
-                opening.advanceTo(.29); // Inset is already greater than the fresh close's 0.28.
+                opening.advanceTo(.34); // Wallpaper is already zoomed past the fresh close value.
                 var inherited = opening.snapshot();
                 RectF presented = GestureHandoff.bounds(inherited);
                 Bundle target = task(); target.putDoubleArray("motion", inherited);
@@ -64,7 +64,7 @@ public class ShellRecentsMotionTest {
                 motion.doFrame(now + 64_000_000L);
                 assertTrue(last.get().width() < presented.width());
                 assertTrue(motion.wallpaperInset() < opening.wallpaperInset());
-                motion.doFrame(now + 260_000_000L);
+                motion.doFrame(now + 325_000_000L);
                 assertEquals(new RectF(80, 1600, 220, 1740), last.get());
                 assertEquals(0f, motion.wallpaperInset(), 0);
                 assertEquals(0f, motion.backdrop(), 0);
@@ -269,7 +269,7 @@ public class ShellRecentsMotionTest {
                 }
                 motion.update(.4f,Protocol.GESTURE_HOME,3,0);motion.doFrame(now);
                 assertTrue(motion.requestReopen());motion.reopen();motion.doFrame(now+1);
-                motion.doFrame(now+400_000_001L);assertEquals(new RectF(0,0,1080,1920),last.get());
+                motion.doFrame(now+500_000_001L);assertEquals(new RectF(0,0,1080,1920),last.get());
                 assertNotNull(ack.get());assertFalse(motion.requestReopen());
                 ack.get().committed(1);ack.get().committed(1);assertEquals(1,completions.get());motion.close();
             }catch(Throwable error){failure.set(error);}finally{finished.countDown();}
@@ -292,9 +292,10 @@ public class ShellRecentsMotionTest {
                 });
                 long now=System.nanoTime();motion.update(.4f,Protocol.GESTURE_HOME,3,0);motion.doFrame(now);
                 assertTrue(motion.requestReopen());int before=frames.get();motion.doFrame(now+30_000_000L);
-                assertEquals(before,frames.get());motion.cancelReopenRequest();
+                assertTrue("The return froze while a launch claim was pending", frames.get()>before);
+                motion.cancelReopenRequest();
                 motion.doFrame(now+50_000_000L);assertTrue(frames.get()>before);
-                motion.doFrame(now+300_000_000L);assertNotNull(ack.get());
+                motion.doFrame(now+350_000_000L);assertNotNull(ack.get());
                 ack.get().committed(1);assertEquals(1,completed.get());motion.close();
             }catch(Throwable error){failure.set(error);}finally{finished.countDown();}
         });

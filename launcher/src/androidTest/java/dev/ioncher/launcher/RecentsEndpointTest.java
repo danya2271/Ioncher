@@ -79,6 +79,7 @@ public class RecentsEndpointTest {
             task.putDoubleArray("motion", new double[]{250, -200, 400, -300, 830, 200, 1430, 300,
                 1, 0, .53, .4, 24, -10});
             motion.start(97, new Bundle[]{task}, new IRecentsSession.Stub() {
+                    @Override public void overviewSettled(long id) {}
                 @Override public void frame(long id, int[] ids, RectF[] bounds, float[] alpha,
                         float[] radius, float depth, int destination, IFrameCommit committed) {
                     try {
@@ -162,6 +163,7 @@ public class RecentsEndpointTest {
                 task.putParcelable("bounds", new Rect(0, 0, 1080, 1920));
                 task.putParcelable("icon", new Rect(780, 1580, 940, 1740));
                 motion.start(95, new Bundle[]{task}, new IRecentsSession.Stub() {
+                    @Override public void overviewSettled(long id) {}
                     @Override public void frame(long id, int[] ids, RectF[] bounds, float[] alpha,
                                                 float[] radius, float depth, int destination,
                                                 IFrameCommit committed) throws android.os.RemoteException {
@@ -247,12 +249,18 @@ public class RecentsEndpointTest {
                     tasks[i] = task;
                 }
                 motion.start(93, tasks, new IRecentsSession.Stub() {
+                    @Override public void overviewSettled(long id) {}
                     @Override public void frame(long id, int[] ids, RectF[] bounds, float[] alpha,
                                                 float[] radius, float depth, int destination,
                                                 IFrameCommit committed) {
-                        if (destination == Protocol.GESTURE_RECENTS && depth == 1f) {
-                            neighborBefore.set(new RectF(bounds[0]));
-                            overview.countDown();
+                        if (destination == Protocol.GESTURE_RECENTS) {
+                            if (committed != null) try { committed.committed(id); }
+                            catch (android.os.RemoteException failure) { error.set(failure); }
+                            if (depth == 1f) {
+                                neighborBefore.set(new RectF(bounds[0]));
+                                overview.countDown();
+                            }
+                            return;
                         }
                         if (committed == null) return;
                         try {
@@ -346,6 +354,7 @@ public class RecentsEndpointTest {
                 task.putParcelable("bounds", new Rect(0, 0, 1080, 1920));
                 task.putParcelable("icon", icon);
                 motion.start(91, new Bundle[]{task}, new IRecentsSession.Stub() {
+                    @Override public void overviewSettled(long id) {}
                     @Override public void frame(long id, int[] ids, RectF[] bounds, float[] alpha,
                                                 float[] radius, float depth, int destination, IFrameCommit committed) {
                         if (committed == null) return;

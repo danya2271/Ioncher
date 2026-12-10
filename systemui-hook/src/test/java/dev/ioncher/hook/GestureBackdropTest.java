@@ -66,7 +66,7 @@ public class GestureBackdropTest {
         for (int hz : new int[]{60,90,120}) {
             var window = new dev.ioncher.bridge.WindowTrajectory(source,icon,false,null);
             float previous = 1;
-            for (int i=1;i<=Math.ceil(.260*hz);i++) {
+            for (int i=1;i<=Math.ceil(window.durationMillis() * hz / 1000.0);i++) {
                 window.step(1.0/hz);
                 float opacity = window.depth();
                 assertTrue(opacity >= 0 && opacity <= previous);

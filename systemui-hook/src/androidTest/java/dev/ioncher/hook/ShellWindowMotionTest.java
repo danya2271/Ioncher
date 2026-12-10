@@ -64,7 +64,7 @@ public class ShellWindowMotionTest {
                 motion.start();motion.doFrame(System.nanoTime()+80_000_000);RectF before=new RectF(last.get());
                 motion.retarget(false);
                 motion.doFrame(1);assertEquals("Retarget reset visible pose",before,last.get());
-                motion.doFrame(System.nanoTime()+300_000_000);assertEquals(new RectF(ICON),last.get());
+                motion.doFrame(System.nanoTime()+350_000_000);assertEquals(new RectF(ICON),last.get());
                 motion.close();assertEquals(0,completions[0]);
             }catch(Throwable e){error.set(e);}finally{if(motion!=null)motion.close();checked.countDown();}
         });

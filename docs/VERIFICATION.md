@@ -1,5 +1,27 @@
 # Verification — 2026-12-11
 
+## 0.1.32-dev / protocol 19 / versionCode 34
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/unified-recents/final-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **34**, bridge **49**,
+  hook **32 legacy + 32 modern**.
+* Android 14 / API 34 x86_64 instrumentation: launcher **67/67**, hook **110/110**,
+  provider **2/2** (**179 total**).
+* Tests cover HOME overview geometry at intermediate progress, dismissal after
+  adoption from a live task, continuity on the first reflow frame, and the same
+  panel surviving the old live session's end. Shell-clock tests verify same- and
+  different-app launches while the last HOME frame waits for acknowledgement;
+  a stale acknowledgement cannot complete the new animation.
+* Installer checks **11/11**, both hook flavors, Android lint, matching APK signers,
+  zip alignment, KernelSU payload and checksums passed.
+* ZIP: `dist/Ioncher-0.1.32-dev-kernelsu.zip` (**5,048,610 bytes**), SHA-256
+  `dde72cbedcb7302fb328a438693e48ed4485b33a73b72fe18e17b82d3a89ceef`.
+
+No physical LSPosed injection, compositor motion measurements or Android 15–17/OEM
+runtime verification was performed in this run.
+
 ## 0.1.31-dev / protocol 18 / versionCode 33
 
 Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

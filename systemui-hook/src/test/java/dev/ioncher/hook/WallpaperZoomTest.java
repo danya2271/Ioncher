@@ -9,7 +9,7 @@ public class WallpaperZoomTest {
         assertEquals(1f, WallpaperZoom.scale(0f), 0);
         assertEquals(1.2f, WallpaperZoom.scale(BackdropMotion.OPEN_INSET / 2), 0);
         assertEquals(1.4f, WallpaperZoom.scale(BackdropMotion.OPEN_INSET), 0);
-        assertEquals(1.28f, WallpaperZoom.scale(BackdropMotion.CLOSE_INSET), 0);
+        assertEquals(1.34f, WallpaperZoom.scale(BackdropMotion.CLOSE_INSET), 0);
         float center = 540, wallpaperLeft = -376;
         for (int i = 0; i <= 120; i++) {
             float inset = BackdropMotion.OPEN_INSET * i / 120f;

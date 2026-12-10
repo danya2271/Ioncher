@@ -3,6 +3,8 @@ package dev.ioncher.hook;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Choreographer;
 import dev.ioncher.bridge.AnimationSettings;
 import dev.ioncher.bridge.BackdropMotion;
@@ -25,6 +27,10 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
     private final AnimationSettings settings;
     private final long openDuration;
     private final Choreographer clock;
+    private final Handler owner = new Handler(Looper.myLooper());
+    private Runnable endpointTimeout;
+    private boolean homeEndpoint, completed;
+    private long reopenDeadline;
     private RecentsMotionState[] states;
     private float[][] icons;
     private int[] tasks;
@@ -45,8 +51,10 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
     }
     /** Keep rendering the old return, but don't commit HOME while a bounded launch arrives. */
     synchronized boolean awaitLaunch(long now) {
-        if (closed || endpoint || catchRequested || reopenRequested ||
+        if (now >= launchDeadline) pendingLaunches = 0;
+        if (closed || completed || (endpoint && !homeEndpoint) || catchRequested || reopenRequested ||
             (!joining && destination != Protocol.GESTURE_HOME) || launchCount + pendingLaunches >= 8) return false;
+        interruptHomeEndpoint();
         pendingLaunches++;
         launchDeadline = now + 750;
         return true;
@@ -65,6 +73,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         Rect icon = input.getParcelable("icon", Rect.class);
         if (task < 0 || source == null || source.isEmpty() || icon == null || icon.isEmpty()) return false;
         if (existing < 0 && tasks.length >= 8) return false;
+        nanos = Math.max(nanos, lastFrameNanos);
         generation++;
         if (pendingLaunches > 0) pendingLaunches--;
         if (pendingLaunches == 0) launchDeadline = 0;
@@ -84,11 +93,13 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
             taskDuration[foreground] = states[foreground].close(icons[foreground], 0, wasOpening);
         }
         float depth = (float) states[foreground >= 0 ? foreground : 0].pose[10];
-        float fromBackdrop = backdrop(), fromInset = wallpaperInset();
+        RecentsMotionState outgoing = states[foreground >= 0 ? foreground : 0];
+        float fromBackdrop = outgoing.backdrop(), fromInset = outgoing.wallpaperInset();
+        float backdropSpeed = outgoing.backdropSpeed(), insetSpeed = outgoing.wallpaperSpeed();
         if (existing >= 0) {
             foreground = existing;
             states[foreground].icon(rect(icon));
-            states[foreground].reopen(fromBackdrop, fromInset, true); taskOpening[foreground] = true;
+            states[foreground].reopen(fromBackdrop, fromInset, backdropSpeed, insetSpeed, true); taskOpening[foreground] = true;
             taskStarted[foreground] = nanos; taskDuration[foreground] = openDuration;
             layers[foreground] = ++layerOrder;
             joining = settling = true; reopening = false; destination = Protocol.GESTURE_CANCEL;
@@ -109,12 +120,17 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
             icon.left,0,icon.top,0,icon.right,0,icon.bottom,0,0,0,depth,0,
             Math.min(icon.width(),icon.height())*.22,0}, fromBackdrop, fromInset, settings);
         states[foreground].icon(icons[foreground]);
-        states[foreground].reopen(fromBackdrop, fromInset); taskOpening[foreground] = true;
+        states[foreground].reopen(fromBackdrop, fromInset, backdropSpeed, insetSpeed, false); taskOpening[foreground] = true;
         taskStarted[foreground] = nanos; taskDuration[foreground] = openDuration;
         layers[foreground] = ++layerOrder;
         joining = settling = true; reopening = false; destination = Protocol.GESTURE_CANCEL;
         clock.removeFrameCallback(this); queued = true; clock.postFrameCallback(this);
         return true;
+    }
+    synchronized void presentJoin() {
+        if (closed || endpoint || !joining) return;
+        clock.removeFrameCallback(this);
+        doFrame(taskStarted[foreground]);
     }
     private float progress, velocity, horizontal;
     private int destination = Protocol.GESTURE_DRAG;
@@ -142,8 +158,26 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         queued = true; clock.postFrameCallback(this);
     }
     synchronized boolean requestReopen() {
-        if (!canCatch() || destination != Protocol.GESTURE_HOME) return false;
-        reopenRequested = true; return true;
+        if (closed || completed || catchRequested || reopenRequested || launchDeadline != 0 ||
+            (endpoint && !homeEndpoint) || destination != Protocol.GESTURE_HOME) return false;
+        interruptHomeEndpoint();
+        reopenDeadline = android.os.SystemClock.uptimeMillis() + 150;
+        reopenRequested = true;
+        return true;
+    }
+    private void interruptHomeEndpoint() {
+        if (!endpoint) return;
+        generation++;
+        endpoint = false;
+        if (endpointTimeout != null) owner.removeCallbacks(endpointTimeout);
+        endpointTimeout = null;
+        if (!queued) { queued = true; clock.postFrameCallback(this); }
+    }
+    private boolean waitingForLaunch() {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (reopenRequested && now >= reopenDeadline) reopenRequested = false;
+        if (launchDeadline != 0 && now >= launchDeadline) { launchDeadline = 0; pendingLaunches = 0; }
+        return reopenRequested || launchDeadline != 0;
     }
     synchronized boolean reopening() { return reopening || reopenRequested; }
     synchronized void cancelReopenRequest() {
@@ -151,8 +185,8 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         reopenRequested = false;
         if (!queued) { queued = true; clock.postFrameCallback(this); }
     }
-    synchronized void reopen() {
-        if (closed || endpoint || !reopenRequested) return;
+    synchronized boolean reopen() {
+        if (closed || endpoint || !reopenRequested || android.os.SystemClock.uptimeMillis() >= reopenDeadline) return false;
         generation++; reopenRequested = false;
         clock.removeFrameCallback(this); queued = false;
         settling = reopening = true; started = 0;
@@ -163,6 +197,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
             layers[foreground] = ++layerOrder;
         } else for (RecentsMotionState state : states) state.reopen();
         queued = true; clock.postFrameCallback(this);
+        return true;
     }
     private long started, duration, handoffStarted, lastFrameNanos;
     private final float incomingHomeDepth;
@@ -223,7 +258,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
     }
     @Override public synchronized void doFrame(long nanos) {
         queued = false;
-        if (closed || endpoint || catchRequested || reopenRequested) return;
+        if (closed || endpoint || catchRequested) return;
         nanos = Math.max(lastFrameNanos, nanos);
         lastFrameNanos = nanos;
         try {
@@ -252,7 +287,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
                     if (taskOpening[i]) states[i].reopenFrame(seconds); else states[i].closeFrame(seconds);
                     finished &= seconds * 1000 >= taskDuration[i];
                 }
-                if (finished && android.os.SystemClock.uptimeMillis() >= launchDeadline)
+                if (finished && !waitingForLaunch())
                     endpoint(destination == Protocol.GESTURE_HOME);
                 else {
                     publish(null); queued = true; clock.postFrameCallback(this);
@@ -280,7 +315,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
                     if (reopening) state.reopenFrame(seconds); else state.closeFrame(seconds);
                 }
                 if (seconds >= (reopening ? openDuration : duration) / 1000.0) {
-                    if (android.os.SystemClock.uptimeMillis() < launchDeadline) {
+                    if (waitingForLaunch()) {
                         publish(null); queued = true; clock.postFrameCallback(this); return;
                     }
                     launchDeadline = 0;
@@ -307,14 +342,20 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
     }
     private void endpoint(boolean home) {
         if (catchRequested || closed) return;
-        endpoint = true;
+        endpoint = true; homeEndpoint = home;
         long token = generation;
-        var acknowledged = new java.util.concurrent.atomic.AtomicBoolean();
+        endpointTimeout = () -> finishEndpoint(token, home);
+        owner.postDelayed(endpointTimeout, 120);
         publish(new IFrameCommit.Stub() {
-            @Override public void committed(long id) {
-                if (!closed && token == generation && acknowledged.compareAndSet(false, true)) output.complete(home);
-            }
+            @Override public void committed(long id) { finishEndpoint(token, home); }
         });
+    }
+    private synchronized void finishEndpoint(long token, boolean home) {
+        if (closed || completed || !endpoint || token != generation) return;
+        completed = true;
+        if (endpointTimeout != null) owner.removeCallbacks(endpointTimeout);
+        endpointTimeout = null;
+        output.complete(home);
     }
     float homeDepth() { return homeDepth; }
     float backdrop() { return states[foreground >= 0 ? foreground : 0].backdrop(); }
@@ -329,5 +370,10 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         output.frame(tasks, bounds, alpha, radius,
             (float)Math.max(0, Math.min(1, states[foreground >= 0 ? foreground : 0].pose[10])), destination, commit);
     }
-    synchronized void close() { closed = true; generation++; clock.removeFrameCallback(this); queued = false; }
+    synchronized void close() {
+        closed = true; generation++;
+        if (endpointTimeout != null) owner.removeCallbacks(endpointTimeout);
+        endpointTimeout = null;
+        clock.removeFrameCallback(this); queued = false;
+    }
 }
