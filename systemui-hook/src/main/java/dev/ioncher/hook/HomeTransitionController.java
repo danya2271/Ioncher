@@ -49,7 +49,8 @@ final class HomeTransitionController {
             this::release, (member, reason) -> member.lease.finish(reason));
         final java.util.ArrayList<Runnable> drained = new java.util.ArrayList<>();
         Owned backdropOwner;
-        float finishedBackdrop = Float.NaN;
+        float finishedPlatformDepth = Float.NaN;
+        WallpaperMirror.Lease wallpaperMirror;
         GestureHandoff handoff;
         final java.util.LinkedHashMap<Owned, TransitionLease.Reason> pendingRelease = new java.util.LinkedHashMap<>();
         boolean releaseQueued;
@@ -57,9 +58,9 @@ final class HomeTransitionController {
         void finish(Owned member, TransitionLease.Reason reason) {
             member.visualDone = true;
             if (member == backdropOwner)
-                finishedBackdrop = reason == TransitionLease.Reason.FINISHED && !member.consumed &&
+                finishedPlatformDepth = reason == TransitionLease.Reason.FINISHED && !member.consumed &&
                     !member.superseded && member.presented != null && member.presented.committed() != null ?
-                    member.presented.depth() : Float.NaN;
+                    (member.compositorWallpaper ? 0f : member.presented.depth()) : Float.NaN;
             main.removeCallbacks(member.timeout);
             barrier.finish(member, reason);
         }
@@ -208,6 +209,7 @@ final class HomeTransitionController {
         private record Backdrop(SurfaceControl leash, SurfaceControl wrapper, Point offset) {}
         final java.util.ArrayList<Backdrop> backdrops = new java.util.ArrayList<>();
         SurfaceControl blurLayer;
+        boolean mirroredWallpaper, compositorWallpaper;
         SurfaceControl homeWrapper;
         TransitionIcon icon;
         ShellWindowMotion localMotion;
@@ -241,7 +243,6 @@ final class HomeTransitionController {
         void applyFrame(Frame frame) {
             if (lease.isDone() || superseded) return;
             float d = frame.depth();
-            if (group.backdropOwner == this) client.depth(backdrops.isEmpty() ? d : 0f);
             try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
                 if (wrapper.isValid()) SurfaceFrames.apply(tx, wrapper, candidate.bounds(),
                     frame.bounds(), icon != null ? frame.alpha() : 1f, frame.radius(), 0, 0, corners);
@@ -255,8 +256,16 @@ final class HomeTransitionController {
                             home.top + home.height() * (1f - scale) / 2);
                     homeIcons.frame(tx, homeWrapper, 1f - .18f * d);
                 }
-                for (Backdrop backdrop : backdrops) if (backdrop.wrapper().isValid())
-                    wallpaperFrame(tx, backdrop, d);
+                if (group.backdropOwner == this) {
+                    compositorWallpaper = false;
+                    for (Backdrop backdrop : backdrops) if (backdrop.wrapper().isValid()) {
+                        wallpaperFrame(tx, backdrop, d);
+                        compositorWallpaper = true;
+                    }
+                    if (mirroredWallpaper)
+                        compositorWallpaper = group.wallpaperMirror.frame(tx, candidate.homeBounds(), d);
+                    client.depth(compositorWallpaper ? 0f : d);
+                }
                 if (blurLayer != null && blurLayer.isValid()) blur.applyOpacity(tx, blurLayer, d);
                 if (frame.committed() != null) tx.addTransactionCommittedListener(frameExecutor, () -> {
                     if (lease.isDone()) return;
@@ -273,12 +282,9 @@ final class HomeTransitionController {
             }
         }
         void wallpaperFrame(SurfaceControl.Transaction tx, Backdrop backdrop, float depth) {
-            float inset = WallpaperZoom.inset(depth);
             Rect home = candidate.homeBounds();
-            SurfaceControl wrapper = backdrop.wrapper();
-            tx.setScale(wrapper, 1f + inset, 1f + inset).setPosition(wrapper,
-                backdrop.offset().x - home.width() * inset / 2,
-                backdrop.offset().y - home.height() * inset / 2);
+            WallpaperZoom.apply(tx, backdrop.wrapper(), depth, backdrop.offset().x, backdrop.offset().y,
+                home.exactCenterX(), home.exactCenterY());
         }
         void reset(SurfaceControl.Transaction tx) throws ReflectiveOperationException {
             if (!leashTransferred && appLeash.isValid() && appRoot.isValid())
@@ -289,6 +295,8 @@ final class HomeTransitionController {
             if (icon != null) icon.remove(tx);
         }
         void resetBackdrop(SurfaceControl.Transaction tx) throws ReflectiveOperationException {
+            if (mirroredWallpaper && group.wallpaperMirror != null) group.wallpaperMirror.hide(tx);
+            mirroredWallpaper = false;
             if (homeWrapper != null) {
                 if (candidate.home().isValid() && candidate.root().isValid())
                     tx.reparent(candidate.home(), candidate.root()).setPosition(candidate.home(),
@@ -340,10 +348,14 @@ final class HomeTransitionController {
             active.remove(token, this);
             main.removeCallbacks(timeout);
             client.cancel(id);
-            if (active.isEmpty() && (group.handoff == null || !group.handoff.hasMotion())) {
-                client.depth(reason == TransitionLease.Reason.FINISHED && Float.isFinite(group.finishedBackdrop) ?
-                    group.finishedBackdrop : 0f);
+            // The playing root is released last, after all merged backdrop writers stop.
+            if (!mergedChild && group.wallpaperMirror != null) {
+                group.wallpaperMirror.close();
+                group.wallpaperMirror = null;
             }
+            if (active.isEmpty() && (group.handoff == null || !group.handoff.hasMotion()))
+                client.depth(reason == TransitionLease.Reason.FINISHED && Float.isFinite(group.finishedPlatformDepth) ?
+                    group.finishedPlatformDepth : 0f);
             try {
                 if (homeIcons != null) homeIcons.releaseAfter(consumed ? null : finishTransaction);
                 if (!restored) restoreInto(consumed ? null : finishTransaction);
@@ -540,7 +552,14 @@ final class HomeTransitionController {
             start.setLayer(owned.blurLayer, 60).setCrop(owned.blurLayer, homeBounds)
                 .setAlpha(owned.blurLayer, 1f).setVisibility(owned.blurLayer, true);
             owned.blur.applyOpacity(start, owned.blurLayer, initialDepth);
-            client.depth(owned.backdrops.isEmpty() ? initialDepth : 0f);
+            if (owned.backdrops.isEmpty()) {
+                if (owned.group.wallpaperMirror == null) owned.group.wallpaperMirror = client.borrowWallpaperMirror();
+                if (owned.group.wallpaperMirror != null)
+                    owned.mirroredWallpaper = owned.group.wallpaperMirror.attach(start, candidate.root(), -1,
+                        homeBounds, initialDepth);
+            }
+            owned.compositorWallpaper = owned.mirroredWallpaper || !owned.backdrops.isEmpty();
+            client.depth(owned.compositorWallpaper ? 0f : initialDepth);
             if (candidate.opening()) {
                 Rect bounds = candidate.bounds(), icon = candidate.icon();
                 float scale = Math.max((float) icon.width() / bounds.width(), (float) icon.height() / bounds.height());

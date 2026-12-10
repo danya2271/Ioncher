@@ -34,10 +34,8 @@ public class RecentsMotionStateTest {
                 float depth = gesture.backdrop();
                 assertTrue(depth >= 0 && depth <= previous);
                 assertTrue(previous - depth < .19 * 60 / hz);
-                assertEquals(.0425f * depth, WallpaperZoom.inset(depth), 0);
-                float platformInset = .1f;
-                float zoomOut = WallpaperZoom.zoomOut(depth, platformInset);
-                assertEquals(WallpaperZoom.inset(depth), (1f - zoomOut) * platformInset, .000001f);
+                assertEquals(1f + .4f * depth, WallpaperZoom.scale(depth), 0);
+                assertEquals(1f - depth, WallpaperZoom.zoomOut(depth, .10f), 0);
                 previous = depth;
             }
             assertEquals(0f, previous, 0);

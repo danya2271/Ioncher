@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-09. Version 0.1.28-dev, protocol 17, versionCode 30.
+Updated: 2026-12-10. Version 0.1.29-dev, protocol 17, versionCode 31.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,37 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.28 synchronized wallpaper zoom and blur
+## Current 0.1.29 — 40% centered zoom for static and live wallpaper
+
+The native backdrop clock is unchanged. The compositor scales the actual wallpaper
+by `1 + 0.40 × depth` about the viewport center; blur opacity and geometry still
+share one Shell transaction. The supported fullscreen opening endpoint is 1.40×,
+and the return starts at that same scale and finishes at 1×. The enlarged layer is
+shown only in the transition, not left above other windows after completion.
+
+Use a distinct Shell wallpaper target when available. Otherwise, on the primary
+unlocked SystemUI session, preload one detached live SurfaceFlinger mirror through
+WindowManager's existing wallpaper-mirror API off the Shell thread. One transition
+at a time borrows it; it is detached on cleanup and invalidated on wallpaper,
+configuration, user, screen-off or eligibility changes. It tracks the source engine's
+buffers, including live-wallpaper updates. There are no per-frame wallpaper IPC calls,
+bitmap readbacks, texture uploads or new blur kernels on the compositor path. The
+handle stays in SystemUI and is never sent to the launcher or stored on disk.
+
+If the ROM denies mirroring, no wallpaper is drawable yet, or no suitable Shell
+layer exists, retain the inverted platform zoom fallback. It spreads the supported
+range over the full animation rather than saturating early (approximately +10% on
+the AOSP Android 14 emulator). A replaced or protected layer and OEM-specific
+wallpaper engines may limit the effect. No system_server hook, resource override,
+SELinux change or new provider permission is required.
+
+Android 14 emulator tests cover cache reuse and invalidation. A separate isolated
+fixture verified 1×/1.20×/1.40× by comparing displayed pixels, including fresh frames
+from a test live wallpaper through the same mirror. Fixture results are not physical
+LSPosed timing or OEM compatibility evidence. Physical smoothness, Android 15–17 and
+OEM behavior remain unverified; protocol 17 is unchanged.
+
+## 0.1.28 synchronized wallpaper zoom and blur
 
 Eligible window opens and returns sample one native smoothstep over the full
 animation (380ms opening, 260ms closing). It drives actual blur-region opacity and

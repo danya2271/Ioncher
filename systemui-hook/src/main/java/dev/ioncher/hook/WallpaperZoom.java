@@ -1,14 +1,27 @@
 package dev.ioncher.hook;
 
-/** Positive depth enlarges the wallpaper by half the old 8.5% inset. */
-final class WallpaperZoom {
-    static final float OLD_MAX_INSET = .085f;
-    private WallpaperZoom() {}
-    static float inset(float depth) { return OLD_MAX_INSET / 2 * depth; }
+import android.view.SurfaceControl;
 
-    // 1 is scale 1, 0 is config_wallpaperMaxScale. Match the disposable wrapper's
-    // increase rather than layering a different, device-dependent zoom on top of it.
+/** Scale around the viewport center, not the center of a potentially wide wallpaper. */
+final class WallpaperZoom {
+    static final float MAX_INSET = .40f;
+    static final float DEFAULT_PLATFORM_INSET = .10f;
+    private WallpaperZoom() {}
+
+    static float scale(float depth) { return 1f + MAX_INSET * depth; }
+    static float position(float offset, float center, float depth) {
+        return offset + (offset - center) * (MAX_INSET * depth);
+    }
+    static void apply(SurfaceControl.Transaction tx, SurfaceControl surface, float depth,
+                      float x, float y, float centerX, float centerY) {
+        float scale = scale(depth);
+        tx.setScale(surface, scale, scale).setPosition(surface,
+            position(x, centerX, depth), position(y, centerY, depth));
+    }
+
+    // Preserve the curve over the *whole* animation even if the fallback can only
+    // zoom by 10%. Clamping the requested scale per frame would plateau at quarter depth.
     static float zoomOut(float depth, float platformInset) {
-        return Math.max(0f, 1f - inset(depth) / platformInset);
+        return 1f - depth * (Math.min(MAX_INSET, platformInset) / platformInset);
     }
 }

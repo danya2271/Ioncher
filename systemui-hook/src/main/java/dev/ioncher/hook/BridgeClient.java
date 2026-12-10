@@ -55,6 +55,9 @@ final class BridgeClient implements ServiceConnection {
     private volatile InteractiveRecents interactive;
     void interactive(InteractiveRecents controller) { interactive = controller; }
     private final WallpaperDepth wallpaperDepth;
+    private final WallpaperMirror wallpaperMirror;
+    private volatile boolean wallpaperMirrorLifecycleReady;
+    WallpaperMirror.Lease borrowWallpaperMirror() { return remote == null ? null : wallpaperMirror.acquire(); }
     void depth(float value) {
         if (remote != null) wallpaperDepth.frame(value);
     }
@@ -81,12 +84,14 @@ final class BridgeClient implements ServiceConnection {
             if (recents != null && !recents.prepareLaunch(component, icon, uptime)) {
                 controller.cancelLaunch(uptime); return false;
             }
+            wallpaperMirror.warm();
             return true;
         }
         @Override public void setHomeTargets(String[] components, android.graphics.Rect[] icons) {
             authenticateLauncher();
             HomeTransitionController controller = windows;
             if (controller != null) controller.setHomeTargets(components, icons);
+            wallpaperMirror.warm();
         }
         @Override public void setHomeIconArtwork(String component, android.graphics.Bitmap artwork) {
             authenticateLauncher();
@@ -130,6 +135,7 @@ final class BridgeClient implements ServiceConnection {
         this.worker = worker;
         this.adapter = adapter;
         this.wallpaperDepth = new WallpaperDepth(context, main, worker);
+        this.wallpaperMirror = new WallpaperMirror(context, worker);
     }
     void start() {
         main.post(() -> {
@@ -150,6 +156,21 @@ final class BridgeClient implements ServiceConnection {
                         event.getData().getSchemeSpecificPart())) { launcherUid = -1; attempts = 0; bind(); }
                 }
             }, packages, Context.RECEIVER_EXPORTED);
+            IntentFilter wallpaper = new IntentFilter(Intent.ACTION_WALLPAPER_CHANGED);
+            wallpaper.addAction("android.intent.action.USER_SWITCHED");
+            wallpaper.addAction(Intent.ACTION_SCREEN_OFF);
+            wallpaper.addAction(Intent.ACTION_CONFIGURATION_CHANGED);
+            try {
+                context.registerReceiver(new BroadcastReceiver() {
+                    @Override public void onReceive(Context ignored, Intent event) {
+                        String action = event.getAction();
+                        if (Intent.ACTION_WALLPAPER_CHANGED.equals(action) || Intent.ACTION_CONFIGURATION_CHANGED.equals(action))
+                            wallpaperMirror.invalidate();
+                        else wallpaperMirror.enabled(false);
+                    }
+                }, wallpaper, Context.RECEIVER_NOT_EXPORTED);
+                wallpaperMirrorLifecycleReady = true;
+            } catch (RuntimeException unavailable) { /* Keep the platform zoom path if invalidation cannot be installed. */ }
             bind();
         });
     }
@@ -239,6 +260,7 @@ final class BridgeClient implements ServiceConnection {
         snapshotWorker.post(action);
     }
     void beforeGesture(boolean preserve, java.util.function.Consumer<GestureHandoff> ready) {
+        wallpaperMirror.warm();
         HomeTransitionController controller = windows;
         if (controller == null) ready.accept(new GestureHandoff()); else controller.finishForGesture(preserve, ready);
     }
@@ -401,7 +423,10 @@ final class BridgeClient implements ServiceConnection {
                     keyguard != null && !keyguard.isKeyguardLocked();
             }
         } catch (RuntimeException ignored) { /* Wallpaper eligibility is cosmetic, not connection health. */ }
-        wallpaperDepth.enabled(eligible && remote == bridge);
+        boolean enabled = eligible && remote == bridge;
+        wallpaperDepth.enabled(enabled);
+        wallpaperMirror.enabled(enabled && wallpaperMirrorLifecycleReady);
+        if (enabled && wallpaperMirrorLifecycleReady) wallpaperMirror.warm();
     }
     private int lastCapabilities = -1;
     private boolean lastRecents;
@@ -470,6 +495,7 @@ final class BridgeClient implements ServiceConnection {
         if (old != null && death != null) old.asBinder().unlinkToDeath(death, 0);
         death = null;
         wallpaperDepth.enabled(false);
+        wallpaperMirror.enabled(false);
         onDeath.run();
         HomeTransitionController controller = windows;
         if (controller != null) controller.clearTargets();

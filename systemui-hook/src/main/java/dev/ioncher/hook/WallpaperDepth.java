@@ -33,7 +33,7 @@ final class WallpaperDepth {
             float scale = resources.getFloat(id);
             if (Float.isFinite(scale) && scale > 1f) return scale - 1f;
         } catch (Resources.NotFoundException ignored) { /* OEM resource may not be a float. */ }
-        return WallpaperZoom.OLD_MAX_INSET;
+        return WallpaperZoom.DEFAULT_PLATFORM_INSET;
     }
     synchronized void enabled(boolean value) {
         if (enabled == value) {

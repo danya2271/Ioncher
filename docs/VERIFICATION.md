@@ -1,4 +1,24 @@
-# Verification — 2026-12-09
+# Verification — 2026-12-10
+
+## 0.1.29-dev / protocol 17 / versionCode 31
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/wallpaper-40/final-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **34**, bridge **43**, hook **32 legacy + 32 modern**.
+* Android 14 / API 34 x86_64 instrumentation: launcher **63/63**, hook **102/102**,
+  provider **2/2** (**167 total**).
+* Tests cover the 1.40× centered scale with parallax, full-duration range on a capped
+  platform, and a single worker-created layer reused until it is invalidated.
+* An isolated Android 14 fixture sampled displayed pixels at 1×, 1.20× and 1.40×.
+  The static wallpaper returned to identical interior pixels at 1×; a live test
+  wallpaper changed color and content through the same mirror at 1.40×. The test
+  wallpaper and its temporary fixture were removed afterward. Results do not
+  establish SystemUI injection, physical frame pacing or compatibility with OEMs.
+* Installer checks **11/11**, both hook flavors, Android lint, matching APK signers,
+  zip alignment, KernelSU payload and checksums passed.
+* ZIP: `dist/Ioncher-0.1.29-dev-kernelsu.zip` (**5,002,624 bytes**), SHA-256
+  `9d093aaa5bba4ff92cc9901f3277e038ea0a1f7c5ac1a230fa5d6a9e01c8fc1b`.
 
 ## 0.1.28-dev / protocol 17 / versionCode 30
 

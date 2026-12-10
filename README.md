@@ -1,17 +1,16 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.28-dev, protocol 17, versionCode 30**.
+adapter. Current development build: **0.1.29-dev, protocol 17, versionCode 31**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
-Ioncher now drives wallpaper zoom and backdrop blur with one smooth curve over the
-full window transition. Opening zooms by half the previous maximum (+4.25%) and
-fades blur in over 380ms. Returning HOME starts at the opening endpoint and fades
-both back to normal over the 260ms close or the remaining gesture settlement. A
-reversal starts from the current backdrop; app/icon geometry and icon handoff are
-unchanged. Protocol 17 is unchanged; update companion payloads together. Physical
-LSPosed appearance and Android 15–17/OEM behavior still need device verification.
+App opening zooms the wallpaper to **1.40×** while fading in blur over the full
+380ms transition. Returns use the same curve in reverse over 260ms or the
+existing gesture settlement. Static and live wallpaper use the same compositor
+path: a Shell wallpaper layer or a prepared live mirror, not a screenshot.
+If neither layer is available, the animation uses the device's smaller zoom
+range. Protocol 17 is unchanged; update companion payloads together.
 See `docs/COMPATIBILITY.md` and `docs/VERIFICATION.md` for test scope.
 
 ## Components
@@ -52,7 +51,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.28-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.29-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror
