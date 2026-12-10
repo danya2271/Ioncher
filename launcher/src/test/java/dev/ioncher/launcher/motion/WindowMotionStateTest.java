@@ -8,13 +8,13 @@ public class WindowMotionStateTest {
     private final MotionRect icon = new MotionRect(60, 2000, 200, 2140);
     @Test public void contentBecomesOpaqueEarlyAndStaysOpaqueWhileClosing() {
         var launch = new WindowMotionState(source, icon, true, null);
-        launch.step(.06);
+        launch.step(.12);
         assertEquals(1f, launch.getAlpha(), 0f);
         assertTrue(launch.getDepth() < .7f);
         var close = new WindowMotionState(source, icon, false, null);
         close.step(WindowMotionState.CLOSE_MILLIS / 2000.0);
         assertEquals(1f, close.getAlpha(), 0f);
-        assertTrue(close.getBounds().getWidth() < source.getWidth() * .5f);
+        assertEquals((source.getWidth() + icon.getWidth()) * .5f, close.getBounds().getWidth(), .001f);
     }
     @Test public void reverseCarriesEveryVisualChannelAndVelocity() {
         var opening = new WindowMotionState(source, icon, true, null);
@@ -24,10 +24,12 @@ public class WindowMotionStateTest {
         assertEquals(opening.getAlpha(), reverse.getAlpha(), 0f);
         assertEquals(opening.getDepth(), reverse.getDepth(), 0f);
         assertEquals(opening.getRadius(), reverse.getRadius(), 0f);
-        // Opposing launch momentum must not carry the window away from its HOME target.
+        // The outgoing motion starts braking from its current speed, then heads HOME.
         float before = reverse.getBounds().getWidth();
-        reverse.step(.00001);
-        assertTrue(reverse.getBounds().getWidth() <= before);
+        reverse.step(.004);
+        assertTrue(reverse.getBounds().getWidth() > before);
+        reverse.step(.060);
+        assertTrue(reverse.getBounds().getWidth() < before);
         reverse.step(.8);
         reverse.terminal();
         assertEquals(icon, reverse.getBounds());
@@ -46,7 +48,7 @@ public class WindowMotionStateTest {
         assertEquals(source, a.getBounds());
         assertEquals(1f, a.getAlpha(), 0f);
     }
-    @Test public void openingHasNoInvisibleSpringTailBeyond380Millis() {
+    @Test public void openingHasNoTailBeyond380Millis() {
         var launch = new WindowMotionState(source, icon, true, null);
         launch.step(.38);
         assertTrue(launch.settled());

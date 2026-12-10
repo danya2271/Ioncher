@@ -137,6 +137,14 @@ final class SystemUiHooks {
                         return HookRuntime.Decision.PROCEED;
                     });
                     runtime.before(ownMerge, (receiver, args) -> {
+                        var incoming = interactive.pendingGesture((android.os.IBinder) args[0]);
+                        if (incoming != null) {
+                            try { windows.yieldToGesture(args[1], (android.os.IBinder) args[args.length - 2], incoming); }
+                            catch (RuntimeException | LinkageError unavailable) {
+                                Log.w("IoncherHook", "Parallel HOME pose unavailable; Shell retains the request", unavailable);
+                            }
+                            return HookRuntime.Decision.PROCEED;
+                        }
                         return windows.tryMerge(receiver, args) ? HookRuntime.Decision.returned(null) :
                             HookRuntime.Decision.PROCEED;
                     });

@@ -22,41 +22,65 @@ public final class NativeMotion {
         return (long) Math.max(140, Math.min(260, duration));
     }
     private static native long nativeSettlementMillis(float remaining, float speed);
-    public static float quadratic(float time) {
-        finite(time);
-        float t = Math.max(0, Math.min(1, time));
-        return t * (2 - t);
-    }
-    public static void quadraticFrame(double[] initial, double seconds, double duration,
-                                      boolean carryVelocity, double[] out) {
+    /** Absolute-time cubic samples of triples {value, velocity, target}; endpoint speed is zero. */
+    public static void cubicFrame(double[] initial, double seconds, double duration, double[] out) {
         if (initial == null || initial.length < 3 || initial.length > 24 || initial.length % 3 != 0 ||
-            out == null || out.length != initial.length) throw new IllegalArgumentException("Invalid quadratic state");
+            out == null || out.length != initial.length) throw new IllegalArgumentException("Invalid cubic state");
         finite(seconds); finite(duration);
-        if (seconds < 0 || duration < .1 || duration > 1) throw new IllegalArgumentException("Invalid quadratic sample");
+        if (seconds < 0 || duration < .1 || duration > 1) throw new IllegalArgumentException("Invalid cubic sample");
         for (int i = 0; i < initial.length; i++) {
             finite(initial[i]);
             if (Math.abs(initial[i]) > (i % 3 == 1 ? 1000000 : 32768))
-                throw new IllegalArgumentException("Invalid quadratic channel");
+                throw new IllegalArgumentException("Invalid cubic channel");
         }
         if (loaded) {
-            try { nativeQuadraticFrame(initial, seconds, duration, carryVelocity, out); return; }
+            try { nativeCubicFrame(initial, seconds, duration, out); return; }
             catch (LinkageError unavailable) { loaded = false; }
         }
-        quadraticFrameJava(initial, seconds, duration, carryVelocity, out);
+        cubicFrameJava(initial, seconds, duration, out);
     }
-    static void quadraticFrameJava(double[] initial, double seconds, double duration,
-                                   boolean carryVelocity, double[] out) {
-        double t = Math.max(0, Math.min(1, seconds / duration)), u = 1 - t;
+    static void cubicFrameJava(double[] initial, double seconds, double duration, double[] out) {
+        double t = unit(seconds / duration), u = 1 - t;
+        double p = t * t * (3 - 2 * t), m = t * u * u;
         for (int i = 0; i < initial.length; i += 3) {
-            double delta = initial[i + 2] - initial[i];
-            double correction = carryVelocity ? initial[i + 1] * duration - 2 * delta : 0;
-            out[i] = t == 1 ? initial[i + 2] : initial[i] + delta * t * (2 - t) + correction * t * u * u;
-            out[i + 1] = t == 1 ? 0 : (2 * delta * u + correction * u * (1 - 3 * t)) / duration;
-            out[i + 2] = initial[i + 2];
+            double from = initial[i], to = initial[i + 2], delta = to - from;
+            double limit = 3 * delta;
+            double tangent = Math.max(Math.min(0, limit), Math.min(Math.max(0, limit), initial[i + 1] * duration));
+            out[i] = t == 1 ? to : Math.max(Math.min(from, to), Math.min(Math.max(from, to), from + delta * p + tangent * m));
+            out[i + 1] = t == 1 ? 0 : u * (6 * delta * t + tangent * (1 - 3 * t)) / duration;
+            out[i + 2] = to;
         }
     }
-    private static native void nativeQuadraticFrame(double[] initial, double seconds, double duration,
-                                                     boolean carryVelocity, double[] out);
+    private static native void nativeCubicFrame(double[] initial, double seconds, double duration, double[] out);
+    static void overlapFrame(double[] brake, double seconds, double duration, double[] frame) {
+        if (loaded) {
+            try { nativeOverlapFrame(brake, seconds, duration, frame); return; }
+            catch (LinkageError unavailable) { loaded = false; }
+        }
+        overlapFrameJava(brake, seconds, duration, frame);
+    }
+    static void overlapFrameJava(double[] brake, double seconds, double duration, double[] frame) {
+        if (brake.length != frame.length || brake.length < 3 || brake.length > 27 || brake.length % 3 != 0 ||
+            !Double.isFinite(seconds) || seconds < 0 || !Double.isFinite(duration) || duration < .016 || duration > .1)
+            throw new IllegalArgumentException("Invalid motion overlap");
+        for (int i = 0; i < frame.length; i++) {
+            double limit = i % 3 == 1 ? 1000000 : 32768;
+            if (!Double.isFinite(brake[i]) || !Double.isFinite(frame[i]) ||
+                Math.abs(brake[i]) > limit || Math.abs(frame[i]) > limit)
+                throw new IllegalArgumentException("Invalid overlap channel");
+        }
+        if (seconds >= duration) return;
+        double t = seconds / duration, u = 1 - t;
+        double weight = t*t*(3-2*t), slope = 6*t*u/duration;
+        double travel = t*(3+t*(t-3)), speed = 3*u*u/duration;
+        for (int i = 0; i < frame.length; i += 3) {
+            double delta = brake[i+2] - brake[i];
+            double from = brake[i] + delta*travel, toward = frame[i] - from;
+            frame[i] = from + weight*toward;
+            frame[i+1] = (1-weight)*delta*speed + weight*frame[i+1] + slope*toward;
+        }
+    }
+    private static native void nativeOverlapFrame(double[] brake, double seconds, double duration, double[] frame);
     /** Triples {value, velocity, target}. Keep value/velocity when changing direction. */
     public static void springStep(double[] state, double seconds, double frequency) {
         if (state == null || state.length < 3 || state.length > 24 || state.length % 3 != 0)

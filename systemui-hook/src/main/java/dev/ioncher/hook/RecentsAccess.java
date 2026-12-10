@@ -21,9 +21,10 @@ final class RecentsAccess {
     private int recentsSource;
     private PendingRecentsCancel pendingCancel;
     private volatile boolean recoveryFailed;
-    private boolean poseReady;
+    private volatile boolean poseReady;
     private final java.util.Map<IBinder, GestureHandoff> handoffs = new java.util.concurrent.ConcurrentHashMap<>();
     boolean poseReady() { return poseReady; }
+    boolean parallelReady() { return poseReady && start != null && start.getReturnType() == IBinder.class; }
     void execute(Runnable action) {
         Executor shell = executor;
         ShellThread owner = shellThread;
@@ -51,7 +52,7 @@ final class RecentsAccess {
                 Method target = util.getMethod("newTarget", change, int.class, info, tx, android.util.ArrayMap.class);
                 hooks.afterSuccess(target, (receiver, args) -> {
                     for (GestureHandoff value : java.util.List.copyOf(handoffs.values())) {
-                        try { value.target(args[0], (android.view.SurfaceControl.Transaction) args[3],
+                        try { value.target(args[0], args[2], (android.view.SurfaceControl.Transaction) args[3],
                             (java.util.Map<?, ?>) args[4]); }
                         catch (Exception error) {
                             recoveryFailed = true;
@@ -149,7 +150,7 @@ final class RecentsAccess {
     }
     void recoveryFailed() { recoveryFailed = true; }
     void start(java.util.function.Supplier<PendingIntent> intent, IBinder listener,
-               java.util.function.BooleanSupplier alive,
+               java.util.function.BooleanSupplier alive, java.util.function.Consumer<IBinder> requested,
                java.util.function.Consumer<Throwable> failed) {
         Executor shell = executor;
         if (!ready() || shell == null) { failed.accept(new IllegalStateException("No Shell recents")); return; }
@@ -165,7 +166,9 @@ final class RecentsAccess {
             transientLaunch.invoke(options);
             sourceInfo.invoke(options, recentsSource, android.os.SystemClock.uptimeMillis());
             if (!alive.getAsBoolean()) return;
-            start.invoke(handler, home, new Intent(), options.toBundle(), null, asInterface.invoke(null, listener));
+            Object token = start.invoke(handler, home, new Intent(), options.toBundle(), null,
+                asInterface.invoke(null, listener));
+            if (token instanceof IBinder transition) requested.accept(transition);
         }, failed);
     }
     static void enqueueStart(Executor shell, java.util.function.BooleanSupplier alive,

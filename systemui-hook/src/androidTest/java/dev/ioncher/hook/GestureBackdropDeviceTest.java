@@ -17,24 +17,27 @@ public class GestureBackdropDeviceTest {
         var window = new WindowTrajectory(SOURCE, ICON, true, null);
         window.step(.19);
         var handoff = new GestureHandoff();
-        handoff.backdropDepth(window.depth());
-        var gesture = new RecentsMotionState(SOURCE, window.snapshot(), handoff.backdropDepth());
+        handoff.backdrop(window.depth(), window.wallpaperInset(), (float) window.snapshot()[11], window.wallpaperVelocity());
+        var gesture = new RecentsMotionState(SOURCE, window.snapshot(), handoff.backdropDepth(), handoff.wallpaperInset());
         handoff.clear();
         gesture.drag(0, 0, 1_000_000_000L);
         assertEquals(.5f, gesture.backdrop(), 0);
+        assertEquals(.2f, gesture.wallpaperInset(), 0);
         long duration = gesture.close(ICON, 0);
         gesture.closeFrame(0);
         assertEquals(.5f, gesture.backdrop(), 0);
         gesture.closeFrame(duration / 2000.0);
         assertEquals(.25f, gesture.backdrop(), 0);
+        assertEquals(.1f, gesture.wallpaperInset(), 0);
         gesture.closeFrame(duration / 1000.0);
         assertEquals(0f, gesture.backdrop(), 0);
         assertTrue(NativeMotion.available());
     }
     @Test public void clearedHandoffCannotRestoreOldBlurInAnotherGesture() {
         var handoff = new GestureHandoff();
-        handoff.backdropDepth(.3f);
+        handoff.backdrop(.3f, .1f, 1f, 2f);
         handoff.clear();
         assertEquals(1f, handoff.backdropDepth(), 0);
+        assertEquals(.28f, handoff.wallpaperInset(), 0);
     }
 }

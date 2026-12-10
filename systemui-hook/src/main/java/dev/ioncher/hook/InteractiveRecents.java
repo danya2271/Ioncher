@@ -18,6 +18,7 @@ import android.view.SurfaceControl;
 import android.view.WindowManager;
 import android.view.ViewConfiguration;
 import dev.ioncher.bridge.IRecentsSession;
+import dev.ioncher.bridge.BackdropMotion;
 import dev.ioncher.bridge.Protocol;
 import dev.ioncher.bridge.RecentsGesture;
 import dev.ioncher.bridge.GestureInput;
@@ -89,6 +90,10 @@ final class InteractiveRecents {
         // Re-catch uses the owned session's pose, not another foreground query.
         if (active != null) return new GestureStart(beginLocal(x, y, time, lifetime), 0);
         ActivityManager.RunningTaskInfo foreground = foregroundTask.get();
+        if (foreground == null || ForegroundTasks.isHome(foreground)) {
+            var opening = client.openingTask();
+            if (opening != null) foreground = opening;
+        }
         if (ForegroundTasks.isHome(foreground)) return new GestureStart(0,
             homeGestureStarter == null ? beginHomeGesture(foreground) : homeGestureStarter.applyAsLong(foreground));
         return new GestureStart(beginLocal(x, y, time, lifetime, foreground, true), 0);
@@ -127,7 +132,13 @@ final class InteractiveRecents {
             }
             Session session = new Session(ids.incrementAndGet());
             try {
-                if (!supplied) foreground = foregroundTask.get();
+                if (!supplied) {
+                    foreground = foregroundTask.get();
+                    if (foreground == null || ForegroundTasks.isHome(foreground)) {
+                        var opening = client.openingTask();
+                        if (opening != null) foreground = opening;
+                    }
+                }
                 if (!isFullscreenApp(foreground)) return 0;
                 session.gestureDownAt = time;
                 session.configureGesture(foreground);
@@ -157,6 +168,12 @@ final class InteractiveRecents {
                 return 0;
             }
         }
+    }
+    record PendingGesture(int taskId, java.util.function.Predicate<GestureHandoff> install) {}
+    PendingGesture pendingGesture(IBinder token) {
+        Session session = active;
+        if (session == null || session.done.get() || token == null || token != session.parallelToken) return null;
+        return new PendingGesture(session.platformOrigin, session::installHandoff);
     }
     void updateLocal(long id, int action, float x, float y, long time) {
         GestureInput.validate(x, y, time, SystemClock.uptimeMillis());
@@ -411,7 +428,7 @@ final class InteractiveRecents {
                 context.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                     .setComponent(new ComponentName(Protocol.LAUNCHER_PACKAGE, "dev.ioncher.launcher.HomeActivity"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), android.app.ActivityOptions.makeBasic().toBundle());
-                client.depth(0f);
+                client.wallpaperInset(0f);
             } catch (RuntimeException error) { Log.w("IoncherHook", "Platform PiP HOME unavailable", error); }
         });
     }
@@ -444,6 +461,7 @@ final class InteractiveRecents {
             if (!success && claim != null) abortLaunch(claim, uptime);
         }
         GestureHandoff handoff = new GestureHandoff();
+        private IBinder parallelToken; // Shell-executor confined.
         volatile boolean wallpaperAdopted;
         volatile ShellRecentsMotion localMotion;
         final java.util.concurrent.ConcurrentHashMap<Long, LaunchJoin> launchJoins = new java.util.concurrent.ConcurrentHashMap<>();
@@ -480,6 +498,7 @@ final class InteractiveRecents {
         Rect mirrorViewport;
         boolean compositorWallpaper;
         ShellHomeIcons homeIcons;
+        Rect homeViewport;
         boolean homeIconEndpoint; // Shell only: final HOME pose submitted, no early reveal.
         final java.util.LinkedHashSet<String> hiddenIconPackages = new java.util.LinkedHashSet<>();
         SurfaceControl blurLayer;
@@ -590,7 +609,7 @@ final class InteractiveRecents {
             client.recentsCatalogue(id, entries.toArray(Bundle[]::new), historyCommands);
         }
         private record VisualFrame(int[] ids, android.graphics.RectF[] bounds, float[] alpha,
-                                   float[] radius, float depth, float backdrop, int destination,
+                                   float[] radius, float depth, float backdrop, float wallpaperInset, int destination,
                                    dev.ioncher.bridge.IFrameCommit committed) {}
         private VisualFrame pendingFrame;
         private boolean frameQueued;
@@ -696,8 +715,9 @@ final class InteractiveRecents {
             if (pendingFrame != null && pendingFrame.committed() != null) return;
             android.graphics.RectF[] copy = new android.graphics.RectF[bounds.length];
             for (int i = 0; i < bounds.length; i++) copy[i] = new android.graphics.RectF(bounds[i]);
+            float peak = destination == Protocol.GESTURE_HOME ? BackdropMotion.CLOSE_INSET : BackdropMotion.OPEN_INSET;
             pendingFrame = new VisualFrame(ids.clone(), copy, alpha.clone(), radius.clone(), depth,
-                Float.NaN, destination, committed);
+                Float.NaN, peak * depth, destination, committed);
             if (frameQueued) return;
             frameQueued = true;
             access.executor.execute(this::drainFrame);
@@ -720,7 +740,8 @@ final class InteractiveRecents {
             boolean homeFlow = destination == Protocol.GESTURE_DRAG || destination == Protocol.GESTURE_HOME ||
                 (destination == Protocol.GESTURE_CANCEL && (joinedLaunch || localMotion.reopening()));
             float backdrop = homeFlow ? localMotion.backdrop() : Float.NaN;
-            renderFrame(new VisualFrame(ids, bounds, alpha, radius, depth, backdrop, destination, committed));
+            float inset = homeFlow ? localMotion.wallpaperInset() : BackdropMotion.OPEN_INSET * depth;
+            renderFrame(new VisualFrame(ids, bounds, alpha, radius, depth, backdrop, inset, destination, committed));
         }
         private void renderFrame(VisualFrame frame) {
             if (done.get()) return;
@@ -731,15 +752,15 @@ final class InteractiveRecents {
                     lastDepth = d; depthSentAt = now; client.recentsDepth(id, d, joinedLaunch);
                 }
                 boolean sharedBackdrop = Float.isFinite(frame.backdrop());
-                float wallpaperDepth = sharedBackdrop ? frame.backdrop() : d;
+                float wallpaperInset = frame.wallpaperInset();
                 if (corners == null) corners = SurfaceControlMethods.transaction(
                     "setCornerRadius", SurfaceControl.class, float.class);
                 try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
                     if (homeSurface != null && homeSurface.wrapper().isValid()) {
-                        // HOME also contains overview; keep its hit/visual geometry identical.
-                        tx.setScale(homeSurface.wrapper(), 1f, 1f)
-                            .setPosition(homeSurface.wrapper(), 0, 0);
-                        if (homeIcons != null) homeIcons.frame(tx, homeSurface.wrapper(), 1f);
+                        // Only the opening-to-gesture blend carries desktop retreat. Overview stays 1:1.
+                        float homeDepth = shellOwnsMotion && localMotion != null ? localMotion.homeDepth() : 0f;
+                        homeFrame(tx, homeDepth);
+                        if (homeIcons != null) homeIcons.frame(tx, homeSurface.wrapper(), 1f - .18f * homeDepth);
                     }
                     for (int i = 0; i < frame.ids().length; i++) {
                         int index = taskIds.indexOf(frame.ids()[i]);
@@ -747,7 +768,8 @@ final class InteractiveRecents {
                         Owned owned = surfaces.get(index);
                         Rect source = taskBounds.get(index);
                         Icon icon = returningIcons.get(frame.ids()[i]);
-                        float appAlpha=(frame.destination()==Protocol.GESTURE_HOME || joinedLaunch) && icon==null ? 1f : frame.alpha()[i];
+                        boolean animateArtwork = sharedBackdrop || frame.destination() == Protocol.GESTURE_HOME || joinedLaunch;
+                        float appAlpha = animateArtwork && icon == null ? 1f : frame.alpha()[i];
                         if (owned.wrapper().isValid()) SurfaceFrames.apply(tx, owned.wrapper(), source,
                             frame.bounds()[i], appAlpha, frame.radius()[i], source.left, source.top, corners);
                         if (owned.parent().isValid()) {
@@ -757,18 +779,18 @@ final class InteractiveRecents {
                         }
                         if (icon != null)
                             icon.artwork().frame(tx, frame.bounds()[i],
-                                frame.destination() == Protocol.GESTURE_HOME || joinedLaunch ? 1f - frame.alpha()[i] : 0f,
+                                animateArtwork ? 1f - frame.alpha()[i] : 0f,
                                 source.left, source.top, icon.size());
                     }
                     compositorWallpaper = false;
                     for (Backdrop backdrop : wallpapers) {
                         if (!backdrop.surface().wrapper().isValid()) continue;
-                        wallpaperFrame(tx, backdrop, wallpaperDepth);
+                        wallpaperFrame(tx, backdrop, wallpaperInset);
                         compositorWallpaper = true;
                     }
                     if (wallpaperMirror != null)
-                        compositorWallpaper = wallpaperMirror.frame(tx, mirrorViewport, wallpaperDepth);
-                    client.depth(compositorWallpaper ? 0f : wallpaperDepth);
+                        compositorWallpaper = wallpaperMirror.frame(tx, mirrorViewport, wallpaperInset);
+                    client.wallpaperInset(compositorWallpaper ? 0f : wallpaperInset);
                     if (blurLayer != null && blurLayer.isValid() && sharedBackdrop) {
                         tx.setLayer(blurLayer, 1);
                         blur.applyOpacity(tx, blurLayer, frame.backdrop());
@@ -918,25 +940,28 @@ final class InteractiveRecents {
             return PendingIntent.getActivity(context, 0x494F, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         }
+        boolean installHandoff(GestureHandoff inherited) {
+            if (done.get()) return false;
+            try {
+                if (inherited.hasMotion()) access.handoff(runner, inherited);
+                handoff = inherited;
+                wallpaperAdopted = inherited.hasMotion();
+                return true;
+            } catch (RuntimeException error) {
+                Log.w("IoncherHook", "Gesture handoff unavailable; retaining Shell recovery", error);
+                return false;
+            }
+        }
         void start() {
             if (platformGesture) return;
             Log.i("IoncherHook", "Requesting interactive Shell recents transition");
-            client.beforeGesture(access.poseReady(), inherited -> {
-                handoff = inherited;
-                wallpaperAdopted = inherited.hasMotion();
-                if (done.get()) {
-                    inherited.restore();
-                    if (wallpaperAdopted) client.depth(0f);
-                    return;
-                }
-                try {
-                    access.handoff(runner, inherited);
-                    access.start(this::homeIntent, runner, () -> !done.get(), error -> {
-                        Log.w("IoncherHook", "Shell recents start failed; stock retained", error);
-                        main.post(() -> finish(false));
-                    });
-                } catch (RuntimeException error) {
-                    Log.w("IoncherHook", "Gesture handoff failed; restoring platform state", error);
+            if (access.parallelReady() && client.canOverlapGesture(platformOrigin)) {
+                client.warmWallpaper();
+                requestRecents(true);
+            } else client.beforeGesture(access.poseReady(), inherited -> {
+                if (installHandoff(inherited)) requestRecents(false);
+                else {
+                    if (inherited.hasMotion()) client.wallpaperInset(0f);
                     inherited.restore();
                     main.post(() -> finish(false));
                 }
@@ -944,13 +969,31 @@ final class InteractiveRecents {
             // Catalogue/thumbnail IPC is optional UI work, not a prerequisite for motion.
             loadCatalogue();
         }
-        void wallpaperFrame(SurfaceControl.Transaction tx, Backdrop wallpaper, float depth) {
-            WallpaperZoom.apply(tx, wallpaper.surface().wrapper(), depth, 0f, 0f,
+        private void requestRecents(boolean parallel) {
+            access.start(this::homeIntent, runner, () -> !done.get(), token -> {
+                if (parallel && !done.get() && !published) parallelToken = token;
+            }, error -> {
+                Log.w("IoncherHook", "Shell recents start failed; stock retained", error);
+                main.post(() -> finish(false));
+            });
+        }
+        private void homeFrame(SurfaceControl.Transaction tx, float depth) {
+            float scale = 1f - .12f * depth;
+            tx.setScale(homeSurface.wrapper(), scale, scale).setPosition(homeSurface.wrapper(),
+                homeViewport.width() * (1f - scale) / 2, homeViewport.height() * (1f - scale) / 2);
+        }
+        void wallpaperFrame(SurfaceControl.Transaction tx, Backdrop wallpaper, float inset) {
+            WallpaperZoom.apply(tx, wallpaper.surface().wrapper(), inset, 0f, 0f,
                 wallpaper.centerX(), wallpaper.centerY());
         }
         void started(Object control, Object[] apps, Object[] wallpaperTargets) {
             try {
+                boolean awaitingWindow = parallelToken != null;
+                parallelToken = null;
                 float initialBackdrop = handoff.backdropDepth();
+                float initialHomeDepth = handoff.hasMotion() ? initialBackdrop : 0f;
+                float initialInset = handoff.wallpaperInset();
+                float backdropSpeed = handoff.backdropSpeed(), insetSpeed = handoff.insetSpeed();
                 controllerType = Class.forName("android.view.IRecentsAnimationController");
                 controller = control;
                 finish = controllerType.getMethod("finish", boolean.class, boolean.class);
@@ -958,6 +1001,12 @@ final class InteractiveRecents {
                 if (done.get() || shellCancelled.get()) {
                     // The queued finish either cancels this pending runner or finishes this
                     // controller. Do not steal its completion claim from a late callback.
+                    return;
+                }
+                // An OEM can put the request on a separate track instead of offering a merge.
+                // There must never be two writers for the same task or HOME surfaces.
+                if (awaitingWindow && client.windowAnimating() && !wallpaperAdopted) {
+                    finish(false);
                     return;
                 }
                 Map<?, ?> leashMap = (Map<?, ?>) privateField(controller, "mLeashMap");
@@ -975,7 +1024,7 @@ final class InteractiveRecents {
                         if (bounds.isEmpty()) continue;
                         float x = display.exactCenterX() - bounds.left;
                         float y = display.exactCenterY() - bounds.top;
-                        Owned backdrop = wrap(original, parent, "Ioncher recents wallpaper", initialBackdrop, x, y);
+                        Owned backdrop = wrap(original, parent, "Ioncher recents wallpaper", initialInset, x, y);
                         wallpapers.add(new Backdrop(backdrop, x, y));
                     }
                 }
@@ -989,6 +1038,17 @@ final class InteractiveRecents {
                     (Integer) field(app, "prefixOrderIndex")));
                 ordered.sort(java.util.Comparator.comparing(Target::closing).reversed()
                     .thenComparing(java.util.Comparator.comparingInt(Target::order).reversed()));
+                // The prior lease is still active. Reuse its committed icon-free buffer only
+                // when it covers every destination that can be visible on the incoming HOME.
+                boolean hiddenInCurrentBuffer = handoff.hasMotion();
+                for (Target target : ordered) {
+                    ActivityManager.RunningTaskInfo task = (ActivityManager.RunningTaskInfo) field(target.value(), "taskInfo");
+                    if (task != null && task.baseActivity != null) {
+                        String app = task.baseActivity.getPackageName();
+                        if (!Protocol.LAUNCHER_PACKAGE.equals(app) && client.iconTarget(app) != null && !handoff.keepsHidden(app))
+                            hiddenInCurrentBuffer = false;
+                    }
+                }
                 for (Target target : ordered) {
                     Object app = target.value();
                     SurfaceControl leash = (SurfaceControl) field(app, "leash");
@@ -1000,6 +1060,12 @@ final class InteractiveRecents {
                         if (original == null || sameSurface(original, leash))
                             throw new IllegalStateException("Unknown HOME leash");
                         homeSurface = wrap(original, leash, "Ioncher recents home");
+                        var carried = handoff.takeLayers(original);
+                        if (carried != null) {
+                            blur = carried.blur(); blurLayer = carried.layer();
+                            if (wallpapers.isEmpty()) wallpaperMirror = carried.mirror();
+                            else if (carried.mirror() != null) carried.mirror().close();
+                        }
                         // Opening HOME targets start transparent in Shell's temporary leash.
                         try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
                             if (blurLayer == null) {
@@ -1017,22 +1083,23 @@ final class InteractiveRecents {
                                 blur = new BackdropBlur(new Rect(0, 0, display.width(), display.height()),
                                     context.getResources().getDisplayMetrics().density);
                                 blur.applyOpacity(tx, blurLayer, initialBackdrop);
-                            }
+                            } else tx.reparent(blurLayer, leash).setLayer(blurLayer, 1).setVisibility(blurLayer, true);
                             Rect bounds = (Rect) field(app, "screenSpaceBounds");
+                            homeViewport = new Rect(0, 0, bounds.width(), bounds.height());
+                            tx.setScale(original, 1f, 1f).setPosition(original, 0, 0).setAlpha(original, 1f);
                             tx.setScale(leash, 1f, 1f).setPosition(leash, bounds.left, bounds.top)
                                 .setAlpha(leash, 1f).setVisibility(leash, true);
-                            tx.setScale(homeSurface.wrapper(), 1f, 1f)
-                                .setPosition(homeSurface.wrapper(), 0, 0);
-                            if (wallpapers.isEmpty() && wallpaperMirror == null) {
-                                wallpaperMirror = client.borrowWallpaperMirror();
+                            homeFrame(tx, initialHomeDepth);
+                            if (wallpapers.isEmpty()) {
+                                if (wallpaperMirror == null) wallpaperMirror = client.borrowWallpaperMirror();
                                 if (wallpaperMirror != null) {
                                     mirrorViewport = new Rect(0, 0, bounds.width(), bounds.height());
-                                    compositorWallpaper = wallpaperMirror.attach(tx, leash, -2, mirrorViewport, initialBackdrop);
+                                    compositorWallpaper = wallpaperMirror.attach(tx, leash, -2, mirrorViewport, initialInset);
                                     if (!compositorWallpaper) { wallpaperMirror.close(); wallpaperMirror = null; }
                                 }
                             }
                             // The previous HOME buffer still contains the destination icons.
-                            tx.setAlpha(homeSurface.wrapper(), 0f).apply();
+                            tx.setAlpha(homeSurface.wrapper(), hiddenInCurrentBuffer ? 1f - .18f * initialHomeDepth : 0f).apply();
                         }
                         continue;
                     }
@@ -1046,20 +1113,8 @@ final class InteractiveRecents {
                     SurfaceControl taskLeash = originalLeash(leashMap, leash);
                     if (taskLeash == null || !taskLeash.isValid()) throw new IllegalStateException("Unknown app leash");
                     double[] inherited = handoff.claim((Integer) field(app, "taskId"), taskLeash);
-                    Owned owned = wrap(taskLeash, leash, "Ioncher recents animation");
+                    Owned owned = wrap(taskLeash, leash, "Ioncher recents animation", inherited, bounds);
                     surfaces.add(owned);
-                    if (inherited != null) {
-                        try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
-                            Method corners = SurfaceControlMethods.transaction(
-                                "setCornerRadius", SurfaceControl.class, float.class);
-                            SurfaceFrames.apply(tx, owned.wrapper(), bounds, GestureHandoff.bounds(inherited),
-                                (float) inherited[8], (float) inherited[12], bounds.left, bounds.top, corners);
-                            tx.setScale(leash, 1f, 1f).setPosition(leash, bounds.left, bounds.top)
-                                .setAlpha(leash, 1f).setCrop(leash, (Rect) null);
-                            corners.invoke(tx, leash, 0f);
-                            tx.apply();
-                        }
-                    }
                     taskBounds.add(new Rect(bounds));
                     Bundle task = new Bundle();
                     task.putInt("taskId", (Integer) field(app, "taskId"));
@@ -1070,14 +1125,18 @@ final class InteractiveRecents {
                         taskComponents.add(info.baseActivity);
                         if (info.topActivity != null) taskComponents.add(info.topActivity);
                     }
-                    Rect icon = client.iconTarget(info.baseActivity.getPackageName());
+                    int taskId = task.getInt("taskId");
+                    Rect icon = handoff.iconBounds(taskId);
+                    if (icon == null) icon = client.iconTarget(info.baseActivity.getPackageName());
                     if (icon != null) {
                         hiddenIconPackages.add(info.baseActivity.getPackageName());
                         task.putParcelable("icon", icon);
-                        iconBounds.put(task.getInt("taskId"), new Rect(icon));
-                        if (iconRequests.add(task.getInt("taskId")))
-                            prepareIcon(info.baseActivity.getPackageName(), leash, task.getInt("taskId"),
-                                Math.min(icon.width(), icon.height()));
+                        iconBounds.put(taskId, new Rect(icon));
+                        float size = Math.min(icon.width(), icon.height());
+                        TransitionIcon artwork = handoff.takeArtwork(taskId, leash, bounds, inherited);
+                        if (artwork != null) returningIcons.put(taskId, new Icon(artwork, size));
+                        if (iconRequests.add(taskId) && artwork == null)
+                            prepareIcon(info.baseActivity.getPackageName(), leash, taskId, size);
                     }
                     task.putParcelable("bounds", new Rect(bounds));
                     if (inherited != null) task.putDoubleArray("motion", inherited);
@@ -1086,14 +1145,16 @@ final class InteractiveRecents {
                     tasks.add(task);
                 }
                 access.clearHandoff(runner);
-                handoff.restoreUnclaimed();
                 if (tasks.isEmpty() || !client.canRecents()) throw new IllegalStateException("No eligible app");
                 homeIcons = new ShellHomeIcons(client, id, true, true, access.executor,
                     () -> main.post(() -> finish(false)));
-                homeIcons.hide(hiddenIconPackages.toArray(String[]::new));
+                homeIcons.hide(hiddenIconPackages.toArray(String[]::new), hiddenInCurrentBuffer);
+                // Enqueue the incoming hide before dropping the outgoing icon leases.
+                handoff.restoreUnclaimed();
                 corners = SurfaceControlMethods.transaction("setCornerRadius", SurfaceControl.class, float.class);
                 shellOwnsMotion = true;
-                localMotion = new ShellRecentsMotion(tasks, initialBackdrop, new ShellRecentsMotion.Output() {
+                localMotion = new ShellRecentsMotion(tasks, initialBackdrop, initialInset, backdropSpeed, insetSpeed,
+                    new ShellRecentsMotion.Output() {
                     @Override public void frame(int[] ids, android.graphics.RectF[] bounds, float[] alpha,
                             float[] radius, float depth, int destination, dev.ioncher.bridge.IFrameCommit commit) {
                         if (commit != null) {
@@ -1127,7 +1188,7 @@ final class InteractiveRecents {
                     return metadata;
                 }).toList();
                 published = true;
-                client.depth(compositorWallpaper ? 0f : initialBackdrop);
+                client.wallpaperInset(compositorWallpaper ? 0f : initialInset);
                 main.removeCallbacks(timeout);
                 main.postDelayed(timeout, 15000);
                 client.recentsStarted(id, tasks.toArray(new Bundle[0]), commands);
@@ -1193,10 +1254,18 @@ final class InteractiveRecents {
             });
         }
         Owned wrap(SurfaceControl original, SurfaceControl parent, String name) throws Exception {
-            return wrap(original, parent, name, 0f, 0f, 0f);
+            return wrap(original, parent, name, null, null);
         }
-        Owned wrap(SurfaceControl original, SurfaceControl parent, String name, float depth, float centerX, float centerY)
+        Owned wrap(SurfaceControl original, SurfaceControl parent, String name, float inset, float centerX, float centerY)
                 throws Exception {
+            return wrap(original, parent, name, null, null, inset, centerX, centerY);
+        }
+        Owned wrap(SurfaceControl original, SurfaceControl parent, String name, double[] pose, Rect bounds)
+                throws Exception {
+            return wrap(original, parent, name, pose, bounds, 0f, 0f, 0f);
+        }
+        private Owned wrap(SurfaceControl original, SurfaceControl parent, String name, double[] pose,
+                           Rect bounds, float inset, float centerX, float centerY) throws Exception {
             Class<?> builder = Class.forName("android.view.SurfaceControl$Builder");
             Object b = builder.getConstructor().newInstance();
             builder.getMethod("setName", String.class).invoke(b, name);
@@ -1205,9 +1274,19 @@ final class InteractiveRecents {
             SurfaceControl wrapper = (SurfaceControl) builder.getMethod("build").invoke(b);
             try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
                 tx.reparent(original, wrapper).setPosition(wrapper, 0, 0).setVisibility(wrapper, true);
-                if (depth > 0f) WallpaperZoom.apply(tx, wrapper, depth, 0f, 0f, centerX, centerY);
+                if (inset > 0f) WallpaperZoom.apply(tx, wrapper, inset, 0f, 0f, centerX, centerY);
+                if (pose != null) {
+                    Method corners = SurfaceControlMethods.transaction("setCornerRadius", SurfaceControl.class, float.class);
+                    SurfaceFrames.apply(tx, wrapper, bounds, GestureHandoff.bounds(pose), (float) pose[8],
+                        (float) pose[12], bounds.left, bounds.top, corners);
+                    tx.setScale(original, 1f, 1f).setCrop(original, (Rect) null).setAlpha(original, 1f);
+                    tx.setScale(parent, 1f, 1f).setPosition(parent, bounds.left, bounds.top)
+                        .setAlpha(parent, 1f).setCrop(parent, (Rect) null);
+                    corners.invoke(tx, original, 0f);
+                    corners.invoke(tx, parent, 0f);
+                }
                 tx.apply();
-            } catch (RuntimeException failure) {
+            } catch (ReflectiveOperationException | RuntimeException failure) {
                 try (SurfaceControl.Transaction reset = new SurfaceControl.Transaction()) {
                     if (original.isValid() && parent.isValid()) reset.reparent(original, parent);
                     SurfaceControlMethods.transaction("remove", SurfaceControl.class)
@@ -1344,6 +1423,7 @@ final class InteractiveRecents {
             iconBounds.clear();
             shellOwnsMotion = false;
             main.removeCallbacks(endpointFallback);
+            parallelToken = null;
             access.clearHandoff(runner);
             handoff.restore();
             if (wallpaperMirror != null) { wallpaperMirror.close(); wallpaperMirror = null; }
@@ -1386,7 +1466,7 @@ final class InteractiveRecents {
             if (published || wallpaperAdopted) {
                 boolean reopened = !shellCancelled.get() && ("shell-reopen-commit".equals(endReason) ||
                     "shell-reopen-fallback".equals(endReason));
-                client.depth(reopened && !compositorWallpaper ? 1f : 0f);
+                client.wallpaperInset(reopened && !compositorWallpaper ? BackdropMotion.OPEN_INSET : 0f);
             }
             main.removeCallbacks(timeout);
             if (lifetime != null && inputDeath != null) lifetime.unlinkToDeath(inputDeath, 0);

@@ -14,20 +14,39 @@ Java_dev_ioncher_bridge_NativeMotion_nativeSettlementMillis(JNIEnv* env, jclass,
     catch (const std::exception& error) { fail(env, error.what()); return 0; }
 }
 extern "C" JNIEXPORT void JNICALL
-Java_dev_ioncher_bridge_NativeMotion_nativeQuadraticFrame(JNIEnv* env, jclass, jdoubleArray initial,
-        jdouble seconds, jdouble duration, jboolean carry_velocity, jdoubleArray output) {
+Java_dev_ioncher_bridge_NativeMotion_nativeCubicFrame(JNIEnv* env, jclass, jdoubleArray initial,
+        jdouble seconds, jdouble duration, jdoubleArray output) {
     if (!initial || !output || env->GetArrayLength(initial) < 3 || env->GetArrayLength(initial) > 24 ||
         env->GetArrayLength(initial) % 3 || env->GetArrayLength(output) != env->GetArrayLength(initial)) {
-        fail(env, "Invalid quadratic state"); return;
+        fail(env, "Invalid cubic state"); return;
     }
     std::array<jdouble, 24> values{}, result{};
     const auto count = env->GetArrayLength(initial);
     env->GetDoubleArrayRegion(initial, 0, count, values.data());
     if (env->ExceptionCheck()) return;
     try {
-        ioncher::quadratic_frame(std::span<const double>(values.data(), count), seconds, duration,
-            carry_velocity, std::span<double>(result.data(), count));
+        ioncher::cubic_frame(std::span<const double>(values.data(), count), seconds, duration,
+            std::span<double>(result.data(), count));
         env->SetDoubleArrayRegion(output, 0, count, result.data());
+    } catch (const std::exception& error) { fail(env, error.what()); }
+}
+extern "C" JNIEXPORT void JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativeOverlapFrame(JNIEnv* env, jclass, jdoubleArray brake,
+        jdouble seconds, jdouble duration, jdoubleArray frame) {
+    if (!brake || !frame || env->GetArrayLength(brake) < 3 || env->GetArrayLength(brake) > 27 ||
+        env->GetArrayLength(brake) % 3 || env->GetArrayLength(frame) != env->GetArrayLength(brake)) {
+        fail(env, "Invalid motion overlap"); return;
+    }
+    std::array<jdouble, 27> anchor{}, sample{};
+    const auto count = env->GetArrayLength(brake);
+    env->GetDoubleArrayRegion(brake, 0, count, anchor.data());
+    if (env->ExceptionCheck()) return;
+    env->GetDoubleArrayRegion(frame, 0, count, sample.data());
+    if (env->ExceptionCheck()) return;
+    try {
+        ioncher::overlap_frame(std::span<const double>(anchor.data(), count), seconds, duration,
+            std::span<double>(sample.data(), count));
+        env->SetDoubleArrayRegion(frame, 0, count, sample.data());
     } catch (const std::exception& error) { fail(env, error.what()); }
 }
 extern "C" JNIEXPORT void JNICALL

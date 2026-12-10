@@ -17,16 +17,53 @@ int main() {
         double duration = ioncher::settlement_millis(remaining, speed);
         check(duration >= 140 && duration <= 260, "Settlement budget exceeded");
     }
-    check(ioncher::quadratic_curve(.5) == .75, "Close is not quadratic ease-out");
-    const std::array<double, 3> closing{1, -1.3, 0};
-    std::array<double, 3> closed{};
-    ioncher::quadratic_frame(closing, 0, .34, true, closed);
-    check(closed[0] == closing[0] && std::abs(closed[1] - closing[1]) < 1e-10,
-          "Quadratic retarget lost initial velocity");
-    ioncher::quadratic_frame(closing, .17, .34, false, closed);
-    check(closed[0] == .25, "Quadratic close midpoint changed");
-    ioncher::quadratic_frame(closing, .34, .34, true, closed);
-    check(closed[0] == 0 && closed[1] == 0, "Fast close missed exact endpoint");
+    constexpr double duration = .26;
+    const std::array<double, 6> cubic{0, 0, 1, 1, -1.3, 0};
+    std::array<double, 6> sampled{};
+    ioncher::cubic_frame(cubic, 0, duration, sampled);
+    check(sampled == cubic, "Cubic sample changed an admissible initial pose or velocity");
+    ioncher::cubic_frame(cubic, duration / 4, duration, sampled);
+    check(sampled[0] == .15625, "Window does not follow cubic ease-in-out");
+    check(std::abs(sampled[1] - 1.125 / duration) < 1e-10, "Non-analytic cubical velocity");
+    ioncher::cubic_frame(cubic, std::numeric_limits<double>::max(), duration, sampled);
+    check(sampled[0] == 1 && sampled[1] == 0 && sampled[3] == 0 && sampled[4] == 0,
+          "Cubic sample missed exact endpoints");
+    for (double hz : {60., 90., 120.}) for (double velocity : {-100000., -1., 0., 1., 100000.}) {
+        const std::array<double, 3> start{1, velocity, 0};
+        std::array<double, 3> close{};
+        ioncher::cubic_frame(start, 0, duration, close);
+        check(std::abs(close[1] - std::clamp(velocity, -3 / duration, 0.0)) < 1e-10,
+              "Closing must keep only safe momentum toward the target");
+        double previous = 1;
+        for (int i = 1; i < hz * duration; ++i) {
+            ioncher::cubic_frame(start, i / hz, duration, close);
+            check(close[0] >= 0 && close[0] <= previous && close[1] <= 1e-12, "Cubic close overshot");
+            previous = close[0];
+        }
+        ioncher::cubic_frame(start, duration, duration, close);
+        check(close[0] == 0 && close[1] == 0, "Cubic close missed endpoint");
+    }
+    const auto old_sample = sampled;
+    auto bad = cubic;
+    bad[5] = std::numeric_limits<double>::quiet_NaN();
+    try { ioncher::cubic_frame(bad, .1, duration, sampled); check(false, "Invalid cubic input accepted"); }
+    catch (const std::invalid_argument&) {}
+    check(sampled == old_sample, "Invalid cubic input partly wrote output");
+    // The close and backdrop trajectories are sampled in parallel for the overlap.
+    constexpr double overlap_time = .064;
+    const std::array<double, 6> brake{600, 720, 600+720*overlap_time/3, .34, 1.2, .34+1.2*overlap_time/3};
+    const std::array<double, 6> follower{560, -1000, 140, .28, -.4, 0};
+    auto blended = follower;
+    ioncher::overlap_frame(brake, 0, overlap_time, blended);
+    check(blended[0] == brake[0] && std::abs(blended[1]-brake[1]) < 1e-10, "Overlap reset outgoing window momentum");
+    check(blended[3] == brake[3] && std::abs(blended[4]-brake[4]) < 1e-10, "Overlap reset outgoing wallpaper momentum");
+    blended = follower;
+    ioncher::overlap_frame(brake, overlap_time - 1e-8, overlap_time, blended);
+    check(std::abs(blended[0]-follower[0]) < 1e-8 && std::abs(blended[1]-follower[1]) < .01,
+          "Overlap did not join incoming position and velocity");
+    blended = follower;
+    ioncher::overlap_frame(brake, overlap_time, overlap_time, blended);
+    check(blended == follower, "Overlap changed the settled incoming frame");
     // Retarget after a partial open: zero-time reversal must preserve pose AND speed.
     for (double hz : {60., 90., 120.}) {
         std::array<double, 3> sample{0, 0, 1}, reference = sample;

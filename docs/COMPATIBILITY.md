@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-10. Version 0.1.29-dev, protocol 17, versionCode 31.
+Updated: 2026-12-11. Version 0.1.30-dev, protocol 17, versionCode 32.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,39 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.29 — 40% centered zoom for static and live wallpaper
+## Current 0.1.30 — cubic window transitions and overlapping HOME return
+
+The Shell and launcher window paths, HOME gesture settlement and live-task reopen
+sample a common cubic Hermite curve in C++, with a validated Java fallback. At rest
+this is `3t² − 2t³`; settlement bounds the first Bézier control rectangle and comes
+to rest at the exact endpoint. Ordinary timing stays 380 ms open and 260 ms close,
+with 140–260 ms for gesture release. A live reversal blends a braking continuation
+into the new trajectory over 64 ms within the settlement budget. It retains the
+rendered pose and bounded velocity when the incoming finger progress is already
+nonzero, including when the user releases before the new targets arrive.
+
+For the compatible single-task fullscreen case, request Shell Recents while the
+opening window is still animating. On an offer to merge the exact pending request,
+validate the same app and HOME layers, then yield the previous transition with its
+current pose. Only one compositor path writes the surfaces; the in-process handoff
+can reuse the blur, wallpaper mirror and exact icon layer. The incoming icon lease
+is queued before dropping the outgoing lease, and the final frame still waits for
+HOME icon reveal or its existing recovery timeout. Unknown targets retain the
+ordinary Shell lifecycle; no change to PiP admission, input decisions or stock HOME.
+
+Opening wallpaper eases from 1× to 1.40×. A fresh HOME return eases from 1.28× to 1×.
+A reversal blends the current zoom and blur separately with their current velocities,
+without resetting either to the fresh HOME value. Android's platform zoom fallback
+scales the two amplitudes proportionally to its available range rather than clipping
+early. Wallpaper engine selection and the 14-number wire snapshot are unchanged.
+
+Tests cover the C++ and JVM trajectories, JNI parity, exact pending-token and
+fullscreen-layer matching, release before targets and exactly-once completion. The
+Android 14 emulator runs fixtures without LSPosed injection. Actual on-device merge
+order, visual smoothness, and Android 15–17/OEM rendering remain unverified. Protocol
+17 is unchanged; update all companion payloads together.
+
+## 0.1.29 — 40% centered zoom for static and live wallpaper
 
 The native backdrop clock is unchanged. The compositor scales the actual wallpaper
 by `1 + 0.40 × depth` about the viewport center; blur opacity and geometry still

@@ -25,10 +25,10 @@ public class ShellWindowMotionTest {
         handler.post(()->{
             try{
                 var motion=new ShellWindowMotion(SOURCE,ICON,true,null,new ShellWindowMotion.Output(){
-                    @Override public void frame(RectF bounds,float alpha,float depth,float radius,IFrameCommit ack){
+                    @Override public void frame(RectF bounds,float alpha,float depth,float radius,float inset,IFrameCommit ack){
                         assertSame(thread.getLooper(),android.os.Looper.myLooper());frames[0]++;
                         last.set(new RectF(bounds));
-                        if(ack!=null){assertEquals(new RectF(SOURCE),bounds);assertEquals(1,alpha,0);assertEquals(1,depth,0);
+                        if(ack!=null){assertEquals(new RectF(SOURCE),bounds);assertEquals(1,alpha,0);assertEquals(1,depth,0);assertEquals(.4f,inset,0);
                             commit.set(ack);published.countDown();}
                     }
                     @Override public void complete(){completions[0]++;ended.countDown();}
@@ -57,7 +57,7 @@ public class ShellWindowMotionTest {
             try{
                 var last=new AtomicReference<RectF>();int[] completions={0};
                 motion=new ShellWindowMotion(SOURCE,ICON,true,null,new ShellWindowMotion.Output(){
-                    @Override public void frame(RectF bounds,float a,float d,float r,IFrameCommit commit){last.set(new RectF(bounds));}
+                    @Override public void frame(RectF bounds,float a,float d,float r,float inset,IFrameCommit commit){last.set(new RectF(bounds));if(commit!=null)assertEquals(0f,inset,0);}
                     @Override public void complete(){completions[0]++;}
                     @Override public void failed(){fail("Retarget failed");}
                 });

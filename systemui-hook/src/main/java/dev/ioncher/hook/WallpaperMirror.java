@@ -88,18 +88,18 @@ final class WallpaperMirror {
         private final long version;
         private boolean closed;
         Lease(SurfaceControl surface, long version) { this.surface = surface; this.version = version; }
-        boolean attach(SurfaceControl.Transaction tx, SurfaceControl parent, int layer, Rect viewport, float depth) {
+        boolean attach(SurfaceControl.Transaction tx, SurfaceControl parent, int layer, Rect viewport, float inset) {
             if (!parent.isValid() || viewport.isEmpty() || !available()) return false;
             try {
                 tx.reparent(surface, parent).setLayer(surface, layer);
-                return frame(tx, viewport, depth);
+                return frame(tx, viewport, inset);
             } catch (RuntimeException ignored) { return false; }
         }
-        boolean frame(SurfaceControl.Transaction tx, Rect viewport, float depth) {
+        boolean frame(SurfaceControl.Transaction tx, Rect viewport, float inset) {
             if (!available()) { hide(tx); return false; }
             try {
-                WallpaperZoom.apply(tx, surface, depth, 0, 0, viewport.exactCenterX(), viewport.exactCenterY());
-                tx.setVisibility(surface, depth > 0f);
+                WallpaperZoom.apply(tx, surface, inset, 0, 0, viewport.exactCenterX(), viewport.exactCenterY());
+                tx.setVisibility(surface, inset > 0f);
                 return true;
             } catch (RuntimeException ignored) { hide(tx); return false; }
         }

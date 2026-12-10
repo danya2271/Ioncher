@@ -5,9 +5,14 @@ public final class CloseMotion {
     private final double[] initial = new double[21], output = new double[21];
     private final long duration;
     private final IconMorph morph;
+    private final MotionOverlap overlap;
     public CloseMotion(double[] pose, double[] target, double referenceExtent, double releaseSpeed) {
+        this(pose, target, referenceExtent, releaseSpeed, false);
+    }
+    public CloseMotion(double[] pose, double[] target, double referenceExtent, double releaseSpeed, boolean continuing) {
         MotionSnapshot.validate(pose);
-        if (target == null || target.length != 7 || target[2]-target[0]<1 || target[3]-target[1]<1 || !Double.isFinite(referenceExtent) || referenceExtent < 1 ||
+        if (target == null || target.length != 7 || target[2]-target[0]<1 || target[3]-target[1]<1 || target[2]-target[0]>32768 ||
+            target[3]-target[1]>32768 || !Double.isFinite(referenceExtent) || referenceExtent < 1 ||
             !Double.isFinite(releaseSpeed) || Math.abs(releaseSpeed) > 8)
             throw new IllegalArgumentException("Invalid close trajectory");
         double remaining = 0, speed = Math.abs(releaseSpeed);
@@ -22,33 +27,28 @@ public final class CloseMotion {
         for (int i = 0; i < 7; i++) {
             if (!Double.isFinite(target[i]) || Math.abs(target[i]) > 32768)
                 throw new IllegalArgumentException("Unbounded close target");
-            double delta = target[i] - pose[i * 2];
-            double limit = 3 * delta / (duration / 1000.0);
-            // Preserve useful incoming momentum. Opposite/excessive velocity must not
-            // send a closing icon away from HOME or beyond its target.
-            double velocity = Math.max(Math.min(0, limit), Math.min(Math.max(0, limit), pose[i * 2 + 1]));
-            initial[i * 3] = pose[i * 2]; initial[i * 3 + 1] = velocity; initial[i * 3 + 2] = target[i];
+            initial[i * 3] = pose[i * 2];
+            initial[i * 3 + 1] = pose[i * 2 + 1];
+            initial[i * 3 + 2] = target[i];
         }
-        for (int axis = 0; axis < 2; axis++) {
-            int first = axis * 3 + 1, last = (axis + 2) * 3 + 1;
-            double minimum = -3 * (pose[(axis + 2) * 2] - pose[axis * 2] - 1) / (duration / 1000.0);
-            double difference = initial[last] - initial[first];
-            if (difference < minimum) {
-                double factor = Math.max(0, minimum / difference);
-                initial[first] *= factor; initial[last] *= factor;
-            }
-        }
+        overlap = continuing ? MotionOverlap.window(initial, false) : null;
+        MotionSnapshot.limitWindowVelocity(initial, duration / 1000.0);
     }
     public long durationMillis() { return duration; }
     public double[] sample(double seconds) {
-        NativeMotion.quadraticFrame(initial, seconds, duration / 1000.0, true, output);
+        NativeMotion.cubicFrame(initial, seconds, duration / 1000.0, output);
+        if (overlap != null) overlap.apply(seconds, output);
+        for (int i = 1; i < output.length; i += 3) output[i] = MotionSnapshot.boundedVelocity(output[i]);
         if(seconds>=duration/1000.0) return output;
-        double size=Math.min(output[6]-output[0],output[9]-output[3]);
+        double size=Math.max(1,Math.min(32768,Math.min(output[6]-output[0],output[9]-output[3])));
         boolean width=output[6]-output[0]<=output[9]-output[3];
         double velocity=width?output[7]-output[1]:output[10]-output[4];
         output[12]=morph.alpha(size);output[18]=morph.radius(size);
-        output[13]=Math.max(-100000,Math.min(100000,(morph.alpha(Math.max(1,size+velocity*.001))-output[12])/.001));
-        output[19]=Math.max(-100000,Math.min(100000,(morph.radius(Math.max(1,size+velocity*.001))-output[18])/.001));
+        output[13]=MotionSnapshot.boundedVelocity((morph.alpha(nextSize(size, velocity))-output[12])/.001);
+        output[19]=MotionSnapshot.boundedVelocity((morph.radius(nextSize(size, velocity))-output[18])/.001);
         return output;
+    }
+    private static double nextSize(double size, double velocity) {
+        return Math.max(1, Math.min(32768, size + velocity * .001));
     }
 }

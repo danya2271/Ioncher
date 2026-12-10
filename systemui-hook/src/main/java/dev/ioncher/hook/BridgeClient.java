@@ -1,6 +1,7 @@
 package dev.ioncher.hook;
 
 import android.animation.ValueAnimator;
+import android.app.ActivityManager;
 import android.app.KeyguardManager;
 import android.content.ComponentName;
 import android.content.Context;
@@ -58,8 +59,8 @@ final class BridgeClient implements ServiceConnection {
     private final WallpaperMirror wallpaperMirror;
     private volatile boolean wallpaperMirrorLifecycleReady;
     WallpaperMirror.Lease borrowWallpaperMirror() { return remote == null ? null : wallpaperMirror.acquire(); }
-    void depth(float value) {
-        if (remote != null) wallpaperDepth.frame(value);
+    void wallpaperInset(float inset) {
+        if (remote != null) wallpaperDepth.frame(inset);
     }
     void windowController(HomeTransitionController controller) { windows = controller; }
     boolean windowAnimating() { HomeTransitionController controller = windows; return controller != null && controller.animating(); }
@@ -259,6 +260,15 @@ final class BridgeClient implements ServiceConnection {
         }
         snapshotWorker.post(action);
     }
+    ActivityManager.RunningTaskInfo openingTask() {
+        HomeTransitionController controller = windows;
+        return controller != null && canAnimate() ? controller.openingTask() : null;
+    }
+    boolean canOverlapGesture(int taskId) {
+        HomeTransitionController controller = windows;
+        return controller != null && controller.canOverlapGesture(taskId);
+    }
+    void warmWallpaper() { wallpaperMirror.warm(); }
     void beforeGesture(boolean preserve, java.util.function.Consumer<GestureHandoff> ready) {
         wallpaperMirror.warm();
         HomeTransitionController controller = windows;

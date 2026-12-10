@@ -65,13 +65,10 @@ public class GestureBackdropTest {
         float[] source = {0,0,1080,1920}, icon = {80,1600,220,1740};
         for (int hz : new int[]{60,90,120}) {
             var window = new dev.ioncher.bridge.WindowTrajectory(source,icon,false,null);
-            var blur = new GestureBackdrop();
-            assertEquals(1, blur.window(false,1,1080,140),0);
             float previous = 1;
             for (int i=1;i<=Math.ceil(.260*hz);i++) {
                 window.step(1.0/hz);
-                float size = (float)Math.min(window.value(2)-window.value(0),window.value(3)-window.value(1));
-                float opacity = dev.ioncher.bridge.NativeMotion.reveal(blur.window(false,window.depth(),size,140),0,1);
+                float opacity = window.depth();
                 assertTrue(opacity >= 0 && opacity <= previous);
                 assertTrue("Applied window blur dropped in too few frames", previous-opacity < .14*60/hz);
                 previous = opacity;
@@ -80,17 +77,11 @@ public class GestureBackdropTest {
             for (float speed : new float[]{0,3,8}) {
                 var gesture = new RecentsMotionState(source,null);
                 gesture.drag(.4f,0,1_000_000_000L);
-                var backdrop = new GestureBackdrop();
-                float size = (float)(gesture.pose[4]-gesture.pose[0]);
-                assertEquals(1,backdrop.frame(Protocol.GESTURE_DRAG,.4f,size,140),0);
-                assertEquals(1,backdrop.frame(Protocol.GESTURE_HOME,.4f,size,140),0);
                 long duration = gesture.close(icon,speed);
                 previous = 1;
                 for (int i=1;i<=Math.ceil(duration/1000.0*hz);i++) {
                     gesture.closeFrame(i/(double)hz);
-                    size=(float)Math.min(gesture.pose[4]-gesture.pose[0],gesture.pose[6]-gesture.pose[2]);
-                    float opacity=dev.ioncher.bridge.NativeMotion.reveal(
-                        backdrop.frame(Protocol.GESTURE_HOME,(float)gesture.pose[10],size,140),0,1);
+                    float opacity = gesture.backdrop();
                     assertTrue(opacity>=0 && opacity<=previous);
                     assertTrue("Applied gesture blur dropped in too few frames",previous-opacity < .25*60/hz);
                     previous=opacity;

@@ -26,6 +26,57 @@ public class ShellRecentsMotionTest {
         task.putParcelable("icon",new Rect(80,1600,220,1740));
         return task;
     }
+    @Test public void releaseBeforeTargetsAdoptsTheOpeningPoseAndBrakesBeforeReturningHome() throws Exception {
+        HandlerThread thread = new HandlerThread("ShellEarlyHomeTest"); thread.start();
+        Handler shell = new Handler(thread.getLooper());
+        var finished = new CountDownLatch(1); var failure = new AtomicReference<Throwable>();
+        shell.post(() -> {
+            ShellRecentsMotion motion = null;
+            try {
+                var opening = new dev.ioncher.bridge.WindowTrajectory(new float[]{0,0,1080,1920},
+                    new float[]{80,1600,220,1740}, true, null);
+                opening.advanceTo(.29); // Inset is already greater than the fresh close's 0.28.
+                var inherited = opening.snapshot();
+                RectF presented = GestureHandoff.bounds(inherited);
+                Bundle target = task(); target.putDoubleArray("motion", inherited);
+                var last = new AtomicReference<RectF>(); var commit = new AtomicReference<IFrameCommit>();
+                var completions = new AtomicInteger();
+                motion = new ShellRecentsMotion(List.of(target), opening.depth(), opening.wallpaperInset(),
+                    (float) inherited[11], opening.wallpaperVelocity(), new ShellRecentsMotion.Output() {
+                        @Override public void frame(int[] ids, RectF[] b, float[] a, float[] r, float d,
+                                                    int destination, IFrameCommit ack) {
+                            assertEquals(Protocol.GESTURE_HOME, destination);
+                            last.set(new RectF(b[0])); commit.set(ack);
+                        }
+                        @Override public void takeover(Bundle[] p, float v, int d, float s, float h) { fail("Unexpected takeover"); }
+                        @Override public void complete(boolean home) { assertTrue(home); completions.incrementAndGet(); }
+                        @Override public void failed() { fail("Early HOME motion failed"); }
+                    });
+                long now = System.nanoTime();
+                motion.update(.44f, Protocol.GESTURE_HOME, 4, 0); motion.doFrame(now);
+                assertEquals(presented, last.get());
+                assertEquals(opening.wallpaperInset(), motion.wallpaperInset(), 0);
+                assertEquals(opening.depth(), motion.backdrop(), 0);
+                assertNull(commit.get());
+                motion.doFrame(now + 4_000_000L);
+                assertTrue("Opening speed was cut abruptly", last.get().width() > presented.width());
+                assertTrue(motion.wallpaperInset() > opening.wallpaperInset());
+                motion.doFrame(now + 64_000_000L);
+                assertTrue(last.get().width() < presented.width());
+                assertTrue(motion.wallpaperInset() < opening.wallpaperInset());
+                motion.doFrame(now + 260_000_000L);
+                assertEquals(new RectF(80, 1600, 220, 1740), last.get());
+                assertEquals(0f, motion.wallpaperInset(), 0);
+                assertEquals(0f, motion.backdrop(), 0);
+                assertNotNull(commit.get()); assertEquals(0, completions.get());
+                commit.get().committed(42); commit.get().committed(42);
+                assertEquals(1, completions.get());
+            } catch (Throwable error) { failure.set(error); }
+            finally { if (motion != null) motion.close(); finished.countDown(); }
+        });
+        try { assertTrue(finished.await(2, TimeUnit.SECONDS)); if (failure.get() != null) throw new AssertionError(failure.get()); }
+        finally { thread.quitSafely(); thread.join(1000); }
+    }
     @Test public void firstInputAndReleasePublishInlineWhileMovesCoalesceToVsync() throws Exception {
         HandlerThread thread = new HandlerThread("ShellInputLatencyTest"); thread.start();
         Handler shell = new Handler(thread.getLooper());

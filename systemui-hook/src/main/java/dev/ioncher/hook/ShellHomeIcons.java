@@ -36,17 +36,21 @@ final class ShellHomeIcons implements AutoCloseable {
         this.client = client; this.id = id; this.recents = recents; this.maskUntilReady = maskUntilReady;
         this.shell = shell; this.unavailable = unavailable;
     }
-    void hide(String[] packages) {
+    boolean keepsHidden(String target) {
+        return ready && !closed && !releasing && java.util.Arrays.asList(packages).contains(target);
+    }
+    void hide(String[] packages) { hide(packages, false); }
+    void hide(String[] packages, boolean hiddenInCurrentBuffer) {
         if (closed || releasing) return;
         this.packages = packages.clone();
         owner.removeCallbacks(renew);
         owner.postDelayed(renew, recents ? 5000 : 500);
         int token = ++generation;
-        ready = false;
+        ready = hiddenInCurrentBuffer;
         apply();
         owner.removeCallbacks(unavailable);
         // HOME may already be stopped during OPEN. Never gate opening on its renderer.
-        if (maskUntilReady) owner.postDelayed(unavailable, 700);
+        if (maskUntilReady && !ready) owner.postDelayed(unavailable, 700);
         client.homeIconState(id, recents, packages, new IHomeIconsReady.Stub() {
             @Override public void ready(long session) {
                 client.authenticateLauncher();

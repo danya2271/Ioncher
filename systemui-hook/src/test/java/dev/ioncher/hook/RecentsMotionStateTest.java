@@ -21,12 +21,13 @@ public class RecentsMotionStateTest {
             assertEquals(0,state.pose[8],0);assertEquals(0,state.pose[10],0);
         }
     }
-    @Test public void homeSettlementUsesTheLaunchEndpointAndKeepsZoomAndBlurInStep() {
+    @Test public void homeSettlementUses128PercentAndKeepsZoomAndBlurInStep() {
         float[] source = {0, 0, 1080, 2400}, icon = {80, 1900, 220, 2040};
         for (int hz : new int[]{60, 90, 120}) for (float speed : new float[]{0, 3, 8}) {
             var gesture = new RecentsMotionState(source, null);
             gesture.drag(.4f, 0, 1_000_000_000L);
             assertEquals(1f, gesture.backdrop(), 0);
+            assertEquals(1.28f, WallpaperZoom.scale(gesture.wallpaperInset()), 0);
             float previous = 1;
             long duration = gesture.close(icon, speed);
             for (int i = 0; i <= Math.ceil(duration / 1000.0 * hz); i++) {
@@ -34,8 +35,7 @@ public class RecentsMotionStateTest {
                 float depth = gesture.backdrop();
                 assertTrue(depth >= 0 && depth <= previous);
                 assertTrue(previous - depth < .19 * 60 / hz);
-                assertEquals(1f + .4f * depth, WallpaperZoom.scale(depth), 0);
-                assertEquals(1f - depth, WallpaperZoom.zoomOut(depth, .10f), 0);
+                assertEquals(.28f * depth, gesture.wallpaperInset(), .000001f);
                 previous = depth;
             }
             assertEquals(0f, previous, 0);
@@ -43,19 +43,23 @@ public class RecentsMotionStateTest {
     }
     @Test public void caughtAndJoinedMotionsReuseThePresentedBackdrop() {
         float[] source = {0, 0, 1080, 2400}, icon = {80, 1900, 220, 2040};
-        var gesture = new RecentsMotionState(source, null, .4f);
+        var gesture = new RecentsMotionState(source, null, .4f, .18f);
         gesture.drag(0, 0, 1_000_000_000L);
         long duration = gesture.close(icon, 0);
         gesture.closeFrame(duration / 2000.0);
         assertEquals(.2f, gesture.backdrop(), 0);
         gesture.rebase(); gesture.drag(0, 0, 1_300_000_000L);
         assertEquals(.2f, gesture.backdrop(), 0);
-        gesture.reopen(.3f); gesture.reopenFrame(0);
+        assertEquals(.09f, gesture.wallpaperInset(), .000001f);
+        gesture.reopen(.3f, .17f); gesture.reopenFrame(0);
         assertEquals(.3f, gesture.backdrop(), 0);
+        assertEquals(.17f, gesture.wallpaperInset(), 0);
         gesture.reopenFrame(.19);
         assertEquals(.65f, gesture.backdrop(), .000001f);
+        assertEquals(.285f, gesture.wallpaperInset(), .000001f);
         gesture.reopenFrame(.38);
         assertEquals(1f, gesture.backdrop(), 0);
+        assertEquals(.4f, gesture.wallpaperInset(), 0);
     }
     @Test public void interruptedLaunchPreservesFirstPoseWithoutUIKitOrBinder() {
         double[] inherited={250,-200,400,-300,830,200,1430,300,1,0,.53,.4,24,-10};

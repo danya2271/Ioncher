@@ -9,6 +9,7 @@ import android.view.Display;
 import android.view.View;
 import android.view.WindowManager;
 import java.lang.reflect.Method;
+import dev.ioncher.bridge.BackdropMotion;
 
 /** Best-effort zoom on this process's WindowSession, coalesced off the Shell thread. */
 final class WallpaperDepth {
@@ -46,9 +47,9 @@ final class WallpaperDepth {
         pending = value ? 1f : 0f;
         schedule();
     }
-    synchronized void frame(float depth) {
-        if (!enabled || !Float.isFinite(depth)) return;
-        pending = WallpaperZoom.zoomOut(Math.max(0f, Math.min(1f, depth)), platformInset);
+    synchronized void frame(float inset) {
+        if (!enabled || !Float.isFinite(inset)) return;
+        pending = WallpaperZoom.zoomOut(Math.max(0f, Math.min(BackdropMotion.OPEN_INSET, inset)), platformInset);
         schedule();
     }
     private synchronized void schedule() {

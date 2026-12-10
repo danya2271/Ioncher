@@ -26,7 +26,7 @@ static void smooth_close() {
         double previous = 1, time = 0;
         while (time < duration) {
             time = std::min(duration, time+1/hz);
-            ioncher::quadratic_frame(initial,time,duration,true,pose);
+            ioncher::cubic_frame(initial,time,duration,pose);
             ioncher::backdrop_frame(state,1,0,pose[0],icon,true,false,true);
             const double opacity = ioncher::reveal_curve(state[0],0,1);
             check(opacity>=0 && opacity<=previous, "Applied blur fade is not monotonic");
@@ -36,7 +36,7 @@ static void smooth_close() {
         check(previous==0, "Closing endpoint retained blur");
         state = {0, 0, 0, -1, 1};
         ioncher::backdrop_frame(state,1,1,start,icon,true,false,true);
-        ioncher::quadratic_frame(initial,duration/2,duration,true,pose);
+        ioncher::cubic_frame(initial,duration/2,duration,pose);
         ioncher::backdrop_frame(state,1,0,pose[0],icon,true,false,true);
         const double midpoint = ioncher::reveal_curve(state[0],0,1);
         check(midpoint>.25 && midpoint<.81, "Blur did not fade through the middle of closing");

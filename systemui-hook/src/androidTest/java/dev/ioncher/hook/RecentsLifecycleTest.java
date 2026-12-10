@@ -116,6 +116,24 @@ public class RecentsLifecycleTest {
         method.setAccessible(true);
         return method.invoke(owner, args);
     }
+    @Test public void parallelGestureMayYieldOnlyToItsOwnPendingShellTransition() {
+        main(() -> {
+            var fixture = new Fixture();
+            var token = new android.os.Binder();
+            set(fixture.session, "parallelToken", token);
+            set(fixture.session, "platformOrigin", 73);
+            assertNull(fixture.interactive.pendingGesture(null));
+            assertNull(fixture.interactive.pendingGesture(new android.os.Binder()));
+            var request = fixture.interactive.pendingGesture(token);
+            assertNotNull(request);
+            assertEquals(73, request.taskId());
+            assertTrue(request.install().test(new GestureHandoff()));
+            fixture.requestFinish();
+            assertNull(fixture.interactive.pendingGesture(token));
+            assertFalse(request.install().test(new GestureHandoff()));
+            fixture.drain();
+        });
+    }
     @Test public void lateStartBeforeFinishQueueDoesNotStealCompletion() {
         Fixture[] fixture = new Fixture[1];
         main(() -> {

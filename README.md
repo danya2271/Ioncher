@@ -1,24 +1,27 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.29-dev, protocol 17, versionCode 31**.
+adapter. Current development build: **0.1.30-dev, protocol 17, versionCode 32**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
-App opening zooms the wallpaper to **1.40×** while fading in blur over the full
-380ms transition. Returns use the same curve in reverse over 260ms or the
-existing gesture settlement. Static and live wallpaper use the same compositor
-path: a Shell wallpaper layer or a prepared live mirror, not a screenshot.
-If neither layer is available, the animation uses the device's smaller zoom
-range. Protocol 17 is unchanged; update companion payloads together.
+App windows use a cubic trajectory on opening and return. Wallpaper zoom and blur
+follow the same full-duration easing: opening reaches **1.40×**, and a fresh HOME
+return starts at **1.28×** and eases back to **1×**. An immediate HOME swipe can
+prepare the return while the app is still opening. The window, wallpaper and blur
+brake from the latest rendered frame and blend into the return instead of resetting
+to the fresh close values. Static and live wallpaper use a Shell layer or a cached
+compositor mirror; without either, the platform limits the zoom range. Protocol 17 is unchanged;
+update companion payloads together.
 See `docs/COMPATIBILITY.md` and `docs/VERIFICATION.md` for test scope.
 
 ## Components
 
 * `launcher`: workspace, dock, folders, app library/search, Android icons, widget host
   and overview UI. Framework-private reflection stays outside this app.
-* `native`: host-testable gesture decisions, geometry, analytic springs, quadratic
-  closure, icon morph, backdrop envelope and legacy input ownership policy. Android handles never enter the math core.
+* `native`: host-testable gesture decisions, geometry, cubic window trajectories,
+  analytic springs, icon morph, backdrop envelope and legacy input ownership policy.
+  Android handles never enter the math core.
 * `bridge-api`: authenticated, bounded AIDL sessions and exactly-once transition leases.
 * `systemui-hook`: legacy Xposed API 82 and modern libxposed API 101 variants,
   WMShell adapters, input channels, watchdogs and surface transactions.
@@ -51,7 +54,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.29-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.30-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror
@@ -77,26 +80,26 @@ LSPosed or an injection runtime, and does not configure their scopes.
 `systemui-hook-modern.apk` requires libxposed API 101+. Install one hook variant.
 Zygisk release numbers are a different version namespace.
 
-Protocol 12 rejects older companion APKs. Update launcher, hook and module together,
+Protocol 17 rejects incompatible companion protocol versions. Update launcher, hook and module together,
 then reboot to reload injected code and system payloads. To recover, disable the
 Ioncher module and/or LSPosed hook, reboot and select the previous HOME. Installed
 launcher/hook updates remain until explicitly uninstalled.
 
 ## Motion and overview
 
-Opening uses independent analytic spring states per task. Same-task reversals carry
-position, velocity, alpha, corners and depth from the preceding motion. Compatible
-Shell merges share a bounded group and retain completion/watchdog recovery; unrelated
-tasks may move concurrently. Only the latest transition controls the shared backdrop.
-Opening uses a 5.2 Hz critically damped spring with a 380 ms endpoint bound with early app-content reveal. HOME
-retreats by up to 12%; wallpaper wrappers enlarge by up to 8.5%. Blur regions keep a
-fixed, capped radius and smoothly vary opacity, with a radius fallback where the
-region API is absent. Physical performance still needs measurement.
+Opening and closing use independent cubic Hermite trajectories per task (380 ms
+open, 260 ms normal close). A resting window uses cubic ease-in-out. For a live
+reversal, a 64 ms blend brakes the old motion and joins the new trajectory without
+extending settlement. Compatible Shell transitions transfer the last pose and the
+shared backdrop to one writer at a time, retaining completion/watchdog recovery.
+HOME retreats by up to 12%. Blur regions keep a fixed, capped radius and smoothly
+vary opacity, with a radius fallback where the region API is absent. Physical frame
+pacing still needs measurement.
 HOME gesture motion now runs on Shell's Choreographer in SystemUI, using the C++ math
 backend. Input no longer makes a SystemUI -> launcher -> SystemUI round trip before the
 window can follow the finger. Launcher UI prepares in parallel and cannot submit competing
 frames. Recents/CANCEL receive an explicit numeric-pose handoff to the launcher animator.
-Closing uses a velocity-corrected finite curve over **140–260 ms**, selected from remaining
+Gesture closing uses the same velocity-corrected cubic over **140–260 ms**, selected from remaining
 travel and speed; a normal window close is capped at 260 ms. Opposing/excessive momentum
 is limited so a returning icon cannot fly away from its target. A second eligible swipe
 can catch a HOME return before its endpoint. Completion still waits for a compositor

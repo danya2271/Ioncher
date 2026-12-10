@@ -1,4 +1,26 @@
-# Verification — 2026-12-10
+# Verification — 2026-12-11
+
+## 0.1.30-dev / protocol 17 / versionCode 32
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/cubic-window/final-overlap-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **34**, bridge **47**,
+  hook **32 legacy + 32 modern**.
+* Android 14 / API 34 x86_64 instrumentation: launcher **63/63**, hook **107/107**,
+  provider **2/2** (**172 total**).
+* Tests verify cubic window geometry, bounded incoming momentum, and continuity of
+  position and velocity when joining different curves. The Shell-clock test releases
+  HOME before the incoming targets are rendered, checks the inherited pose and scale,
+  then observes braking, exact return, and a single completion after acknowledgement.
+* Android fixtures reject an unrelated pending transition, a different task or HOME
+  layer, rotation, PiP and keyguard. Overview takeover and icon-lifetime regressions
+  pass. Tests do not inject LSPosed or establish device frame pacing.
+* Installer checks **11/11**, both hook flavors, Android lint, matching APK signers,
+  zip alignment, KernelSU payload and checksums passed. The packaging verifier checks
+  both cubic and overlap JNI symbols on ARM64 and x86_64.
+* ZIP: `dist/Ioncher-0.1.30-dev-kernelsu.zip` (**5,027,153 bytes**), SHA-256
+  `8e3a8a18f46f2e5e50b11816414cb4c2b1fe688c8df783f2aff10382ccfdf6f6`.
 
 ## 0.1.29-dev / protocol 17 / versionCode 31
 

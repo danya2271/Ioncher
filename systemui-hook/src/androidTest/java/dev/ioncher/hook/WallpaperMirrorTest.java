@@ -43,14 +43,14 @@ public class WallpaperMirrorTest {
                 assertNotNull(lease);
                 assertNull(cache.acquire());
                 assertTrue(lease.attach(tx, parent, -1, VIEWPORT, 0f));
-                for (int i = 0; i <= 30; i++) assertTrue(lease.frame(tx, VIEWPORT, i / 30f));
+                for (int i = 0; i <= 30; i++) assertTrue(lease.frame(tx, VIEWPORT, .4f * i / 30f));
                 tx.apply();
             }
             try (var lease = cache.acquire(); var tx = new SurfaceControl.Transaction()) {
                 assertNotNull(lease);
                 assertEquals(1, creates.get());
                 cache.invalidate();
-                assertFalse(lease.frame(tx, VIEWPORT, .5f));
+                assertFalse(lease.frame(tx, VIEWPORT, .2f));
                 tx.apply();
                 assertNull(cache.acquire());
             }
