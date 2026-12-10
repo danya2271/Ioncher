@@ -26,7 +26,7 @@ static void smooth_close() {
         double previous = 1, time = 0;
         while (time < duration) {
             time = std::min(duration, time+1/hz);
-            ioncher::cubic_frame(initial,time,duration,pose);
+            ioncher::quadratic_frame(initial,time,duration,true,pose);
             ioncher::backdrop_frame(state,1,0,pose[0],icon,true,false,true);
             const double opacity = ioncher::reveal_curve(state[0],0,1);
             check(opacity>=0 && opacity<=previous, "Applied blur fade is not monotonic");
@@ -36,7 +36,7 @@ static void smooth_close() {
         check(previous==0, "Closing endpoint retained blur");
         state = {0, 0, 0, -1, 1};
         ioncher::backdrop_frame(state,1,1,start,icon,true,false,true);
-        ioncher::cubic_frame(initial,duration/2,duration,pose);
+        ioncher::quadratic_frame(initial,duration/2,duration,true,pose);
         ioncher::backdrop_frame(state,1,0,pose[0],icon,true,false,true);
         const double midpoint = ioncher::reveal_curve(state[0],0,1);
         check(midpoint>.25 && midpoint<.81, "Blur did not fade through the middle of closing");
@@ -52,25 +52,27 @@ static void smooth_close() {
     }
 }
 // Window and gesture backdrop clocks sample the same native curve once per frame.
-static void symmetric_backdrop() {
+static void ease_out_backdrop() {
     for (int hz : {60, 90, 120}) for (double duration : {.14, .26, .38}) {
         double previous = 0;
         for (int i = 0; i <= std::ceil(duration * hz); ++i) {
             const double t = std::min(1., i / (duration * hz));
-            const double opening = ioncher::reveal_curve(t, 0, 1);
-            const double closing = ioncher::reveal_curve(1-t, 0, 1);
-            check(std::abs(opening + closing - 1) < 1e-12, "Backdrop curve is not reversible");
-            check(opening >= previous && opening - previous < .19 * 60 / hz, "Backdrop jumped");
+            const double opening = ioncher::quadratic_curve(t);
+            const double closing = 1 - opening;
+            check(std::abs(opening + closing - 1) < 1e-12, "Zoom/blur amplitudes lost the same normalized clock");
+            check(opening >= previous && opening - previous <= 2 / (duration * hz), "Backdrop jumped");
             if (t < 1) check(opening < 1 && closing > 0, "Backdrop reached its endpoint early");
             previous = opening;
         }
         check(previous == 1, "Opening missed its endpoint");
     }
-    check(ioncher::reveal_curve(.5, 0, 1) == .5, "Backdrop midpoint changed");
+    check(ioncher::quadratic_curve(.5) == .75, "Backdrop is not front-loaded");
+    check(ioncher::quadratic_curve(.99) > .999 && ioncher::quadratic_curve(.99) < 1,
+          "Backdrop must brake without plateauing before completion");
 }
 int main() {
     smooth_close();
-    symmetric_backdrop();
+    ease_out_backdrop();
     for (double icon : {1., 48., 140., 200.}) {
         const ioncher::IconMorphSpec closing{1080, icon, 1080, false, 1, 0};
         double previous_alpha = 1;

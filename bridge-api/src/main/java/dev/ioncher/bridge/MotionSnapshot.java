@@ -18,17 +18,16 @@ public final class MotionSnapshot {
 
     static double boundedVelocity(double value) { return Math.max(-100000, Math.min(100000, value)); }
 
-    /** The first Bezier control is start + v*T/3. Keep it a valid rectangle as well. */
-    static void limitWindowVelocity(double[] triples, double duration) {
-        for (int axis = 0; axis < 4; axis++) {
-            int i = axis * 3;
-            double limit = 3 * (triples[i + 2] - triples[i]) / duration;
+    /** The velocity control rectangle (start + v*controlTime) must remain valid. */
+    static void limitWindowVelocity(double[] triples, double controlTime) {
+        for (int i = 0; i < triples.length; i += 3) {
+            double limit = (triples[i + 2] - triples[i]) / controlTime;
             triples[i + 1] = Math.max(Math.min(0, limit), Math.min(Math.max(0, limit), triples[i + 1]));
         }
         for (int i = 0; i <= 3; i += 3) {
             int j = i + 6;
             double startSize = triples[j] - triples[i];
-            double controlInset = (triples[j + 1] - triples[i + 1]) * duration / 3;
+            double controlInset = (triples[j + 1] - triples[i + 1]) * controlTime;
             if (startSize + controlInset < 1 || startSize + controlInset > 32768) {
                 double bound = controlInset < 0 ? 1 : 32768;
                 double scale = Math.max(0, (bound - startSize) / controlInset);

@@ -39,9 +39,11 @@ import dev.ioncher.launcher.bridge.BridgeState
 import dev.ioncher.launcher.model.AppEntry
 import dev.ioncher.launcher.model.AppRepository
 import dev.ioncher.launcher.model.WorkspaceStore
+import dev.ioncher.launcher.motion.AnimationPreferences
 import dev.ioncher.launcher.motion.NativeSpring
 import dev.ioncher.launcher.motion.HomeIconVisibility
 import dev.ioncher.launcher.motion.HomeSurfaceAnimator
+import dev.ioncher.bridge.AnimationSettings
 import dev.ioncher.bridge.Protocol
 import dev.ioncher.launcher.ui.DrawerGestureLayout
 import dev.ioncher.launcher.ui.AppIconView
@@ -124,6 +126,7 @@ class HomeActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AnimationPreferences.initialize(this)
         window.setDecorFitsSystemWindows(false)
         repository = AppRepository(this)
         store = WorkspaceStore(this)
@@ -873,6 +876,59 @@ class HomeActivity : Activity() {
             }
         }.show()
     }
+    private fun animationSettings(): AlertDialog {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(12), dp(24), 0)
+        }
+        val names = listOf("Зум обоев при открытии", "Зум обоев при закрытии", "Размытие фона", "Скорость анимаций")
+        val sliders = mutableListOf<SeekBar>()
+        val current = AnimationPreferences.current
+        val values = listOf(current.openingZoom(), current.closingZoom(), current.blur(), current.speed())
+        names.forEachIndexed { index, name ->
+            val title = TextView(this).apply { textSize = 14f }
+            fun describe(value: Int) = "$name: ${if (index < 2) "+" else ""}$value%"
+            content.addView(title)
+            val slider = SeekBar(this).apply {
+                min = if (index == 3) AnimationSettings.MIN_SPEED else 0
+                max = when (index) {
+                    3 -> AnimationSettings.MAX_SPEED
+                    2 -> AnimationSettings.MAX_BLUR
+                    else -> AnimationSettings.MAX_ZOOM
+                }
+                progress = values[index]
+                contentDescription = name
+                title.text = describe(progress)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                        title.text = describe(value)
+                        if (fromUser) AnimationPreferences.update(AnimationSettings(sliders[0].progress,
+                            sliders[1].progress, sliders[2].progress, sliders[3].progress))
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                    override fun onStopTrackingTouch(bar: SeekBar) = Unit
+                })
+            }
+            sliders += slider
+            content.addView(slider)
+        }
+        content.addView(TextView(this).apply {
+            textSize = 12f
+            text = if (BridgeState.systemUi != null) "Применяется к следующему переходу сразу, без перезапуска."
+                else "Сохраняется сразу. Для системных анимаций нужен подключённый мост SystemUI."
+        })
+        val scroll = ScrollView(this).apply { addView(content) }
+        val dialog = AlertDialog.Builder(this).setTitle("Анимации приложений").setView(scroll)
+            .setPositiveButton("Готово", null).setNeutralButton("Сбросить", null).show()
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            val defaults = AnimationSettings.DEFAULT
+            listOf(defaults.openingZoom(), defaults.closingZoom(), defaults.blur(), defaults.speed())
+                .forEachIndexed { i, value -> sliders[i].progress = value }
+            AnimationPreferences.update(defaults)
+        }
+        return dialog
+    }
+
     private fun settings() {
         val sheet = Dialog(this)
         val panel = LinearLayout(this).apply {
@@ -961,6 +1017,9 @@ class HomeActivity : Activity() {
             store.hidden.clear(); saveWorkspace()
         }
         val system = group("СИСТЕМА И АНИМАЦИИ")
+        row(system, "Анимации приложений", "Зум обоев, размытие и скорость", "spark", BLUE) {
+            animationSettings()
+        }
         row(system, "Недавние приложения", "История задач собственного Quickstep", "grid", BLUE) {
             val bridge = BridgeState.systemUi
             val active = android.os.SystemClock.uptimeMillis() - BridgeState.standaloneLastSeenUptime in 0..1500

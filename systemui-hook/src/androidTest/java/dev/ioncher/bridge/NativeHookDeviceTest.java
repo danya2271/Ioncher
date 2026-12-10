@@ -19,16 +19,16 @@ public class NativeHookDeviceTest {
         assertEquals(Protocol.GESTURE_RECENTS, NativeMotion.gestureEnd(actual, 500, 1800, 1450, false));
         assertTrue("Missing native gesture symbol", NativeMotion.available());
     }
-    @Test public void hookApkContainsWorkingNativeCubicWindowBackend() {
+    @Test public void hookApkContainsWorkingNativeCloseWindowBackend() {
         assertTrue("Hook JNI library unavailable", NativeMotion.available());
         double[] lanes = {1800, -7500, 140, 1080, 100, 140, .28f, 0, 0};
         double[] actual = new double[9], expected = new double[9];
         for (int i = 0; i <= 120; i++) {
-            NativeMotion.cubicFrame(lanes, .26 * i / 120, .26, actual);
-            NativeMotion.cubicFrameJava(lanes, .26 * i / 120, .26, expected);
+            NativeMotion.quadraticFrame(lanes, .26 * i / 120, .26, true, actual);
+            NativeMotion.quadraticFrameJava(lanes, .26 * i / 120, .26, true, expected);
             assertArrayEquals(expected, actual, .0000001);
         }
-        assertTrue("Missing cubic window symbol", NativeMotion.available());
+        assertTrue("Missing close window symbol", NativeMotion.available());
     }
     @Test public void hookApkContainsWorkingNativeOverlapBackend() {
         assertTrue(NativeMotion.available());

@@ -14,22 +14,23 @@ Java_dev_ioncher_bridge_NativeMotion_nativeSettlementMillis(JNIEnv* env, jclass,
     catch (const std::exception& error) { fail(env, error.what()); return 0; }
 }
 extern "C" JNIEXPORT void JNICALL
-Java_dev_ioncher_bridge_NativeMotion_nativeCubicFrame(JNIEnv* env, jclass, jdoubleArray initial,
-        jdouble seconds, jdouble duration, jdoubleArray output) {
+Java_dev_ioncher_bridge_NativeMotion_nativeQuadraticFrame(JNIEnv* env, jclass, jdoubleArray initial,
+        jdouble seconds, jdouble duration, jboolean carry_velocity, jdoubleArray output) {
     if (!initial || !output || env->GetArrayLength(initial) < 3 || env->GetArrayLength(initial) > 24 ||
         env->GetArrayLength(initial) % 3 || env->GetArrayLength(output) != env->GetArrayLength(initial)) {
-        fail(env, "Invalid cubic state"); return;
+        fail(env, "Invalid quadratic state"); return;
     }
     std::array<jdouble, 24> values{}, result{};
     const auto count = env->GetArrayLength(initial);
     env->GetDoubleArrayRegion(initial, 0, count, values.data());
     if (env->ExceptionCheck()) return;
     try {
-        ioncher::cubic_frame(std::span<const double>(values.data(), count), seconds, duration,
-            std::span<double>(result.data(), count));
+        ioncher::quadratic_frame(std::span<const double>(values.data(), count), seconds, duration,
+            carry_velocity, std::span<double>(result.data(), count));
         env->SetDoubleArrayRegion(output, 0, count, result.data());
     } catch (const std::exception& error) { fail(env, error.what()); }
 }
+
 extern "C" JNIEXPORT void JNICALL
 Java_dev_ioncher_bridge_NativeMotion_nativeOverlapFrame(JNIEnv* env, jclass, jdoubleArray brake,
         jdouble seconds, jdouble duration, jdoubleArray frame) {

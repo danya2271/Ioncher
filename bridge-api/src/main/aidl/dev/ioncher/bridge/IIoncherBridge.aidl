@@ -16,4 +16,6 @@ interface IIoncherBridge {
     IQuickstepControl getQuickstepControl();
     void setInputProviderState(boolean active, long uptime);
     oneway void transitionObserved(long sequence, int type, int changeCount);
+    // Initial profile, fetched once before the hook admits custom transitions.
+    long[] getAnimationSettings();
 }

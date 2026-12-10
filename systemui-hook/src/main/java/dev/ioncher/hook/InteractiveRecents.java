@@ -18,7 +18,7 @@ import android.view.SurfaceControl;
 import android.view.WindowManager;
 import android.view.ViewConfiguration;
 import dev.ioncher.bridge.IRecentsSession;
-import dev.ioncher.bridge.BackdropMotion;
+import dev.ioncher.bridge.AnimationSettings;
 import dev.ioncher.bridge.Protocol;
 import dev.ioncher.bridge.RecentsGesture;
 import dev.ioncher.bridge.GestureInput;
@@ -434,6 +434,7 @@ final class InteractiveRecents {
     }
     private final class Session {
         final long id;
+        final AnimationSettings settings = client.animationSettings();
         final AtomicBoolean done = new AtomicBoolean();
         final AtomicBoolean shellCancelled = new AtomicBoolean();
         final AtomicBoolean cancelCleanupQueued = new AtomicBoolean();
@@ -715,7 +716,7 @@ final class InteractiveRecents {
             if (pendingFrame != null && pendingFrame.committed() != null) return;
             android.graphics.RectF[] copy = new android.graphics.RectF[bounds.length];
             for (int i = 0; i < bounds.length; i++) copy[i] = new android.graphics.RectF(bounds[i]);
-            float peak = destination == Protocol.GESTURE_HOME ? BackdropMotion.CLOSE_INSET : BackdropMotion.OPEN_INSET;
+            float peak = destination == Protocol.GESTURE_HOME ? settings.closingInset() : settings.openingInset();
             pendingFrame = new VisualFrame(ids.clone(), copy, alpha.clone(), radius.clone(), depth,
                 Float.NaN, peak * depth, destination, committed);
             if (frameQueued) return;
@@ -740,7 +741,7 @@ final class InteractiveRecents {
             boolean homeFlow = destination == Protocol.GESTURE_DRAG || destination == Protocol.GESTURE_HOME ||
                 (destination == Protocol.GESTURE_CANCEL && (joinedLaunch || localMotion.reopening()));
             float backdrop = homeFlow ? localMotion.backdrop() : Float.NaN;
-            float inset = homeFlow ? localMotion.wallpaperInset() : BackdropMotion.OPEN_INSET * depth;
+            float inset = homeFlow ? localMotion.wallpaperInset() : settings.openingInset() * depth;
             renderFrame(new VisualFrame(ids, bounds, alpha, radius, depth, backdrop, inset, destination, committed));
         }
         private void renderFrame(VisualFrame frame) {
@@ -992,7 +993,7 @@ final class InteractiveRecents {
                 parallelToken = null;
                 float initialBackdrop = handoff.backdropDepth();
                 float initialHomeDepth = handoff.hasMotion() ? initialBackdrop : 0f;
-                float initialInset = handoff.wallpaperInset();
+                float initialInset = handoff.hasMotion() ? handoff.wallpaperInset() : settings.closingInset();
                 float backdropSpeed = handoff.backdropSpeed(), insetSpeed = handoff.insetSpeed();
                 controllerType = Class.forName("android.view.IRecentsAnimationController");
                 controller = control;
@@ -1081,7 +1082,7 @@ final class InteractiveRecents {
                                     new Rect(0, 0, display.width(), display.height()))
                                     .setAlpha(blurLayer, 1f).setVisibility(blurLayer, true);
                                 blur = new BackdropBlur(new Rect(0, 0, display.width(), display.height()),
-                                    context.getResources().getDisplayMetrics().density);
+                                    context.getResources().getDisplayMetrics().density, settings.blurOpacity());
                                 blur.applyOpacity(tx, blurLayer, initialBackdrop);
                             } else tx.reparent(blurLayer, leash).setLayer(blurLayer, 1).setVisibility(blurLayer, true);
                             Rect bounds = (Rect) field(app, "screenSpaceBounds");
@@ -1153,7 +1154,7 @@ final class InteractiveRecents {
                 handoff.restoreUnclaimed();
                 corners = SurfaceControlMethods.transaction("setCornerRadius", SurfaceControl.class, float.class);
                 shellOwnsMotion = true;
-                localMotion = new ShellRecentsMotion(tasks, initialBackdrop, initialInset, backdropSpeed, insetSpeed,
+                localMotion = new ShellRecentsMotion(tasks, initialBackdrop, initialInset, backdropSpeed, insetSpeed, settings,
                     new ShellRecentsMotion.Output() {
                     @Override public void frame(int[] ids, android.graphics.RectF[] bounds, float[] alpha,
                             float[] radius, float depth, int destination, dev.ioncher.bridge.IFrameCommit commit) {
@@ -1466,7 +1467,7 @@ final class InteractiveRecents {
             if (published || wallpaperAdopted) {
                 boolean reopened = !shellCancelled.get() && ("shell-reopen-commit".equals(endReason) ||
                     "shell-reopen-fallback".equals(endReason));
-                client.wallpaperInset(reopened && !compositorWallpaper ? BackdropMotion.OPEN_INSET : 0f);
+                client.wallpaperInset(reopened && !compositorWallpaper ? settings.openingInset() : 0f);
             }
             main.removeCallbacks(timeout);
             if (lifetime != null && inputDeath != null) lifetime.unlinkToDeath(inputDeath, 0);

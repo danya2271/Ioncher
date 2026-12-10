@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-11. Version 0.1.30-dev, protocol 17, versionCode 32.
+Updated: 2026-12-11. Version 0.1.31-dev, protocol 18, versionCode 33.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,35 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.30 — cubic window transitions and overlapping HOME return
+## Current 0.1.31 — restored window motion and live animation settings
+
+The original 5.2 Hz opening spring, ordinary quadratic close, and velocity-aware
+HOME settlement replace the slow ease-in-out window trajectory from 0.1.30. At
+100% speed their timing remains 380 ms open, 260 ms close and 140–260 ms on release.
+Wallpaper zoom and blur still run independently to the endpoint, now with quadratic
+ease-out: marked movement at the start and a flat endpoint slope. A direct test
+compares the default window geometry with the previous curves. The 64 ms blend for
+an interrupted launch, existing icon leases, and PiP admission are retained.
+
+**Анимации приложений** in launcher settings controls opening zoom (0–40%, default
+40%), closing zoom (0–40%, default 28%), blur (0–100%, default 100%), and animation
+speed (80–140%, default 100%). The speed control scales timed transitions, not raw
+finger movement. Slider changes and reset apply without a launcher or SystemUI
+restart: the launcher persists a local preference and sends the latest bounded
+profile over the authenticated bridge on change. A reconnect reads it once before
+custom transitions are admitted. Transitions capture the profile at start so a
+setting change does not jump the pose or change the completion deadline mid-flight.
+The frame path has no new preference reads, settings Binder calls, or polling.
+Without the bridge, settings are saved and ordinary HOME remains usable; ROMs without
+compositor access still limit wallpaper zoom to the available range.
+
+Protocol 18 adds the profile exchange and is incompatible with protocol 17. Update
+all companion packages and reload injected processes once after installation;
+subsequent slider changes require no restart. The Android 14 emulator verifies live
+slider dispatch and the bounds/UID checks. It does not test LSPosed injection,
+physical frame pacing, or Android 15–17/OEM rendering.
+
+## 0.1.30 — cubic window transitions and overlapping HOME return
 
 The Shell and launcher window paths, HOME gesture settlement and live-task reopen
 sample a common cubic Hermite curve in C++, with a validated Java fallback. At rest

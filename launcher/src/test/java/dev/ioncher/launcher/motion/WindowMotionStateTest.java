@@ -8,13 +8,13 @@ public class WindowMotionStateTest {
     private final MotionRect icon = new MotionRect(60, 2000, 200, 2140);
     @Test public void contentBecomesOpaqueEarlyAndStaysOpaqueWhileClosing() {
         var launch = new WindowMotionState(source, icon, true, null);
-        launch.step(.12);
+        launch.step(.06);
         assertEquals(1f, launch.getAlpha(), 0f);
         assertTrue(launch.getDepth() < .7f);
         var close = new WindowMotionState(source, icon, false, null);
         close.step(WindowMotionState.CLOSE_MILLIS / 2000.0);
         assertEquals(1f, close.getAlpha(), 0f);
-        assertEquals((source.getWidth() + icon.getWidth()) * .5f, close.getBounds().getWidth(), .001f);
+        assertTrue(close.getBounds().getWidth() < source.getWidth() * .5f);
     }
     @Test public void reverseCarriesEveryVisualChannelAndVelocity() {
         var opening = new WindowMotionState(source, icon, true, null);

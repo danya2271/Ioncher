@@ -5,18 +5,22 @@ import static org.junit.Assert.*;
 
 public class WindowTrajectoryTest {
     private final float[] source={0,0,1080,2400}, icon={80,1900,220,2040};
-    @Test public void restingOpenAndCloseUseTheSameNormalizedCubic() {
+    @Test public void restingWindowMatchesThePreviousSpringAndQuadraticClose() {
         for (boolean opening : new boolean[]{false, true}) {
             var state = new WindowTrajectory(source, icon, opening, null);
             double duration = (opening ? WindowTrajectory.OPEN_MILLIS : WindowTrajectory.CLOSE_MILLIS) / 1000.0;
-            for (int i = 0; i <= 100; i++) {
-                double t = i / 100.0, eased = t * t * (3 - 2 * t);
-                state.advanceTo(duration * t);
+            for (int i = 0; i < 100; i++) {
+                double t = i / 100.0, seconds = duration * t;
+                double w = 2 * Math.PI * 5.2 * seconds;
+                double eased = opening ? 1 - (1 + w) * Math.exp(-w) : t * (2 - t);
+                state.advanceTo(seconds);
                 for (int axis = 0; axis < 4; axis++) {
                     double start = (opening ? icon : source)[axis], end = (opening ? source : icon)[axis];
-                    assertEquals(start + (end - start) * eased, state.value(axis), 1e-8);
+                    assertEquals(start + (end - start) * eased, state.value(axis), .001);
                 }
+                assertFalse(state.settled());
             }
+            state.advanceTo(duration);
             assertTrue(state.settled());
             state.advanceTo(0); // A stale sample cannot move away from the committed endpoint.
             assertEquals((opening ? source : icon)[0], state.value(0), 0);

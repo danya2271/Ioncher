@@ -30,10 +30,10 @@ WindowFrame window_frame(Rect source, Rect icon, bool opening, double time);
 // Analytic critically damped samples, independent of the frame rate.
 void spring_step(std::span<double> state, double seconds, double frequency);
 double settlement_millis(double remaining, double speed);
-// Cubic Hermite window samples: {position, incoming velocity, target} per lane.
-// Limit the initial tangent toward the target and come to rest exactly on time.
-void cubic_frame(std::span<const double> initial, double seconds, double duration,
-                 std::span<double> output);
+double quadratic_curve(double time);
+// Finite ease-out closure, with optional endpoint-flat momentum correction at retarget.
+void quadratic_frame(std::span<const double> initial, double seconds, double duration,
+                     bool carry_velocity, std::span<double> output);
 
 // Blend a braking pose (start, velocity, stop) into a live target sample in place.
 // The first and last derivatives match the outgoing and incoming motion respectively.

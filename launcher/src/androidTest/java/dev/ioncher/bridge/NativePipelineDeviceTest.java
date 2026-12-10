@@ -7,22 +7,21 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class NativePipelineDeviceTest {
-    @Test public void cubicWindowsMatchReferenceAndKeepOnlyBoundedVelocity() {
+    @Test public void quadraticClosureMatchesReferenceAndPreservesReverseVelocity() {
         assertTrue(NativeMotion.available());
-        double[] initial = {1, -1.3, 0, 500, 900, 100, 100, 0, 900};
-        double[] actual = new double[9], reference = new double[9];
-        for (double duration : new double[]{.14, .26, .38}) {
+        double[] initial = {1, -1.3, 0, 500, 900, 100};
+        double[] actual = new double[6], reference = new double[6];
+        for (boolean carry : new boolean[]{false, true}) {
             for (int i = 0; i <= 120; i++) {
-                double time = i * duration / 120;
-                NativeMotion.cubicFrame(initial, time, duration, actual);
-                NativeMotion.cubicFrameJava(initial, time, duration, reference);
+                double time = i * .34 / 120;
+                NativeMotion.quadraticFrame(initial, time, .34, carry, actual);
+                NativeMotion.quadraticFrameJava(initial, time, .34, carry, reference);
                 assertArrayEquals(reference, actual, .0000001);
             }
         }
-        NativeMotion.cubicFrame(initial, 0, .26, actual);
+        NativeMotion.quadraticFrame(initial, 0, .34, true, actual);
         assertEquals(initial[0], actual[0], 0);
         assertEquals(initial[1], actual[1], .000001);
-        assertEquals(0, actual[4], 0);
         assertTrue(NativeMotion.available());
     }
     @Test public void nativeRetargetCarriesSpeedAndMatchesReferenceAtAllRefreshRates() {

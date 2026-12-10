@@ -10,6 +10,7 @@ import dev.ioncher.bridge.ISystemUiSession
 import dev.ioncher.bridge.ILauncherAnimation
 import dev.ioncher.bridge.ITransitionFinish
 import dev.ioncher.bridge.Protocol
+import dev.ioncher.launcher.motion.AnimationPreferences
 import dev.ioncher.launcher.motion.HomeIconVisibility
 import dev.ioncher.launcher.motion.HomeSurfaceAnimator
 import dev.ioncher.launcher.motion.RecentsAnimation
@@ -227,6 +228,7 @@ class SystemUiBridgeService : Service() {
     }
     private val binder = object : IIoncherBridge.Stub() {
         override fun getProtocolVersion(): Int { authenticate(); return Protocol.VERSION }
+        override fun getAnimationSettings(): LongArray { authenticate(); return AnimationPreferences.wire() }
         override fun getClientCapabilities(): Int { authenticate(); return clientCapabilities() }
         override fun getAnimationClient(): ILauncherAnimation { authenticate(); return animationBinder }
         override fun getQuickstepControl(): IQuickstepControl? {
@@ -288,6 +290,10 @@ class SystemUiBridgeService : Service() {
                 BridgeState.transitions++
             }
         }
+    }
+    override fun onCreate() {
+        super.onCreate()
+        AnimationPreferences.initialize(this)
     }
     override fun onBind(intent: Intent): IBinder = binder
     override fun onDestroy() {

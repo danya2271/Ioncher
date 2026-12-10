@@ -26,7 +26,8 @@ public class BackdropMotionTest {
                 assertEquals(1f, open.depth() + close.depth(), .000001f);
                 assertEquals(.4f * open.depth(), open.wallpaperInset(), .000001f);
                 assertEquals(.28f * close.depth(), close.wallpaperInset(), .000001f);
-                assertTrue("Too much blur change in a frame", open.depth() - previous < .09 * 60 / hz);
+                assertTrue("Too much blur change in a frame", open.depth() - previous <= 2f / frames + .000001f);
+                assertEquals(1 - Math.pow(1 - i / (double) frames, 2), open.depth(), .000001);
                 if (i < frames) {
                     assertFalse(open.settled());
                     assertFalse(close.settled());
@@ -52,21 +53,21 @@ public class BackdropMotionTest {
         var reverse = new WindowTrajectory(SOURCE, ICON, false, open.snapshot(), open.wallpaperInset());
         var merged = new WindowTrajectory(SOURCE, ICON, false, null);
         merged.inheritDepth(open);
-        assertEquals(.5f, open.depth(), 0);
+        assertEquals(.75f, open.depth(), 0);
         assertEquals(open.depth(), reverse.depth(), 0);
         assertEquals(open.depth(), merged.depth(), 0);
-        assertEquals(.2f, reverse.wallpaperInset(), 0);
-        assertEquals(.2f, merged.wallpaperInset(), 0);
+        assertEquals(.3f, reverse.wallpaperInset(), .000001f);
+        assertEquals(.3f, merged.wallpaperInset(), .000001f);
         reverse.step(.13);
         merged.step(.13);
-        assertEquals(.25f, reverse.depth(), 0);
+        assertEquals(.1875f, reverse.depth(), 0);
         assertEquals(reverse.depth(), merged.depth(), 0);
         var reopen = new WindowTrajectory(SOURCE, ICON, true, reverse.snapshot(), reverse.wallpaperInset());
-        assertEquals(.25f, reopen.depth(), 0);
-        assertEquals(.1f, reopen.wallpaperInset(), 0);
+        assertEquals(.1875f, reopen.depth(), 0);
+        assertEquals(.075f, reopen.wallpaperInset(), .000001f);
         reopen.step(.19);
-        assertEquals(.625f, reopen.depth(), 0);
-        assertEquals(.25f, reopen.wallpaperInset(), 0);
+        assertEquals(.796875f, reopen.depth(), 0);
+        assertEquals(.31875f, reopen.wallpaperInset(), .000001f);
         reopen.step(.19);
         assertEquals(1f, reopen.depth(), 0);
     }

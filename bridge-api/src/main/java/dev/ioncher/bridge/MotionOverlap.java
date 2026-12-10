@@ -14,7 +14,7 @@ public final class MotionOverlap {
         for (int i = 0; i < initial.length; i += 3) {
             int channel = i / 3;
             double min = channel < 4 ? -32768 : 0;
-            double max = channel < 4 ? 32768 : channel == 6 ? 4096 : channel == 7 ? BackdropMotion.OPEN_INSET : 1;
+            double max = channel < 4 ? 32768 : channel == 6 ? 4096 : channel == 7 ? AnimationSettings.MAX_INSET : 1;
             double velocity = channel < 4 || (backdrop && channel != 4 && channel != 6) ? initial[i+1] : 0;
             overlap.lane(channel, initial[i], velocity, min, max);
         }
@@ -45,7 +45,7 @@ public final class MotionOverlap {
     public static MotionOverlap backdrop(float opacity, float inset, float opacitySpeed, float insetSpeed) {
         MotionOverlap overlap = new MotionOverlap(2);
         overlap.lane(0, opacity, opacitySpeed, 0, 1);
-        overlap.lane(1, inset, insetSpeed, 0, BackdropMotion.OPEN_INSET);
+        overlap.lane(1, inset, insetSpeed, 0, AnimationSettings.MAX_INSET);
         return overlap;
     }
 

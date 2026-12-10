@@ -65,7 +65,7 @@ def inspect_apk(apk, tools, entry=None, modern=False):
                 for method in ("beginNative", "updateNative"):
                     require(f"Java_dev_ioncher_bridge_NavigationGesture_{method}".encode() in archive.read(library),
                             f"Native navigation JNI symbol absent: {method} in {library} in {apk}")
-                for method in ("nativeSpringStep", "nativeCubicFrame", "nativeOverlapFrame"):
+                for method in ("nativeSpringStep", "nativeQuadraticFrame", "nativeOverlapFrame"):
                     require(f"Java_dev_ioncher_bridge_NativeMotion_{method}".encode() in archive.read(library),
                             f"Native window JNI symbol absent: {method} in {library} in {apk}")
             require(b"Lde/robv/android/xposed/XposedBridge;" not in dex or not modern,

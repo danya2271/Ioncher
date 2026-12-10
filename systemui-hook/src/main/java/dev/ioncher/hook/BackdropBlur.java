@@ -8,7 +8,9 @@ import java.lang.reflect.Method;
 final class BackdropBlur {
     private final Method regions, radius;
     private final float[][] region;
-    BackdropBlur(Rect bounds, float density) throws ReflectiveOperationException {
+    private final float strength;
+    BackdropBlur(Rect bounds, float density, float strength) throws ReflectiveOperationException {
+        this.strength = strength;
         Method supported;
         try { supported = SurfaceControlMethods.transaction("setBlurRegions", SurfaceControl.class, float[][].class); }
         catch (NoSuchMethodException unavailable) { supported = null; }
@@ -23,7 +25,8 @@ final class BackdropBlur {
     }
     void applyOpacity(SurfaceControl.Transaction tx, SurfaceControl layer, float opacity)
             throws ReflectiveOperationException {
-        region[0][1] = Math.max(0f, Math.min(1f, opacity));
+        if (strength == 0f) return; // No compositor blur request for an off profile.
+        region[0][1] = Math.max(0f, Math.min(1f, opacity)) * strength;
         if (regions != null) regions.invoke(tx, layer, (Object) region);
         else radius.invoke(tx, layer, Math.round(region[0][0] * region[0][1]));
     }

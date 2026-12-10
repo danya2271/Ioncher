@@ -14,7 +14,7 @@ import android.os.SystemClock;
 import android.view.SurfaceControl;
 import android.animation.ValueAnimator;
 import android.util.Log;
-import dev.ioncher.bridge.BackdropMotion;
+import dev.ioncher.bridge.AnimationSettings;
 import dev.ioncher.bridge.IFrameCommit;
 import dev.ioncher.bridge.TransitionLease;
 import dev.ioncher.bridge.Protocol;
@@ -212,6 +212,7 @@ final class HomeTransitionController {
         final Candidate candidate;
         final SurfaceControl wrapper;
         final Method remove, corners;
+        final AnimationSettings settings;
         final BackdropBlur blur;
         final Object callback;
         final Method finish;
@@ -243,13 +244,15 @@ final class HomeTransitionController {
         private Frame presented;
         Owned(IBinder token, long id, Candidate candidate, SurfaceControl wrapper,
               Method remove, Object callback, Method finish, SurfaceControl.Transaction finishTx,
-              Executor shell, Executor frameExecutor) throws ReflectiveOperationException {
+              Executor shell, Executor frameExecutor, AnimationSettings settings) throws ReflectiveOperationException {
             this.token = token; this.id = id; this.candidate = candidate; this.wrapper = wrapper;
             this.remove = remove; this.callback = callback; this.finish = finish;
             this.finishTransaction = finishTx; this.shell = shell; this.frameExecutor = frameExecutor;
             appLeash = candidate.leash(); appRoot = candidate.root();
             corners = SurfaceControl.Transaction.class.getMethod("setCornerRadius", SurfaceControl.class, float.class);
-            blur = new BackdropBlur(candidate.homeBounds(), context.getResources().getDisplayMetrics().density);
+            this.settings = settings;
+            blur = new BackdropBlur(candidate.homeBounds(), context.getResources().getDisplayMetrics().density,
+                settings.blurOpacity());
             lease = new TransitionLease(shell, this::complete);
             timeout = () -> lease.finish(TransitionLease.Reason.TIMEOUT);
         }
@@ -479,13 +482,14 @@ final class HomeTransitionController {
                 if (!shellQueue.post(command)) throw new java.util.concurrent.RejectedExecutionException("Shell looper stopped");
             };
             owned = new Owned((IBinder) args[0], ids.incrementAndGet(), candidate, wrapper,
-                remove, callback, finish, finishTx, deferredShell, shell);
+                remove, callback, finish, finishTx, deferredShell, shell,
+                parent == null ? client.animationSettings() : parent.settings);
             owned.group = parent == null ? new Group() : parent.group;
             owned.mergedChild = parent != null;
             if (owned.group.barrier.closed()) { discard(wrapper, remove); return false; }
             Owned session = owned;
             float initialDepth = candidate.opening() ? 0f : 1f;
-            float initialInset = candidate.opening() ? 0f : BackdropMotion.CLOSE_INSET;
+            float initialInset = candidate.opening() ? 0f : owned.settings.closingInset();
             float initialInsetVelocity = 0f, initialBlurVelocity = 0f;
             if (parent != null && parent.group.backdropOwner != null) {
                 Owned backdrop = parent.group.backdropOwner;
@@ -646,7 +650,7 @@ final class HomeTransitionController {
                     launchedTargets.remove(launchedTargets.keySet().iterator().next());
             }
             owned.localMotion = new ShellWindowMotion(candidate.bounds(), candidate.icon(), candidate.opening(), initialMotion,
-                initialInset, initialInsetVelocity, parent != null, new ShellWindowMotion.Output() {
+                initialInset, initialInsetVelocity, parent != null, owned.settings, new ShellWindowMotion.Output() {
                     @Override public void frame(RectF bounds,float alpha,float depth,float radius,float wallpaperInset,IFrameCommit committed) {
                         session.applyFrame(new Owned.Frame(new RectF(bounds),alpha,depth,radius,wallpaperInset,committed));
                     }

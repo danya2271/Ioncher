@@ -124,28 +124,31 @@ double settlement_millis(double remaining, double speed) {
     if (speed > .1) milliseconds = std::min(milliseconds, 1800 * remaining / speed);
     return std::clamp(milliseconds, 140.0, 260.0);
 }
-void cubic_frame(std::span<const double> initial, double seconds, double duration,
-                 std::span<double> output) {
+double quadratic_curve(double time) {
+    const double t = unit(time);
+    return t * (2 - t);
+}
+void quadratic_frame(std::span<const double> initial, double seconds, double duration,
+                     bool carry_velocity, std::span<double> output) {
     if (initial.empty() || initial.size() > 24 || initial.size() % 3 || output.size() != initial.size() ||
         !std::isfinite(seconds) || seconds < 0 || !std::isfinite(duration) ||
         duration < .1 || duration > 1)
-        throw std::invalid_argument("Invalid cubic sample");
+        throw std::invalid_argument("Invalid quadratic sample");
     for (std::size_t i = 0; i < initial.size(); ++i)
         if (!std::isfinite(initial[i]) || std::abs(initial[i]) > (i % 3 == 1 ? 1000000 : 32768))
-            throw std::invalid_argument("Invalid cubic channel");
+            throw std::invalid_argument("Invalid quadratic channel");
     const double t = seconds >= duration ? 1 : seconds / duration, u = 1 - t;
-    const double p = t * t * (3 - 2 * t), m = t * u * u;
     for (std::size_t i = 0; i < initial.size(); i += 3) {
-        const double from = initial[i], to = initial[i + 2], delta = to - from;
-        const double limit = 3 * delta;
-        const double tangent = std::clamp(initial[i + 1] * duration,
-                                         std::min(0.0, limit), std::max(0.0, limit));
-        output[i] = t == 1 ? to : std::clamp(from + delta * p + tangent * m,
-                                            std::min(from, to), std::max(from, to));
-        output[i + 1] = t == 1 ? 0 : u * (6 * delta * t + tangent * (1 - 3 * t)) / duration;
-        output[i + 2] = to;
+        const double delta = initial[i + 2] - initial[i];
+        const double correction = carry_velocity ? initial[i + 1] * duration - 2 * delta : 0;
+        output[i] = t == 1 ? initial[i + 2] :
+            initial[i] + delta * quadratic_curve(t) + correction * t * u * u;
+        output[i + 1] = t == 1 ? 0 :
+            (2 * delta * u + correction * u * (1 - 3 * t)) / duration;
+        output[i + 2] = initial[i + 2];
     }
 }
+
 void overlap_frame(std::span<const double> brake, double seconds, double duration,
                    std::span<double> frame) {
     if (brake.empty() || brake.size() > 27 || brake.size() % 3 || frame.size() != brake.size() ||

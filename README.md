@@ -1,26 +1,30 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.30-dev, protocol 17, versionCode 32**.
+adapter. Current development build: **0.1.31-dev, protocol 18, versionCode 33**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
-App windows use a cubic trajectory on opening and return. Wallpaper zoom and blur
-follow the same full-duration easing: opening reaches **1.40×**, and a fresh HOME
-return starts at **1.28×** and eases back to **1×**. An immediate HOME swipe can
-prepare the return while the app is still opening. The window, wallpaper and blur
-brake from the latest rendered frame and blend into the return instead of resetting
-to the fresh close values. Static and live wallpaper use a Shell layer or a cached
-compositor mirror; without either, the platform limits the zoom range. Protocol 17 is unchanged;
-update companion payloads together.
+App opening uses the original fast spring, and an ordinary return uses quadratic
+ease-out. Wallpaper zoom and blur have a separate quick-start, gradual-braking curve
+that runs through the whole transition. Defaults: 1.40× on opening, 1.28× to 1× on a
+fresh HOME return. An immediate HOME swipe still blends from the current window,
+zoom and blur rather than restarting them. Static and live wallpaper use a Shell
+layer or a cached compositor mirror; otherwise, Android limits the zoom range.
+
+In launcher settings, **Анимации приложений** controls both zoom amounts, blur strength
+and speed. Changes are saved and sent to SystemUI as you move a slider. The next
+transition uses the new settings without a restart; an active transition keeps its
+profile to avoid a jump. The animation does not poll settings or read disk per frame.
+Protocol 18 requires updated companion packages.
 See `docs/COMPATIBILITY.md` and `docs/VERIFICATION.md` for test scope.
 
 ## Components
 
 * `launcher`: workspace, dock, folders, app library/search, Android icons, widget host
   and overview UI. Framework-private reflection stays outside this app.
-* `native`: host-testable gesture decisions, geometry, cubic window trajectories,
-  analytic springs, icon morph, backdrop envelope and legacy input ownership policy.
+* `native`: host-testable gesture decisions, geometry, analytic springs, quadratic
+  closure, transition overlap, icon morph, backdrop envelope and legacy input ownership policy.
   Android handles never enter the math core.
 * `bridge-api`: authenticated, bounded AIDL sessions and exactly-once transition leases.
 * `systemui-hook`: legacy Xposed API 82 and modern libxposed API 101 variants,
@@ -54,7 +58,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.30-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.31-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror
@@ -80,27 +84,27 @@ LSPosed or an injection runtime, and does not configure their scopes.
 `systemui-hook-modern.apk` requires libxposed API 101+. Install one hook variant.
 Zygisk release numbers are a different version namespace.
 
-Protocol 17 rejects incompatible companion protocol versions. Update launcher, hook and module together,
+Protocol 18 rejects incompatible companion protocol versions. Update launcher, hook and module together,
 then reboot to reload injected code and system payloads. To recover, disable the
 Ioncher module and/or LSPosed hook, reboot and select the previous HOME. Installed
 launcher/hook updates remain until explicitly uninstalled.
 
 ## Motion and overview
 
-Opening and closing use independent cubic Hermite trajectories per task (380 ms
-open, 260 ms normal close). A resting window uses cubic ease-in-out. For a live
-reversal, a 64 ms blend brakes the old motion and joins the new trajectory without
-extending settlement. Compatible Shell transitions transfer the last pose and the
-shared backdrop to one writer at a time, retaining completion/watchdog recovery.
-HOME retreats by up to 12%. Blur regions keep a fixed, capped radius and smoothly
-vary opacity, with a radius fallback where the region API is absent. Physical frame
-pacing still needs measurement.
+Opening uses a 5.2 Hz critically damped spring and ordinary closing uses quadratic
+ease-out. At the default speed, they reach the exact endpoint at 380 ms and 260 ms.
+For a live reversal, a 64 ms blend joins the new trajectory without extending
+settlement. Compatible Shell transitions transfer the last pose and the shared
+backdrop to one writer at a time, retaining completion/watchdog recovery. HOME
+retreats by up to 12%. Blur regions keep a fixed, capped radius and vary opacity,
+with a radius fallback where the region API is absent. Physical frame pacing still
+needs measurement.
 HOME gesture motion now runs on Shell's Choreographer in SystemUI, using the C++ math
 backend. Input no longer makes a SystemUI -> launcher -> SystemUI round trip before the
 window can follow the finger. Launcher UI prepares in parallel and cannot submit competing
 frames. Recents/CANCEL receive an explicit numeric-pose handoff to the launcher animator.
-Gesture closing uses the same velocity-corrected cubic over **140–260 ms**, selected from remaining
-travel and speed; a normal window close is capped at 260 ms. Opposing/excessive momentum
+At the default speed, gesture closing uses the velocity-corrected quadratic path
+over **140–260 ms**, selected from remaining travel and speed. Opposing/excessive momentum
 is limited so a returning icon cannot fly away from its target. A second eligible swipe
 can catch a HOME return before its endpoint. Completion still waits for a compositor
 acknowledgement, with a recovery timeout. Icon artwork is prepared off Shell and appears

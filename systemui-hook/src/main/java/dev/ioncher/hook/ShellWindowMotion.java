@@ -5,6 +5,7 @@ import android.graphics.RectF;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Choreographer;
+import dev.ioncher.bridge.AnimationSettings;
 import dev.ioncher.bridge.BackdropMotion;
 import dev.ioncher.bridge.IFrameCommit;
 import dev.ioncher.bridge.WindowTrajectory;
@@ -18,6 +19,7 @@ final class ShellWindowMotion implements Choreographer.FrameCallback {
         void failed();
     }
     private final Output output;
+    private final AnimationSettings settings;
     private final float[] source,icon;
     private final Choreographer clock=Choreographer.getInstance();
     private final Handler owner=new Handler(Looper.myLooper());
@@ -28,20 +30,20 @@ final class ShellWindowMotion implements Choreographer.FrameCallback {
     private boolean closed,endpoint,completed;
     private final Runnable fallback;
     ShellWindowMotion(Rect source,Rect icon,boolean opening,double[] snapshot,Output output) {
-        this(source, icon, opening, snapshot, opening ? 0f : BackdropMotion.CLOSE_INSET, 0f, false, output);
+        this(source, icon, opening, snapshot, opening ? 0f : BackdropMotion.CLOSE_INSET, 0f, false, AnimationSettings.DEFAULT, output);
     }
     ShellWindowMotion(Rect source,Rect icon,boolean opening,double[] snapshot,float wallpaperInset,float wallpaperVelocity,
-                      boolean continuing,Output output) {
-        this.source=rect(source);this.icon=rect(icon);this.output=output;
+                      boolean continuing, AnimationSettings settings, Output output) {
+        this.source=rect(source);this.icon=rect(icon);this.output=output;this.settings=settings;
         fallback=()->{if(!closed && endpoint)complete();};
-        state=new WindowTrajectory(this.source,this.icon,opening,snapshot,wallpaperInset,wallpaperVelocity,continuing);
+        state=new WindowTrajectory(this.source,this.icon,opening,snapshot,wallpaperInset,wallpaperVelocity,continuing,settings);
     }
     private static float[] rect(Rect r){return new float[]{r.left,r.top,r.right,r.bottom};}
     void start(){lastTime=System.nanoTime();publish(false);if(!closed)clock.postFrameCallback(this);}
     void retarget(boolean opening){
         if(closed)return;
         generation++;endpoint=false;owner.removeCallbacks(fallback);
-        state=new WindowTrajectory(source,icon,opening,state.snapshot(),state.wallpaperInset(),state.wallpaperVelocity(),true);lastTime=System.nanoTime();
+        state=new WindowTrajectory(source,icon,opening,state.snapshot(),state.wallpaperInset(),state.wallpaperVelocity(),true,settings);lastTime=System.nanoTime();
         clock.removeFrameCallback(this);clock.postFrameCallback(this);
     }
     @Override public void doFrame(long nanos){

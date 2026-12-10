@@ -1,10 +1,13 @@
 package dev.ioncher.bridge;
 
-/** Shared cubic window pose. Android clocks, handles and transactions stay outside. */
+/** Shared spring opening and quick HOME return with an independent backdrop clock. */
 public final class WindowTrajectory {
     public static final long CLOSE_MILLIS = 260, OPEN_MILLIS = 380;
+    private static final double OPEN_HZ = 5.2;
     private final double[] state = new double[24], initial;
-    private final double duration;
+    private final boolean opening, carryVelocity;
+    private final double duration, frequency;
+    private final long durationMillis;
     private final IconMorph morph;
     private final MotionOverlap overlap;
     private double elapsed;
@@ -20,10 +23,19 @@ public final class WindowTrajectory {
     /** Retarget a visible window while maintaining its momentum during the short overlap. */
     public WindowTrajectory(float[] source, float[] icon, boolean opening, double[] snapshot, float wallpaperInset,
                             float wallpaperSpeed, boolean continuing) {
+        this(source, icon, opening, snapshot, wallpaperInset, wallpaperSpeed, continuing, AnimationSettings.DEFAULT);
+    }
+
+    public WindowTrajectory(float[] source, float[] icon, boolean opening, double[] snapshot, float wallpaperInset,
+                            float wallpaperSpeed, boolean continuing, AnimationSettings settings) {
         rect(source); rect(icon);
-        if (!Float.isFinite(wallpaperInset) || wallpaperInset < 0 || wallpaperInset > BackdropMotion.OPEN_INSET)
+        if (!Float.isFinite(wallpaperInset) || wallpaperInset < 0 || wallpaperInset > AnimationSettings.MAX_INSET)
             throw new IllegalArgumentException("Invalid wallpaper inset");
-        duration = (opening ? OPEN_MILLIS : CLOSE_MILLIS) / 1000.0;
+        this.opening = opening;
+        carryVelocity = snapshot != null;
+        durationMillis = settings.duration(opening ? OPEN_MILLIS : CLOSE_MILLIS);
+        duration = durationMillis / 1000.0;
+        frequency = OPEN_HZ * OPEN_MILLIS / durationMillis;
         float[] from = opening ? icon : source, to = opening ? source : icon;
         double iconRadius = Math.min(icon[2] - icon[0], icon[3] - icon[1]) * IconMorph.ICON_RADIUS_FRACTION;
         for (int i = 0; i < 4; i++) {
@@ -35,7 +47,7 @@ public final class WindowTrajectory {
         state[18] = opening ? iconRadius : 0;
         state[20] = opening ? 0 : iconRadius;
         state[21] = wallpaperInset;
-        state[23] = opening ? BackdropMotion.OPEN_INSET : 0;
+        state[23] = opening ? settings.openingInset() : 0;
         if (snapshot != null) {
             MotionSnapshot.validate(snapshot);
             for (int i = 0; i < 7; i++) state[i * 3] = snapshot[i * 2];
@@ -52,7 +64,7 @@ public final class WindowTrajectory {
             // The new backdrop clock starts from rest; the old momentum is blended over it.
             state[16] = state[22] = 0;
         } else overlap = null;
-        MotionSnapshot.limitWindowVelocity(state, duration);
+        MotionSnapshot.limitWindowVelocity(state, opening ? 1 / (2 * Math.PI * frequency) : duration / 3);
         initial = state.clone();
         if (overlap != null) advanceTo(0);
     }
@@ -74,11 +86,26 @@ public final class WindowTrajectory {
     public void advanceTo(double seconds) {
         if (!Double.isFinite(seconds) || seconds < 0) throw new IllegalArgumentException("Invalid frame time");
         elapsed = Math.max(elapsed, seconds);
-        if (settled()) terminal();
-        else {
-            NativeMotion.cubicFrame(initial, elapsed, duration, state);
-            if (overlap != null) overlap.apply(elapsed, state);
+        if (settled()) {
+            terminal();
+            return;
         }
+        if (opening) {
+            // Sample the unblended spring at absolute time. A displayed overlap frame
+            // must never become the spring's next input or slow the opening down.
+            System.arraycopy(initial, 0, state, 0, initial.length);
+            NativeMotion.springStep(state, elapsed, frequency);
+        } else NativeMotion.quadraticFrame(initial, elapsed, duration, carryVelocity, state);
+        double t = elapsed / duration;
+        // Zoom and blur ease out until the committed endpoint, not until the window's
+        // spring has nearly reached its bounds.
+        float eased = BackdropMotion.fade(t);
+        double slope = BackdropMotion.fadeSlope(t) / duration;
+        state[15] = BackdropMotion.interpolate((float) initial[15], (float) initial[17], eased);
+        state[16] = (initial[17] - initial[15]) * slope;
+        state[21] = BackdropMotion.interpolate((float) initial[21], (float) initial[23], eased);
+        state[22] = (initial[23] - initial[21]) * slope;
+        if (overlap != null) overlap.apply(elapsed, state);
     }
 
     public double value(int channel) { return state[channel * 3]; }
@@ -115,5 +142,6 @@ public final class WindowTrajectory {
         elapsed = duration;
         for (int i = 0; i < state.length; i += 3) { state[i] = state[i + 2]; state[i + 1] = 0; }
     }
+    public long durationMillis() { return durationMillis; }
     public boolean settled() { return elapsed >= duration; }
 }

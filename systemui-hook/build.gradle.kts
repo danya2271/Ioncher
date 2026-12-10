@@ -10,8 +10,8 @@ android {
         applicationId = "dev.ioncher.hook"
         minSdk = 34
         targetSdk = 37
-        versionCode = 32
-        versionName = "0.1.30-dev"
+        versionCode = 33
+        versionName = "0.1.31-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

@@ -15,6 +15,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.RemoteException;
 import android.util.Log;
+import dev.ioncher.bridge.AnimationSettings;
 import dev.ioncher.bridge.IIoncherBridge;
 import dev.ioncher.bridge.ISystemUiSession;
 import dev.ioncher.bridge.ILauncherAnimation;
@@ -24,6 +25,7 @@ import dev.ioncher.bridge.IQuickstepControl;
 import dev.ioncher.bridge.Protocol;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** All IPC runs on the worker, never on the Shell thread. */
 final class BridgeClient implements ServiceConnection {
@@ -72,7 +74,24 @@ final class BridgeClient implements ServiceConnection {
         HomeTransitionController controller=windows;
         return controller==null?null:controller.iconArtwork(app);
     }
+    private record Profile(long revision, AnimationSettings values) {}
+    private final AtomicReference<Profile> profile = new AtomicReference<>(new Profile(0, AnimationSettings.DEFAULT));
+    AnimationSettings animationSettings() { return profile.get().values(); }
+
+    private void updateAnimationSettings(long revision, AnimationSettings values) {
+        if (revision <= 0 || revision > android.os.SystemClock.elapsedRealtimeNanos())
+            throw new IllegalArgumentException("Invalid animation profile revision");
+        Profile update = new Profile(revision, values), previous;
+        do {
+            previous = profile.get();
+            if (revision <= previous.revision()) return;
+        } while (!profile.compareAndSet(previous, update));
+    }
     private final ISystemUiSession session = new ISystemUiSession.Stub() {
+        @Override public void setAnimationSettings(long revision, int openingZoom, int closingZoom, int blur, int speed) {
+            authenticateLauncher();
+            updateAnimationSettings(revision, new AnimationSettings(openingZoom, closingZoom, blur, speed));
+        }
         @Override public void showOverview() {
             authenticateLauncher(); main.post(() -> overviewAction.run());
         }
@@ -459,6 +478,10 @@ final class BridgeClient implements ServiceConnection {
                         adapter, Build.FINGERPRINT);
                     if (input != null) bridge.attachInput(input);
                     animationClient = bridge.getAnimationClient();
+                    long[] values = bridge.getAnimationSettings();
+                    if (values == null || values.length != 5) throw new IllegalArgumentException("Invalid animation profile");
+                    updateAnimationSettings(values[0], new AnimationSettings(Math.toIntExact(values[1]),
+                        Math.toIntExact(values[2]), Math.toIntExact(values[3]), Math.toIntExact(values[4])));
                 } catch (RemoteException | RuntimeException e) {
                     binder.unlinkToDeath(recipient, 0);
                     throw e;

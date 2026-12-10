@@ -1,5 +1,26 @@
 # Verification — 2026-12-11
 
+## 0.1.31-dev / protocol 18 / versionCode 33
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/ease-out/full-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **34**, bridge **49**,
+  hook **32 legacy + 32 modern**.
+* Android 14 / API 34 x86_64 instrumentation: launcher **64/64**, hook **108/108**,
+  provider **2/2** (**174 total**).
+* Tests sample the restored spring and quadratic window curves, zoom/blur ease-out
+  through the full interval, proportional timing with a custom profile, and the
+  existing early-HOME blending and exactly-once finish contracts.
+* The settings dialog test sends a slider update and reset before dismissal and
+  checks the locally saved setting. The hook test verifies immediate in-memory
+  update, caller identity, stale-revision rejection, and invalid input bounds.
+  These are emulator contract tests, not physical compositor measurements.
+* Installer checks **11/11**, both hook flavors, Android lint, matching APK signers,
+  zip alignment, KernelSU payload and checksums passed.
+* ZIP: `dist/Ioncher-0.1.31-dev-kernelsu.zip` (**5,032,035 bytes**), SHA-256
+  `f5567eee3a74961af15ec84131770b249e1a69f40be3b30eb2ac1a02576909b8`.
+
 ## 0.1.30-dev / protocol 17 / versionCode 32
 
 Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

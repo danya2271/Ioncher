@@ -15,7 +15,8 @@ class GestureMotionState(snapshot: DoubleArray) {
         val pose = DoubleArray(14) { i -> if (i % 2 == 0) values[i / 2] else velocity[i / 2] }
         closing = CloseMotion(pose, doubleArrayOf(target.left.toDouble(), target.top.toDouble(),
             target.right.toDouble(), target.bottom.toDouble(), 0.0, 0.0, minOf(target.width, target.height) * .22),
-            maxOf(bounds.width, bounds.height, target.width, target.height).toDouble(), 0.0)
+            maxOf(bounds.width, bounds.height, target.width, target.height).toDouble(), 0.0,
+            false, AnimationPreferences.current)
     }
     fun close(seconds: Double): DoubleArray = requireNotNull(closing).sample(seconds)
     fun drag(source: MotionRect, normal: MotionRect, progress: Float): MotionRect {

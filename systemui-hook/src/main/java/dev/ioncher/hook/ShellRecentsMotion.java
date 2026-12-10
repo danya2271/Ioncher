@@ -4,6 +4,7 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.Bundle;
 import android.view.Choreographer;
+import dev.ioncher.bridge.AnimationSettings;
 import dev.ioncher.bridge.BackdropMotion;
 import dev.ioncher.bridge.IFrameCommit;
 import dev.ioncher.bridge.MotionOverlap;
@@ -21,6 +22,8 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         void failed();
     }
     private final Output output;
+    private final AnimationSettings settings;
+    private final long openDuration;
     private final Choreographer clock;
     private RecentsMotionState[] states;
     private float[][] icons;
@@ -86,7 +89,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
             foreground = existing;
             states[foreground].icon(rect(icon));
             states[foreground].reopen(fromBackdrop, fromInset, true); taskOpening[foreground] = true;
-            taskStarted[foreground] = nanos; taskDuration[foreground] = WindowTrajectory.OPEN_MILLIS;
+            taskStarted[foreground] = nanos; taskDuration[foreground] = openDuration;
             layers[foreground] = ++layerOrder;
             joining = settling = true; reopening = false; destination = Protocol.GESTURE_CANCEL;
             clock.removeFrameCallback(this); queued = true; clock.postFrameCallback(this);
@@ -104,10 +107,10 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         icons[foreground] = rect(icon);
         states[foreground] = new RecentsMotionState(rect(source), new double[]{
             icon.left,0,icon.top,0,icon.right,0,icon.bottom,0,0,0,depth,0,
-            Math.min(icon.width(),icon.height())*.22,0}, fromBackdrop, fromInset);
+            Math.min(icon.width(),icon.height())*.22,0}, fromBackdrop, fromInset, settings);
         states[foreground].icon(icons[foreground]);
         states[foreground].reopen(fromBackdrop, fromInset); taskOpening[foreground] = true;
-        taskStarted[foreground] = nanos; taskDuration[foreground] = WindowTrajectory.OPEN_MILLIS;
+        taskStarted[foreground] = nanos; taskDuration[foreground] = openDuration;
         layers[foreground] = ++layerOrder;
         joining = settling = true; reopening = false; destination = Protocol.GESTURE_CANCEL;
         clock.removeFrameCallback(this); queued = true; clock.postFrameCallback(this);
@@ -156,7 +159,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         destination = Protocol.GESTURE_CANCEL;
         if (joining) {
             states[foreground].reopen(); taskOpening[foreground] = true;
-            taskStarted[foreground] = System.nanoTime(); taskDuration[foreground] = WindowTrajectory.OPEN_MILLIS;
+            taskStarted[foreground] = System.nanoTime(); taskDuration[foreground] = openDuration;
             layers[foreground] = ++layerOrder;
         } else for (RecentsMotionState state : states) state.reopen();
         queued = true; clock.postFrameCallback(this);
@@ -169,7 +172,13 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
     }
     ShellRecentsMotion(List<Bundle> input, float initialBackdrop, float initialWallpaperInset,
                        float backdropSpeed, float insetSpeed, Output output) {
+        this(input, initialBackdrop, initialWallpaperInset, backdropSpeed, insetSpeed, AnimationSettings.DEFAULT, output);
+    }
+    ShellRecentsMotion(List<Bundle> input, float initialBackdrop, float initialWallpaperInset,
+                       float backdropSpeed, float insetSpeed, AnimationSettings settings, Output output) {
         this.output = output; clock = Choreographer.getInstance();
+        this.settings = settings;
+        openDuration = settings.duration(WindowTrajectory.OPEN_MILLIS);
         int count = input.size();
         states = new RecentsMotionState[count]; icons = new float[count][];
         tasks = new int[count]; bounds = new RectF[count]; alpha = new float[count]; radius = new float[count];
@@ -181,7 +190,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
             tasks[i] = task.getInt("taskId"); bounds[i] = new RectF();
             layers[i] = count - i;
             double[] inherited = task.getDoubleArray("motion");
-            states[i] = new RecentsMotionState(rect(source), inherited, initialBackdrop, initialWallpaperInset);
+            states[i] = new RecentsMotionState(rect(source), inherited, initialBackdrop, initialWallpaperInset, settings);
             if (inherited != null) {
                 inheritedHome = true;
                 states[i].adopt(backdropSpeed, insetSpeed);
@@ -270,7 +279,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
                 for (RecentsMotionState state : states) {
                     if (reopening) state.reopenFrame(seconds); else state.closeFrame(seconds);
                 }
-                if (seconds >= (reopening ? WindowTrajectory.OPEN_MILLIS : duration) / 1000.0) {
+                if (seconds >= (reopening ? openDuration : duration) / 1000.0) {
                     if (android.os.SystemClock.uptimeMillis() < launchDeadline) {
                         publish(null); queued = true; clock.postFrameCallback(this); return;
                     }

@@ -4,9 +4,9 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class MotionTimingTest {
-    @Test public void closingUsesCubicTimingWithTheSame260msDuration() {
+    @Test public void closingIsQuadraticAndShorterThanOld420msSettlement() {
         assertEquals(0f, MotionTiming.INSTANCE.closeWindow(0), 0f);
-        assertEquals(.15625f, MotionTiming.INSTANCE.closeWindow(.25f), 0f);
+        assertEquals(.75f, MotionTiming.INSTANCE.closeWindow(.5f), 0f);
         assertEquals(1f, MotionTiming.INSTANCE.closeWindow(1), 0f);
         assertEquals(260L, WindowMotionState.CLOSE_MILLIS);
         assertTrue(WindowMotionState.CLOSE_MILLIS < 420);

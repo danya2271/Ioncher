@@ -1,7 +1,7 @@
 package dev.ioncher.hook;
 
 import android.view.SurfaceControl;
-import dev.ioncher.bridge.BackdropMotion;
+import dev.ioncher.bridge.AnimationSettings;
 
 /** Scale around the viewport center, not the center of a potentially wide wallpaper. */
 final class WallpaperZoom {
@@ -22,7 +22,7 @@ final class WallpaperZoom {
     // Preserve the curve over the *whole* animation even if the fallback can only
     // zoom by 10%. Clamping the requested scale per frame would plateau at quarter depth.
     static float zoomOut(float inset, float platformInset) {
-        return 1f - (inset / BackdropMotion.OPEN_INSET) *
-            (Math.min(BackdropMotion.OPEN_INSET, platformInset) / platformInset);
+        return 1f - (inset / AnimationSettings.MAX_INSET) *
+            (Math.min(AnimationSettings.MAX_INSET, platformInset) / platformInset);
     }
 }

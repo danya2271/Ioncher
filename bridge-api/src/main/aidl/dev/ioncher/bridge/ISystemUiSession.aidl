@@ -16,4 +16,6 @@ interface ISystemUiSession {
     boolean resumeReturningApp(String component, in UserHandle user, long uptime, in ILaunchClaim claim);
     // Bounded icon artwork, published off the frame path; not an application screenshot.
     oneway void setHomeIconArtwork(String component, in Bitmap artwork);
+    // Fixed-size profile update from the authenticated launcher, never on the frame path.
+    oneway void setAnimationSettings(long revision, int openingZoom, int closingZoom, int blur, int speed);
 }

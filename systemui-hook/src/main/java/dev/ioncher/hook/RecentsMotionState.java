@@ -1,5 +1,6 @@
 package dev.ioncher.hook;
 
+import dev.ioncher.bridge.AnimationSettings;
 import dev.ioncher.bridge.BackdropMotion;
 import dev.ioncher.bridge.CloseMotion;
 import dev.ioncher.bridge.WindowTrajectory;
@@ -12,6 +13,7 @@ final class RecentsMotionState {
     final double[] pose;
     private final float[] source, geometry = new float[8], bounds = new float[4], originBounds = new float[4];
     private final double[] inherited;
+    private final AnimationSettings settings;
     private CloseMotion close;
     private WindowTrajectory opening;
     private float[] icon;
@@ -47,6 +49,11 @@ final class RecentsMotionState {
         this(source, initial, 1f, BackdropMotion.CLOSE_INSET);
     }
     RecentsMotionState(float[] source, double[] initial, float initialBackdrop, float initialWallpaperInset) {
+        this(source, initial, initialBackdrop, initialWallpaperInset, AnimationSettings.DEFAULT);
+    }
+    RecentsMotionState(float[] source, double[] initial, float initialBackdrop, float initialWallpaperInset,
+                       AnimationSettings settings) {
+        this.settings = settings;
         backdrop = backdropOrigin = initialBackdrop;
         wallpaperInset = wallpaperOrigin = initialWallpaperInset;
         if (source == null || source.length != 4) throw new IllegalArgumentException("Source required");
@@ -61,7 +68,7 @@ final class RecentsMotionState {
             true, rebased ? Math.max(-1, Math.min(1, originHorizontal + horizontal)) : horizontal, bounds);
         float eased = BackdropMotion.ease(progress);
         float opacity = BackdropMotion.interpolate(backdropOrigin, 1f, eased);
-        float inset = BackdropMotion.interpolate(wallpaperOrigin, BackdropMotion.CLOSE_INSET, eased);
+        float inset = BackdropMotion.interpolate(wallpaperOrigin, settings.closingInset(), eased);
         if (rebased) NativeMotion.rect(geometry, originProgress, true, originHorizontal, originBounds);
         double seconds = (nanos - time) / 1e9;
         boolean sampled = time != 0 && seconds >= .001 && seconds <= .1;
@@ -108,7 +115,7 @@ final class RecentsMotionState {
         continuing |= adopting();
         dragOverlap = null;
         close = new CloseMotion(pose, new double[]{target[0],target[1],target[2],target[3],0,0,size*.22},
-            Math.max(source[2]-source[0], source[3]-source[1]), speed, continuing);
+            Math.max(source[2]-source[0], source[3]-source[1]), speed, continuing, settings);
         retargetBackdrop(backdrop, wallpaperInset, continuing);
         return close.durationMillis();
     }
@@ -123,12 +130,12 @@ final class RecentsMotionState {
     void reopen(float initialBackdrop, float initialWallpaperInset, boolean continuing) {
         dragOverlap = null;
         retargetBackdrop(initialBackdrop, initialWallpaperInset, continuing);
-        opening = new WindowTrajectory(source, icon != null ? icon : source, true, pose, wallpaperInset, 0f, continuing);
+        opening = new WindowTrajectory(source, icon != null ? icon : source, true, pose, wallpaperInset, 0f, continuing, settings);
     }
     boolean reopenFrame(double seconds) {
         opening.advanceTo(seconds);
         opening.copySnapshot(pose);
-        sampleBackdrop(seconds, WindowTrajectory.OPEN_MILLIS, 1f, BackdropMotion.OPEN_INSET);
+        sampleBackdrop(seconds, opening.durationMillis(), 1f, settings.openingInset());
         return opening.settled();
     }
     private void retargetBackdrop(float opacity, float inset, boolean continuing) {
@@ -137,7 +144,7 @@ final class RecentsMotionState {
     }
     private void sampleBackdrop(double seconds, long duration, float opacity, float inset) {
         double t = Math.max(0, Math.min(1, seconds * 1000 / duration));
-        float eased = BackdropMotion.ease(t), slope = (float) (6 * t * (1-t) * 1000 / duration);
+        float eased = BackdropMotion.fade(t), slope = (float) (BackdropMotion.fadeSlope(t) * 1000 / duration);
         backdrop = BackdropMotion.interpolate(backdropFrom, opacity, eased);
         wallpaperInset = BackdropMotion.interpolate(wallpaperFrom, inset, eased);
         backdropSpeed = (opacity - backdropFrom) * slope;

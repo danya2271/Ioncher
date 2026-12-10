@@ -1,7 +1,7 @@
 package dev.ioncher.bridge;
 
 public final class Protocol {
-    public static final int VERSION = 17;
+    public static final int VERSION = 18;
     public static final int CAP_OBSERVE = 1;
     // Client capability only; the hook attach continues to advertise observation.
     public static final int CAP_OWN_TRANSITION = 1 << 1;
