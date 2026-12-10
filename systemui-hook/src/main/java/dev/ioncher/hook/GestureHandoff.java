@@ -15,6 +15,9 @@ final class GestureHandoff {
     private final java.util.Set<Integer> claimed = new java.util.HashSet<>();
     private SurfaceControl home;
     private Rect homeBounds;
+    private final GestureBackdrop backdrop = new GestureBackdrop();
+    void backdrop(GestureBackdrop value) { backdrop.inherit(value); }
+    void inheritBackdrop(GestureBackdrop target) { target.inherit(backdrop); }
     boolean hasMotion() { return !entries.isEmpty(); }
     void home(SurfaceControl surface, Rect bounds) {
         Parcel parcel = Parcel.obtain();
@@ -117,6 +120,7 @@ final class GestureHandoff {
         } finally { clear(); }
     }
     void clear() {
+        backdrop.clear();
         for (Entry entry : entries.values()) entry.leash().release(); entries.clear(); claimed.clear();
         if (home != null) { home.release(); home = null; homeBounds = null; }
     }

@@ -110,7 +110,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
     }
     private float progress, velocity, horizontal;
     private int destination = Protocol.GESTURE_DRAG;
-    private boolean queued, settling, reopening;
+    private boolean queued, settling, reopening, presented;
     private volatile boolean closed, endpoint, catchRequested, reopenRequested;
     private long generation;
     synchronized boolean canCatch() { return launchDeadline == 0 && !closed && !endpoint && !catchRequested && !reopenRequested; }
@@ -123,7 +123,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         if (closed || endpoint) return;
         generation++;
         catchRequested = false;
-        clock.removeFrameCallback(this); queued = false; settling = reopening = false; duration = 0;
+        clock.removeFrameCallback(this); queued = false; settling = reopening = false; presented = false; duration = 0;
         if (joining) {
             states[foreground].rebase();
             taskOpening[foreground] = false;
@@ -182,6 +182,16 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         if (closed || endpoint || settling) return;
         this.progress = progress; this.destination = destination; this.velocity = velocity; this.horizontal = horizontal;
         if (!queued) { queued = true; clock.postFrameCallback(this); }
+    }
+    /** A delivered input/target-ready sample need not wait for another vsync queue entry. */
+    synchronized void input(float progress, int destination, float velocity, float horizontal) {
+        if (closed || endpoint || settling) return;
+        update(progress, destination, velocity, horizontal);
+        // First pose and release respond now; ongoing MOVE still coalesces to vsync.
+        if (!presented || destination != Protocol.GESTURE_DRAG) {
+            clock.removeFrameCallback(this);
+            doFrame(System.nanoTime());
+        }
     }
     @Override public synchronized void doFrame(long nanos) {
         queued = false;
@@ -270,6 +280,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
             bounds[i].set((float)pose[0],(float)pose[2],(float)pose[4],(float)pose[6]);
             alpha[i] = (float)Math.max(0, Math.min(1, pose[8])); radius[i] = (float)Math.max(0, Math.min(4096, pose[12]));
         }
+        presented = true;
         output.frame(tasks, bounds, alpha, radius,
             (float)Math.max(0, Math.min(1, states[foreground >= 0 ? foreground : 0].pose[10])), destination, commit);
     }

@@ -13,6 +13,8 @@ final class RecentsAccess {
     volatile Object handler;
     volatile Executor executor;
     private Method start;
+    private record ShellThread(Executor executor, android.os.Looper looper) {}
+    private volatile ShellThread shellThread;
     private Class<?> runner;
     private Method asInterface;
     private Method transientLaunch, sourceInfo;
@@ -22,6 +24,13 @@ final class RecentsAccess {
     private boolean poseReady;
     private final java.util.Map<IBinder, GestureHandoff> handoffs = new java.util.concurrent.ConcurrentHashMap<>();
     boolean poseReady() { return poseReady; }
+    void execute(Runnable action) {
+        Executor shell = executor;
+        ShellThread owner = shellThread;
+        if (owner != null && shell == owner.executor() && owner.looper() != null &&
+            android.os.Looper.myLooper() == owner.looper()) action.run();
+        else shell.execute(action);
+    }
     void handoff(IBinder runner, GestureHandoff value) {
         if (handoffs.size() >= 1) throw new IllegalStateException("Gesture handoff already pending");
         handoffs.put(runner, value);
@@ -146,6 +155,7 @@ final class RecentsAccess {
         if (!ready() || shell == null) { failed.accept(new IllegalStateException("No Shell recents")); return; }
         enqueueStart(shell, alive, () -> {
             if (!ready()) throw new IllegalStateException("Shell recents recovery unavailable");
+            shellThread = new ShellThread(shell, android.os.Looper.myLooper());
             return intent.get();
         }, home -> {
             // A Binder death/cancel can arrive before this queue entry executes.

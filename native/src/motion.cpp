@@ -194,4 +194,63 @@ void recents_frame(std::span<const float> geometry, double progress, Destination
     output[count * 6] = static_cast<float>(depth);
     output[count * 6 + 1] = static_cast<float>(panel);
 }
+
+namespace {
+double smooth_unit(double v) { const double t = std::clamp(v, 0.0, 1.0); return t*t*(3-2*t); }
+double morph_shape(IconMorphSpec s, double size) {
+    const double contraction = s.full == s.icon ? 1 : std::clamp((s.full-size)/(s.full-s.icon), 0.0, 1.0);
+    const double near = 1-smooth_unit((size/s.icon-1)/2.5);
+    // .22f matches the public screen-space target used by Java/SurfaceControl.
+    return size*(.04+(static_cast<double>(.22f)-.04)*near)*smooth_unit(contraction/.18);
+}
+}
+IconMorphSample icon_morph(IconMorphSpec s, double size) {
+    for (double v : {s.full,s.icon,s.from,s.alpha,s.radius,size})
+        if (!std::isfinite(v)) throw std::invalid_argument("Non-finite morph");
+    if (s.full<1 || s.icon<1 || s.from<1 || size<1 || s.full>32768 || s.icon>32768 ||
+        s.from>32768 || size>32768 || s.alpha<0 || s.alpha>1 || s.radius<0 || s.radius>4096)
+        throw std::invalid_argument("Invalid morph");
+    const double to = s.opening ? s.full : s.icon;
+    const double p = s.from == to ? 1 : std::clamp((size-s.from)/(to-s.from),0.0,1.0);
+    if (p==0) return {s.alpha,s.radius};
+    if (p==1) return {s.opening?1.0:0.0, s.opening?0.0:std::min(4096.0,s.icon*static_cast<double>(.22f))};
+    const double base = smooth_unit((size/s.icon-1)/1.4), start = smooth_unit((s.from/s.icon-1)/1.4);
+    double alpha;
+    if (s.opening) {
+        const double blend = start<.999999 ? std::clamp((base-start)/(1-start),0.0,1.0) : smooth_unit(p/.18);
+        alpha = s.alpha+(1-s.alpha)*blend;
+    } else alpha = s.alpha*(start>1e-6 ? std::min(1.0,base/start) : 1-smooth_unit(p));
+    const double anchored = morph_shape(s,size)+(s.radius-morph_shape(s,s.from))*(1-smooth_unit(p));
+    return {alpha,std::clamp(anchored,0.0,std::min(4096.0,size/2))};
+}
+void backdrop_frame(std::span<double> state, int destination, double depth, double size,
+                    double icon_size, bool window, bool opening, bool joined) {
+    if (state.size()!=5 || destination<0 || destination>3 || !std::isfinite(depth) || depth<0 || depth>1 ||
+        !std::isfinite(size) || size<1 || size>32768 || !std::isfinite(icon_size) || icon_size<1 || icon_size>32768)
+        throw std::invalid_argument("Invalid backdrop input");
+    for (double v : state) if (!std::isfinite(v)) throw std::invalid_argument("Invalid backdrop state");
+    if (state[0]<0 || state[0]>1 || state[1]<0 || state[1]>1 || state[2]<0 || state[2]>1 ||
+        state[3]<-1 || state[3]>3 || std::floor(state[3])!=state[3] || (state[4]!=-1 && state[4]!=1))
+        throw std::invalid_argument("Unbounded backdrop state");
+    const bool home = window ? !opening : destination==1;
+    const double coverage = smooth_unit((size/icon_size-1)/2);
+    const double strength = window ? depth : smooth_unit(depth/.15f);
+    if (home) {
+        if (state[3]!=1) { state[1] = state[3]<0 ? strength : state[0]; state[2] = coverage; }
+        state[0] = state[1]*(state[2]>.00001f ? std::min(1.0,coverage/state[2]) : 0);
+        state[3] = 1;
+    } else if (window && opening) {
+        if (state[3]!=3) { state[1]=state[3]<0?depth:state[0]; state[2]=depth; }
+        const double progress=state[2]<1 ? std::clamp((depth-state[2])/(1-state[2]),0.0,1.0) : 1;
+        state[0]=state[1]+(1-state[1])*progress;
+        state[3]=3;
+    } else if (destination==0) {
+        // Re-catch starts at the inherited pose/depth, not at an unblurred desktop.
+        if (state[3]!=0) { state[1]=state[3]<0?0:state[0]; state[2]=state[3]<0?0:depth; }
+        const double progress=state[2]<1 ? std::clamp((depth-state[2])/(1-state[2]),0.0,1.0) : 0;
+        state[0]=state[1]+(1-state[1])*smooth_unit(progress/.15f);
+        state[3]=0;
+    } else { state[0]=strength; state[3]=destination; }
+    state[4] = (destination==2 || destination==3) && !joined ? -1 : 1;
+}
 }

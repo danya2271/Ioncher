@@ -1,18 +1,20 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.25-dev, protocol 17, versionCode 27**.
+adapter. Current development build: **0.1.26-dev, protocol 17, versionCode 28**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
-The 0.1.25 revision adds a size-driven window-to-icon blend and rounding: app content
-stays opaque until the near-icon interval, then fades over the exact HOME artwork.
-Launcher and transition images share one drawable painter, retaining activity-alias
-icons and adaptive masks rather than approximating them with the package icon. Icon
-artwork is published off the frame path and frozen for each transition. Timing (260ms
-close, 380ms open), finger tracking and wallpaper/HOME depth are unchanged. The previous
-blink-safe endpoint handoff, overlap-safe leases and fullscreen PiP admission remain.
-Protocol 17 requires updating all companion payloads together. Physical LSPosed gestures,
+The 0.1.26 revision restores closing-gesture backdrop blur above HOME (but below app
+and icon artwork). Blur develops early and remains until the near-icon interval instead
+of disappearing with desktop depth. Its envelope, fixed-kernel opacity, icon blend and
+corner profile use the host-testable C++ backend with a validated Java fallback. First
+input, release and re-catch poses publish without another frame wait; ongoing MOVE still
+coalesces to Shell vsync. Only a proven Shell executor/Looper pair can dispatch inline;
+completion and recovery retain their queues. Re-catches and window handoffs preserve
+blur strength. Optional history work follows the start
+request. The 260/380ms window timing, PiP refusal and blink-safe icon leases/handoff remain.
+Protocol 17 is unchanged; update companion payloads together. Physical LSPosed gestures,
 compositor ordering and Android 15–17/OEM runtime still need device verification.
 See `docs/COMPATIBILITY.md` and `docs/VERIFICATION.md` for test scope.
 
@@ -21,7 +23,7 @@ See `docs/COMPATIBILITY.md` and `docs/VERIFICATION.md` for test scope.
 * `launcher`: workspace, dock, folders, app library/search, Android icons, widget host
   and overview UI. Framework-private reflection stays outside this app.
 * `native`: host-testable gesture decisions, geometry, analytic springs, quadratic
-  closure and legacy input ownership policy. Android handles never enter the math core.
+  closure, icon morph, backdrop envelope and legacy input ownership policy. Android handles never enter the math core.
 * `bridge-api`: authenticated, bounded AIDL sessions and exactly-once transition leases.
 * `systemui-hook`: legacy Xposed API 82 and modern libxposed API 101 variants,
   WMShell adapters, input channels, watchdogs and surface transactions.
@@ -54,7 +56,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.25-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.26-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror

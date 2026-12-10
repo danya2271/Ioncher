@@ -94,6 +94,79 @@ public final class NativeMotion {
     private static void requireArray(double[] values, int length) {
         if (values == null || values.length != length) throw new IllegalArgumentException("Invalid motion array");
     }
+    /** Spec: full size, icon size, initial size, opening(0/1), initial alpha, initial radius. */
+    public static void iconMorph(double[] spec, double size, double[] out) {
+        requireArray(spec, 6); requireArray(out, 2);
+        for (double v : spec) finite(v);
+        finite(size);
+        if (spec[0] < 1 || spec[0] > 32768 || spec[1] < 1 || spec[1] > 32768 ||
+            spec[2] < 1 || spec[2] > 32768 || (spec[3] != 0 && spec[3] != 1) ||
+            spec[4] < 0 || spec[4] > 1 || spec[5] < 0 || spec[5] > 4096 || size < 1 || size > 32768)
+            throw new IllegalArgumentException("Invalid icon morph");
+        if (loaded) {
+            try { nativeIconMorph(spec, size, out); return; }
+            catch (LinkageError unavailable) { loaded = false; }
+        }
+        iconMorphJava(spec, size, out);
+    }
+    private static double unit(double v) { return Math.max(0, Math.min(1, v)); }
+    private static double smooth(double v) { double t = unit(v); return t*t*(3-2*t); }
+    private static double morphShape(double[] s, double size) {
+        double contraction = s[0] == s[1] ? 1 : unit((s[0]-size)/(s[0]-s[1]));
+        double near = 1-smooth((size/s[1]-1)/2.5);
+        return size*(.04+(IconMorph.ICON_RADIUS_FRACTION-.04)*near)*smooth(contraction/.18);
+    }
+    static void iconMorphJava(double[] s, double size, double[] out) {
+        boolean opening = s[3] == 1;
+        double to = opening ? s[0] : s[1], p = s[2] == to ? 1 : unit((size-s[2])/(to-s[2]));
+        if (p == 0) { out[0]=s[4]; out[1]=s[5]; return; }
+        if (p == 1) { out[0]=opening?1:0; out[1]=opening?0:Math.min(4096,s[1]*IconMorph.ICON_RADIUS_FRACTION); return; }
+        double base=smooth((size/s[1]-1)/1.4), start=smooth((s[2]/s[1]-1)/1.4);
+        if (opening) {
+            double blend=start<.999999?unit((base-start)/(1-start)):smooth(p/.18);
+            out[0]=s[4]+(1-s[4])*blend;
+        } else out[0]=s[4]*(start>1e-6?Math.min(1,base/start):1-smooth(p));
+        double anchored=morphShape(s,size)+(s[5]-morphShape(s,s[2]))*(1-smooth(p));
+        out[1]=Math.max(0,Math.min(Math.min(4096,size/2),anchored));
+    }
+    /** Caller-owned state: strength, inherited strength, inherited coverage/depth, previous destination, layer. */
+    public static void backdropFrame(double[] state, int destination, float depth, float size, float icon,
+                                     boolean window, boolean opening, boolean joined) {
+        requireArray(state, 5);
+        for (double v : state) finite(v);
+        finite(depth); finite(size); finite(icon);
+        if (destination < 0 || destination > 3 || depth < 0 || depth > 1 ||
+            size < 1 || size > 32768 || icon < 1 || icon > 32768 ||
+            state[0] < 0 || state[0] > 1 || state[1] < 0 || state[1] > 1 || state[2] < 0 || state[2] > 1 ||
+            state[3] < -1 || state[3] > 3 || Math.floor(state[3]) != state[3] || (state[4] != -1 && state[4] != 1))
+            throw new IllegalArgumentException("Invalid backdrop input/state");
+        if (loaded) {
+            try { nativeBackdropFrame(state, destination, depth, size, icon, window, opening, joined); return; }
+            catch (LinkageError unavailable) { loaded = false; }
+        }
+        backdropFrameJava(state, destination, depth, size, icon, window, opening, joined);
+    }
+    static void backdropFrameJava(double[] s, int destination, float depth, float size, float icon,
+                                  boolean window, boolean opening, boolean joined) {
+        boolean home=window?!opening:destination==1;
+        double coverage=smooth(((double)size/icon-1)/2), strength=window?depth:smooth(depth/(double).15f);
+        if (home) {
+            if (s[3]!=1) { s[1]=s[3]<0?strength:s[0]; s[2]=coverage; }
+            s[0]=s[1]*(s[2]>.00001f?Math.min(1,coverage/s[2]):0); s[3]=1;
+        } else if (window && opening) {
+            if (s[3]!=3) { s[1]=s[3]<0?depth:s[0]; s[2]=depth; }
+            double progress=s[2]<1?unit((depth-s[2])/(1-s[2])):1;
+            s[0]=s[1]+(1-s[1])*progress; s[3]=3;
+        } else if (destination==0) {
+            if (s[3]!=0) { s[1]=s[3]<0?0:s[0]; s[2]=s[3]<0?0:depth; }
+            double progress=s[2]<1?unit((depth-s[2])/(1-s[2])):0;
+            s[0]=s[1]+(1-s[1])*smooth(progress/(double).15f); s[3]=0;
+        } else { s[0]=strength; s[3]=destination; }
+        s[4]=(destination==2 || destination==3) && !joined?-1:1;
+    }
+    private static native void nativeIconMorph(double[] spec, double size, double[] out);
+    private static native void nativeBackdropFrame(double[] state, int destination, float depth, float size,
+                                                    float icon, boolean window, boolean opening, boolean joined);
     private static final long MAX_TIME = 9007199254740991L;
     private static void gestureState(double[] state) {
         requireArray(state, 15);

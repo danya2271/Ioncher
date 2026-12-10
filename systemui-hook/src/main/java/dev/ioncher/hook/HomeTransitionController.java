@@ -191,6 +191,7 @@ final class HomeTransitionController {
         final SurfaceControl wrapper;
         final Method remove, corners;
         final BackdropBlur blur;
+        final GestureBackdrop backdropStrength = new GestureBackdrop();
         final Object callback;
         final Method finish;
         SurfaceControl.Transaction finishTransaction;
@@ -258,7 +259,10 @@ final class HomeTransitionController {
                             backdrop.offset().y - candidate.homeBounds().height() * .0425f * d);
                 }
                 if (blurLayer != null && blurLayer.isValid())
-                    blur.apply(tx, blurLayer, d);
+                    blur.apply(tx, blurLayer, backdropStrength.window(
+                        localMotion == null ? candidate.opening() : localMotion.opening(), d,
+                        Math.min(frame.bounds().width(), frame.bounds().height()),
+                        Math.min(candidate.icon().width(), candidate.icon().height())));
                 if (frame.committed() != null) tx.addTransactionCommittedListener(frameExecutor, () -> {
                     if (lease.isDone()) return;
                     try { frame.committed().committed(id); }
@@ -453,6 +457,7 @@ final class HomeTransitionController {
             if (parent != null && parent.group.backdropOwner != null) {
                 Owned backdrop = parent.group.backdropOwner;
                 synchronized (backdrop) { if (backdrop.presented != null) initialDepth = backdrop.presented.depth(); }
+                owned.backdropStrength.inherit(backdrop.backdropStrength);
             }
             if (active.putIfAbsent(owned.token, owned) != null) { discard(wrapper, remove); return false; }
             if (!main.postDelayed(owned.timeout, 900)) {
@@ -528,7 +533,8 @@ final class HomeTransitionController {
             owned.blurLayer = buildLayer(candidate.root(), "Ioncher backdrop blur", true);
             start.setLayer(owned.blurLayer, 60).setCrop(owned.blurLayer, homeBounds)
                 .setAlpha(owned.blurLayer, 1f).setVisibility(owned.blurLayer, true);
-            owned.blur.apply(start, owned.blurLayer, initialDepth);
+            owned.blur.apply(start, owned.blurLayer,
+                owned.backdropStrength.initialized() ? owned.backdropStrength.strength() : initialDepth);
             client.depth(owned.backdrops.isEmpty() ? initialDepth : 0f);
             if (candidate.opening()) {
                 Rect bounds = candidate.bounds(), icon = candidate.icon();
@@ -661,8 +667,10 @@ final class HomeTransitionController {
                     }
                 }
                 Owned backdrop = owner.group.backdropOwner;
-                if (preserve && handoff.hasMotion() && backdrop != null)
+                if (preserve && handoff.hasMotion() && backdrop != null) {
                     handoff.home(backdrop.candidate.home(), backdrop.candidate.homeBounds());
+                    handoff.backdrop(backdrop.backdropStrength);
+                }
             } catch (RuntimeException error) {
                 handoff.clear();
                 for (Owned member : owner.group.members()) member.gestureHandoff = false;

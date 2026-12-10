@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-09. Version 0.1.25-dev, protocol 17, versionCode 27.
+Updated: 2026-12-09. Version 0.1.26-dev, protocol 17, versionCode 28.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,40 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.25 size-driven icon morph
+## Current 0.1.26 closing blur and response
+
+The recents effect layer previously sat below HOME; it could blur wallpaper but not the
+desktop buffer above it. Its strength also followed desktop depth down throughout HOME
+settlement. Closing now places the effect above HOME and below app/artwork, ramps blur
+early during DRAG, and retains inherited strength until the window is near icon size.
+The HOME endpoint clears blur. Non-joined RECENTS/CANCEL moves the effect below HOME so
+its overview cards remain sharp. Normal window close uses the same size envelope; the
+ordinary fresh window-opening depth curve and 260/380ms timing remain unchanged.
+Re-catches, merged owners and window-to-gesture handoffs copy only bounded numeric blur
+state; opening reversals anchor the presented strength instead of jumping to depth.
+
+C++ computes size-driven alpha/corners and the blur envelope/opacity; caller-owned small
+numeric buffers and stack-only JNI copies avoid per-frame native allocation. Android
+Binder, Choreographer, private framework reflection, SurfaceControl, input ownership and
+completion/watchdogs remain in systemui-hook. Java reference math remains as a validated
+fallback when the native library cannot load; standalone HOME is not made dependent on JNI.
+No new private native pointers, surface-handle storage, scheduler or SELinux change is used.
+
+The first target-ready sample, release and first re-catch pose publish immediately on
+Shell rather than waiting for another vsync entry. Ongoing MOVE remains coalesced to the
+frame clock. Inline dispatch requires the exact executor/Looper pair observed during a
+live start request; unknown/replaced executors and foreign callers retain Shell's queue.
+Recovery and completion still enqueue. Optional catalogue work follows the start request.
+Diagnostics record admission, target-ready, input-queue and first-frame intervals, not
+surface capabilities. These changes remove local waits, not WMShell target acquisition,
+input direction lock/slop or HOME's icon-free/revealed-frame acknowledgement.
+
+No physical LSPosed phone is connected. Real gesture latency, blur composition/pacing,
+rapid merged-window/PiP handoff and OEM cross-window blur support still require device
+verification; the AOSP 14 emulator does not establish injected visual quality. Android
+15–17 remain unverified. Protocol 17 is unchanged; update companion payloads together.
+
+## 0.1.25 size-driven icon morph
 
 Window and gesture HOME settlement now share a size-driven app/artwork blend. App content
 stays opaque while the short edge is above 2.4 times the destination icon size; during the

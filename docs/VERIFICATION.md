@@ -1,5 +1,38 @@
 # Verification — 2026-12-09
 
+## 0.1.26-dev / protocol 17 / versionCode 28
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/gesture-blur/final-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **34**, bridge **40**, hook **27 legacy + 27 modern**.
+* Android 14 / API 34 x86_64 instrumentation: launcher **62/62**, hook **100/100**,
+  provider **2/2** (**164 total**).
+* The new host C++ appearance suite verifies monotonic size-driven alpha, bounded
+  corners, exact endpoints, reversal, early blur, near-icon blur fade, overview layer
+  selection, re-catch/reopening continuity and rejected-input non-mutation.
+* Both APK processes explicitly require JNI and compare icon morph and stateful blur
+  samples against the Java reference. Missing symbols/fallback cannot satisfy these
+  tests. Window-to-gesture blur transfer copies independent numeric state and clears
+  stale state; it does not add surface capability publication.
+* Android Shell-clock tests verify first input, release and re-catch publish inline,
+  ongoing MOVE coalesces to vsync, and closed motion stops writing. Dispatch tests
+  verify exact executor/Looper identity, unknown/replaced executors, foreign callers,
+  and callback exceptions without retry. Existing icon handoff, fullscreen PiP,
+  joined-motion, caller authentication and input recovery regressions passed.
+* Installer checks **11/11**, both LSPosed APK builds, Android lint, ARM64/x86_64 native
+  libraries, matching APK signers, zip alignment, KernelSU payload and checksums passed.
+* ZIP: `dist/Ioncher-0.1.26-dev-kernelsu.zip` (**5,003,200 bytes**), SHA-256
+  `7ca0146b58f7ebf54d5cc49bd18e954aed4defe08787cf79e992469694aff5ca`.
+
+The AOSP Android 14 emulator was the only connected device, without LSPosed injection.
+Tests verify production numeric/IPC/clock contracts, not physical blur composition,
+end-to-end gesture latency or compositor pacing. Actual WMShell target acquisition and
+HOME's icon-free/revealed-frame acknowledgement still remain asynchronous. Physical
+LSPosed, Android 15–17 and OEM behavior remain unverified as described in COMPATIBILITY.
+Protocol 17 is unchanged; update companion payloads together. Generated artifacts and
+local SDK/signing material are not committed.
+
 ## 0.1.25-dev / protocol 17 / versionCode 27
 
 Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

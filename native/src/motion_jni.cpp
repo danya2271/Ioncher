@@ -161,3 +161,32 @@ Java_dev_ioncher_bridge_NativeMotion_nativeRecentsFrame(JNIEnv* env, jclass, jfl
         env->SetFloatArrayRegion(output, 0, count * 6 + 2, result.data());
     } catch (const std::exception& error) { fail(env, error.what()); }
 }
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativeIconMorph(JNIEnv* env, jclass, jdoubleArray spec,
+        jdouble size, jdoubleArray output) {
+    if (!spec || !output || env->GetArrayLength(spec)!=6 || env->GetArrayLength(output)!=2) {
+        fail(env,"Invalid morph buffers"); return;
+    }
+    std::array<jdouble,6> values{};
+    env->GetDoubleArrayRegion(spec,0,6,values.data());
+    if (env->ExceptionCheck()) return;
+    if (values[3]!=0 && values[3]!=1) { fail(env,"Invalid morph direction"); return; }
+    try {
+        auto sample=ioncher::icon_morph({values[0],values[1],values[2],values[3]==1,values[4],values[5]},size);
+        const jdouble out[]{sample.alpha,sample.radius};
+        env->SetDoubleArrayRegion(output,0,2,out);
+    } catch (const std::exception& e) { fail(env,e.what()); }
+}
+extern "C" JNIEXPORT void JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativeBackdropFrame(JNIEnv* env, jclass, jdoubleArray state,
+        jint destination, jfloat depth, jfloat size, jfloat icon, jboolean window, jboolean opening, jboolean joined) {
+    if (!state || env->GetArrayLength(state)!=5) { fail(env,"Invalid backdrop buffer"); return; }
+    std::array<jdouble,5> values{};
+    env->GetDoubleArrayRegion(state,0,5,values.data());
+    if (env->ExceptionCheck()) return;
+    try {
+        ioncher::backdrop_frame(values,destination,depth,size,icon,window,opening,joined);
+        env->SetDoubleArrayRegion(state,0,5,values.data());
+    } catch (const std::exception& e) { fail(env,e.what()); }
+}

@@ -26,6 +26,43 @@ public class ShellRecentsMotionTest {
         task.putParcelable("icon",new Rect(80,1600,220,1740));
         return task;
     }
+    @Test public void firstInputAndReleasePublishInlineWhileMovesCoalesceToVsync() throws Exception {
+        HandlerThread thread = new HandlerThread("ShellInputLatencyTest"); thread.start();
+        Handler shell = new Handler(thread.getLooper());
+        var finished = new CountDownLatch(1); var failure = new AtomicReference<Throwable>();
+        shell.post(() -> {
+            ShellRecentsMotion motion = null;
+            try {
+                var frames = new AtomicInteger(); var last = new AtomicReference<RectF>();
+                motion = new ShellRecentsMotion(List.of(task()), new ShellRecentsMotion.Output() {
+                    @Override public void frame(int[] ids, RectF[] b, float[] a, float[] r, float d, int target, IFrameCommit c) {
+                        assertSame(thread.getLooper(), android.os.Looper.myLooper());
+                        last.set(new RectF(b[0])); frames.incrementAndGet();
+                    }
+                    @Override public void takeover(Bundle[] p, float v, int d, float s, float h) { fail("Unexpected handoff"); }
+                    @Override public void complete(boolean home) { fail("Unexpected endpoint"); }
+                    @Override public void failed() { fail("Input motion failed"); }
+                });
+                motion.input(.2f, Protocol.GESTURE_DRAG, 2, 0);
+                assertEquals("First pose waited for another vsync", 1, frames.get());
+                assertTrue(last.get().width() < 1080);
+                for (int i = 0; i < 10; i++) motion.input(.3f+i*.01f, Protocol.GESTURE_DRAG, 2, 0);
+                assertEquals("MOVE wrote outside the frame clock", 1, frames.get());
+                motion.input(.4f, Protocol.GESTURE_HOME, 3, 0);
+                assertEquals("Release waited for another vsync", 2, frames.get());
+                RectF before = new RectF(last.get());
+                assertTrue(motion.requestCatch()); motion.catchGesture();
+                motion.input(0, Protocol.GESTURE_DRAG, 0, 0);
+                assertEquals("Caught gesture waited for another vsync", 3, frames.get());
+                assertEquals("Catch reset the visible pose", before, last.get());
+                motion.close(); motion.input(.5f, Protocol.GESTURE_HOME, 3, 0);
+                assertEquals("Closed motion published input", 3, frames.get());
+            } catch (Throwable error) { failure.set(error); }
+            finally { if (motion != null) motion.close(); finished.countDown(); }
+        });
+        try { assertTrue(finished.await(2, TimeUnit.SECONDS)); if (failure.get()!=null) throw new AssertionError(failure.get()); }
+        finally { thread.quitSafely(); thread.join(1000); }
+    }
     @Test public void homeMovesAndCompletesOnShellWithoutLauncherOrUiFrames() throws Exception {
         HandlerThread thread = new HandlerThread("ShellMotionTest"); thread.start();
         Handler shell = new Handler(thread.getLooper());
