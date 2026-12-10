@@ -29,4 +29,19 @@ public class NativeAppearanceTest {
         state[3]=1.5;
         assertThrows(IllegalArgumentException.class,()->NativeMotion.backdropFrame(state,0,0,600,140,false,false,false));
     }
+    @Test public void homeAnchorIsBoundedAndEndpointAtIconIsAlwaysZero() {
+        double[] state={1,1,32768,1,1};
+        NativeMotion.backdropFrame(state,1,0,140,140,true,false,true);
+        assertEquals(0,state[0],0);
+        state[2]=32769;
+        double[] before=state.clone();
+        assertThrows(IllegalArgumentException.class,()->NativeMotion.backdropFrame(state,1,0,500,140,true,false,true));
+        assertArrayEquals(before,state,0);
+        state[2]=2;state[3]=0;
+        assertThrows(IllegalArgumentException.class,()->NativeMotion.backdropFrame(state,0,0,500,140,false,false,false));
+        state[2]=0;state[3]=1;
+        NativeMotion.backdropFrame(state,1,0,140,140,true,false,true);
+        assertEquals(0,state[0],0);
+    }
+
 }

@@ -229,15 +229,20 @@ void backdrop_frame(std::span<double> state, int destination, double depth, doub
         !std::isfinite(size) || size<1 || size>32768 || !std::isfinite(icon_size) || icon_size<1 || icon_size>32768)
         throw std::invalid_argument("Invalid backdrop input");
     for (double v : state) if (!std::isfinite(v)) throw std::invalid_argument("Invalid backdrop state");
-    if (state[0]<0 || state[0]>1 || state[1]<0 || state[1]>1 || state[2]<0 || state[2]>1 ||
+    if (state[0]<0 || state[0]>1 || state[1]<0 || state[1]>1 || state[2]<0 ||
+        state[2]>(state[3]==1 ? 32768 : 1) ||
         state[3]<-1 || state[3]>3 || std::floor(state[3])!=state[3] || (state[4]!=-1 && state[4]!=1))
         throw std::invalid_argument("Unbounded backdrop state");
     const bool home = window ? !opening : destination==1;
-    const double coverage = smooth_unit((size/icon_size-1)/2);
+    const double remaining_size = std::max(0.0, size-icon_size);
     const double strength = window ? depth : smooth_unit(depth/.15f);
     if (home) {
-        if (state[3]!=1) { state[1] = state[3]<0 ? strength : state[0]; state[2] = coverage; }
-        state[0] = state[1]*(state[2]>.00001f ? std::min(1.0,coverage/state[2]) : 0);
+        if (state[3]!=1) { state[1] = state[3]<0 ? strength : state[0]; state[2] = remaining_size; }
+        // Spread blur over the whole remaining close, not the last few icon-sized frames.
+        // Quadratic ease-out leaves (1-t)^2 of the size gap: sqrt restores a broad fade.
+        // BackdropBlur applies the single opacity smoothstep, with flat endpoint slopes.
+        const double remaining = state[2]>0 ? std::clamp(remaining_size/state[2],0.0,1.0) : 0;
+        state[0] = state[1]*std::sqrt(remaining);
         state[3] = 1;
     } else if (window && opening) {
         if (state[3]!=3) { state[1]=state[3]<0?depth:state[0]; state[2]=depth; }

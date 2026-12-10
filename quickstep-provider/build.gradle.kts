@@ -6,8 +6,8 @@ android {
         applicationId = "dev.ioncher.quickstep"
         minSdk = 34
         targetSdk = 37
-        versionCode = 28
-        versionName = "0.1.26-dev"
+        versionCode = 29
+        versionName = "0.1.27-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {

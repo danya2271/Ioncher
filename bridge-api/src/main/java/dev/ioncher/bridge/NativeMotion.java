@@ -129,7 +129,7 @@ public final class NativeMotion {
         double anchored=morphShape(s,size)+(s[5]-morphShape(s,s[2]))*(1-smooth(p));
         out[1]=Math.max(0,Math.min(Math.min(4096,size/2),anchored));
     }
-    /** Caller-owned state: strength, inherited strength, inherited coverage/depth, previous destination, layer. */
+    /** Caller-owned state: strength, inherited strength, initial remaining size/depth, previous destination, layer. */
     public static void backdropFrame(double[] state, int destination, float depth, float size, float icon,
                                      boolean window, boolean opening, boolean joined) {
         requireArray(state, 5);
@@ -137,7 +137,7 @@ public final class NativeMotion {
         finite(depth); finite(size); finite(icon);
         if (destination < 0 || destination > 3 || depth < 0 || depth > 1 ||
             size < 1 || size > 32768 || icon < 1 || icon > 32768 ||
-            state[0] < 0 || state[0] > 1 || state[1] < 0 || state[1] > 1 || state[2] < 0 || state[2] > 1 ||
+            state[0] < 0 || state[0] > 1 || state[1] < 0 || state[1] > 1 || state[2] < 0 || state[2] > (state[3] == 1 ? 32768 : 1) ||
             state[3] < -1 || state[3] > 3 || Math.floor(state[3]) != state[3] || (state[4] != -1 && state[4] != 1))
             throw new IllegalArgumentException("Invalid backdrop input/state");
         if (loaded) {
@@ -149,10 +149,11 @@ public final class NativeMotion {
     static void backdropFrameJava(double[] s, int destination, float depth, float size, float icon,
                                   boolean window, boolean opening, boolean joined) {
         boolean home=window?!opening:destination==1;
-        double coverage=smooth(((double)size/icon-1)/2), strength=window?depth:smooth(depth/(double).15f);
+        double remainingSize=Math.max(0,(double)size-icon), strength=window?depth:smooth(depth/(double).15f);
         if (home) {
-            if (s[3]!=1) { s[1]=s[3]<0?strength:s[0]; s[2]=coverage; }
-            s[0]=s[1]*(s[2]>.00001f?Math.min(1,coverage/s[2]):0); s[3]=1;
+            if (s[3]!=1) { s[1]=s[3]<0?strength:s[0]; s[2]=remainingSize; }
+            double remaining=s[2]>0?unit(remainingSize/s[2]):0;
+            s[0]=s[1]*Math.sqrt(remaining); s[3]=1;
         } else if (window && opening) {
             if (s[3]!=3) { s[1]=s[3]<0?depth:s[0]; s[2]=depth; }
             double progress=s[2]<1?unit((depth-s[2])/(1-s[2])):1;

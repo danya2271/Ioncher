@@ -1,21 +1,19 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.26-dev, protocol 17, versionCode 28**.
+adapter. Current development build: **0.1.27-dev, protocol 17, versionCode 29**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
-The 0.1.26 revision restores closing-gesture backdrop blur above HOME (but below app
-and icon artwork). Blur develops early and remains until the near-icon interval instead
-of disappearing with desktop depth. Its envelope, fixed-kernel opacity, icon blend and
-corner profile use the host-testable C++ backend with a validated Java fallback. First
-input, release and re-catch poses publish without another frame wait; ongoing MOVE still
-coalesces to Shell vsync. Only a proven Shell executor/Looper pair can dispatch inline;
-completion and recovery retain their queues. Re-catches and window handoffs preserve
-blur strength. Optional history work follows the start
-request. The 260/380ms window timing, PiP refusal and blink-safe icon leases/handoff remain.
-Protocol 17 is unchanged; update companion payloads together. Physical LSPosed gestures,
-compositor ordering and Android 15–17/OEM runtime still need device verification.
+The 0.1.27 revision softens closing blur: the previous near-icon envelope kept full blur
+for much of the return, then removed it in a short interval. Blur now fades over the
+whole remaining close using the native size-gap envelope and a single composed opacity
+smoothstep. Fresh quadratic window closes reach half blur at the midpoint, with a soft
+beginning and end; gesture release and reversals keep the current strength. Opening blur,
+app/icon morph, 260/380ms window timing, input response, blur layers, icon leases and the
+blink-safe endpoint handoff are unchanged. Protocol 17 is unchanged; update companion
+payloads together. Physical LSPosed appearance, compositor pacing and Android 15–17/OEM
+runtime still need device verification.
 See `docs/COMPATIBILITY.md` and `docs/VERIFICATION.md` for test scope.
 
 ## Components
@@ -56,7 +54,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.26-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.27-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror

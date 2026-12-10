@@ -1,5 +1,6 @@
 #include "ioncher/motion.hpp"
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -13,7 +14,45 @@ template <class F> static void rejects(F action) {
     try { action(); check(false, "Malformed appearance input accepted"); }
     catch (const std::invalid_argument&) {}
 }
+// Exercise the applied region opacity, not just the intermediate strength.
+static void smooth_close() {
+    for (double hz : {60., 90., 120.}) for (double duration : {.14, .26})
+    for (double start : {1080., 800., 360., 141.}) for (double speed : {0., 2., 3.}) {
+        const double icon = 140, gap = start-icon;
+        const std::array<double, 3> initial{start, -speed*gap/duration, icon};
+        std::array<double, 3> pose{};
+        std::array<double, 5> state{0, 0, 0, -1, 1};
+        ioncher::backdrop_frame(state,1,1,start,icon,true,false,true);
+        double previous = 1, time = 0;
+        while (time < duration) {
+            time = std::min(duration, time+1/hz);
+            ioncher::quadratic_frame(initial,time,duration,true,pose);
+            ioncher::backdrop_frame(state,1,0,pose[0],icon,true,false,true);
+            const double opacity = ioncher::reveal_curve(state[0],0,1);
+            check(opacity>=0 && opacity<=previous, "Applied blur fade is not monotonic");
+            check(previous-opacity < .25*60/hz, "Blur fade concentrated into too few frames");
+            previous = opacity;
+        }
+        check(previous==0, "Closing endpoint retained blur");
+        state = {0, 0, 0, -1, 1};
+        ioncher::backdrop_frame(state,1,1,start,icon,true,false,true);
+        ioncher::quadratic_frame(initial,duration/2,duration,true,pose);
+        ioncher::backdrop_frame(state,1,0,pose[0],icon,true,false,true);
+        const double midpoint = ioncher::reveal_curve(state[0],0,1);
+        check(midpoint>.25 && midpoint<.81, "Blur did not fade through the middle of closing");
+    }
+    // Baseline quadratic close should yield one temporal smoothstep, not nested late fades.
+    std::array<double, 5> state{0, 0, 0, -1, 1};
+    ioncher::backdrop_frame(state,1,1,1080,140,true,false,true);
+    for (int i=0; i<=100; ++i) {
+        const double t=i/100., remaining=1-t;
+        ioncher::backdrop_frame(state,1,0,140+940*remaining*remaining,140,true,false,true);
+        check(std::abs(ioncher::reveal_curve(state[0],0,1)-ioncher::reveal_curve(remaining,0,1))<1e-12,
+              "Quadratic close opacity is not the broad smoothstep");
+    }
+}
 int main() {
+    smooth_close();
     for (double icon : {1., 48., 140., 200.}) {
         const ioncher::IconMorphSpec closing{1080, icon, 1080, false, 1, 0};
         double previous_alpha = 1;
@@ -39,7 +78,7 @@ int main() {
     ioncher::backdrop_frame(state, 1, .15, 950, 140, false, false, false);
     const double inherited = state[0];
     ioncher::backdrop_frame(state, 1, 0, 600, 140, false, false, false);
-    check(state[0]==inherited, "HOME depth erased blur too early");
+    check(state[0]>inherited*.5 && state[0]<inherited, "Blur did not fade across the remaining close");
     for (int size = 600; size >= 140; --size) {
         const double before = state[0];
         ioncher::backdrop_frame(state, 1, 0, size, 140, false, false, false);
@@ -56,7 +95,7 @@ int main() {
     check(state[0]==.8,"Working window opening blur changed");
     ioncher::backdrop_frame(state,1,.8,1000,140,true,false,true);
     ioncher::backdrop_frame(state,1,0,600,140,true,false,true);
-    check(state[0]==.8,"Reversed window lost inherited blur");
+    check(state[0]>0 && state[0]<.8,"Reversed window did not fade inherited blur");
     ioncher::backdrop_frame(state,1,0,140,140,true,false,true);
     check(state[0]==0,"Window left HOME blurred");
     state = {0, 0, 0, -1, 1};

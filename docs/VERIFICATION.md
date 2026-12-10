@@ -1,5 +1,34 @@
 # Verification — 2026-12-09
 
+## 0.1.27-dev / protocol 17 / versionCode 29
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/blur-fade/final-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **34**, bridge **41**, hook **28 legacy + 28 modern**.
+* Android 14 / API 34 x86_64 instrumentation: launcher **63/63**, hook **101/101**,
+  provider **2/2** (**166 total**).
+* Host tests sample the applied blur-region opacity along quadratic closes at
+  **60/90/120Hz**, **140/260ms**, multiple incoming speeds and short remaining size gaps.
+  They verify monotonic clearing, distributed per-frame changes, a broad midpoint fade,
+  exact-zero endpoints and the ordinary quadratic close's single temporal smoothstep.
+* JVM tests use production WindowTrajectory and RecentsMotionState settlement rather
+  than only synthetic size samples. Existing release/re-catch/reversal, handoff, layer,
+  input and icon-lifetime regressions pass; opening blur and timings are unchanged.
+* Both APK processes require JNI and compare the updated native envelope with the Java
+  reference. New JNI tests sample composed opacity across refresh rates and size gaps.
+  Validation covers bounded HOME size anchors and rejects malformed state without writes.
+* Installer checks **11/11**, both LSPosed APK builds, Android lint, ARM64/x86_64 native
+  libraries, matching APK signers, zip alignment, KernelSU payload and checksums passed.
+* ZIP: `dist/Ioncher-0.1.27-dev-kernelsu.zip` (**4,993,980 bytes**), SHA-256
+  `3e1c30cea06d8d22678ac3b1b9d250450bb6ad33942ff505da7c9d38b13f7019`.
+
+Only the AOSP Android 14 emulator without LSPosed injection was connected. Mathematical
+frame samples verify the envelope, not physical display pacing or OEM blur composition.
+Physical smoothness, Android 15–17 and OEM behavior remain unverified, as recorded in
+COMPATIBILITY. Protocol 17 is unchanged; companion payloads should be updated together.
+Generated artifacts, local SDK settings and signing material are not committed.
+
 ## 0.1.26-dev / protocol 17 / versionCode 28
 
 Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

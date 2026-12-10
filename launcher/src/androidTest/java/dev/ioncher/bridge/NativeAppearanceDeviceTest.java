@@ -52,6 +52,26 @@ public class NativeAppearanceDeviceTest {
         }
         assertTrue("Missing symbol selected fallback",NativeMotion.available());
     }
+    @Test public void closingBlurUsesTheWholeSettlementInsteadOfOnlyTheIconInterval() {
+        assertTrue(NativeMotion.available());
+        for (int hz : new int[]{60,90,120}) for (float start : new float[]{1080,800,360,141}) {
+            double[] actual={0,0,0,-1,1}, expected=actual.clone();
+            sample(actual,expected,1,1,start,140,true,false,true);
+            float previous=1;
+            int frames=(int)Math.ceil(.260*hz);
+            for (int i=1;i<=frames;i++) {
+                double t=Math.min(1,i/(hz*.260)), remaining=1-t;
+                float size=(float)(140+(start-140)*remaining*remaining);
+                sample(actual,expected,1,(float)(remaining*remaining),size,140,true,false,true);
+                float opacity=NativeMotion.reveal((float)actual[0],0,1);
+                assertTrue(opacity>=0 && opacity<=previous);
+                assertTrue("Native closing blur jumped",previous-opacity<.14*60/hz);
+                previous=opacity;
+            }
+            assertEquals(0,previous,0);
+        }
+        assertTrue("Missing JNI symbol selected fallback",NativeMotion.available());
+    }
     private static void sample(double[] actual,double[] expected,int destination,float depth,float size,float icon,
                                boolean window,boolean opening,boolean joined) {
         NativeMotion.backdropFrame(actual,destination,depth,size,icon,window,opening,joined);

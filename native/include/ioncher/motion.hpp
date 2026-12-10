@@ -46,7 +46,7 @@ void recents_frame(std::span<const float> geometry, double progress, Destination
 struct IconMorphSpec { double full, icon, from; bool opening; double alpha, radius; };
 struct IconMorphSample { double alpha, radius; };
 IconMorphSample icon_morph(IconMorphSpec spec, double size);
-// {strength, inherited HOME strength, inherited coverage, previous destination, layer}
+// {strength, inherited strength, initial remaining size/depth, previous destination, layer}
 // Caller-owned numeric state; no Android objects/handles, no allocation per frame.
 void backdrop_frame(std::span<double> state, int destination, double depth, double size,
                     double icon_size, bool window, bool opening, bool joined);

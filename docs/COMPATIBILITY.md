@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-09. Version 0.1.26-dev, protocol 17, versionCode 28.
+Updated: 2026-12-09. Version 0.1.27-dev, protocol 17, versionCode 29.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,35 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.26 closing blur and response
+## Current 0.1.27 smooth closing blur
+
+User testing reported abrupt blur removal in 0.1.26. The near-icon coverage curve held
+full blur until the short edge fell below three icon sizes. Combined with the fixed
+blur region's opacity smoothstep, this compressed visible clearing into a short part of
+the already fast close. The native HOME envelope now captures the remaining short-edge
+gap to the icon and fades throughout that gap. Its square-root correction compensates
+for quadratic ease-out geometry; the existing compositor-opacity smoothstep then yields
+a broad smooth fade rather than two nested late curves. A fresh 260ms quadratic close
+has 50% composed blur at 130ms, flat opacity slopes at both ends and exact zero at HOME.
+
+Window and gesture closes use the same envelope. Incoming blur strength is retained at
+release, re-catch, opening reversal and numeric handoff; a partial or fast close uses its
+own remaining gap, not a fixed icon-sized interval. Opening blur, app/artwork blend,
+window geometry and duration, gesture decisions, input dispatch, layer order and the
+icon-free/revealed-frame acknowledgement paths are unchanged. No extra animation tail
+or completion delay is introduced. The numeric state is still bounded and caller-owned;
+its HOME anchor is now a size gap (at most 32768), while other modes retain unit depth.
+Java fallback and JNI use the same formula. No surface capability or private pointer is
+added to the native core; normal HOME without the bridge is unaffected.
+
+Host/JVM tests sample composed blur along production quadratic and gesture trajectories
+at 60/90/120Hz, including fast settlements and short remaining gaps. Android tests require
+working JNI in both APK processes. These are mathematical/contract checks, not proof of
+physical blur quality. Only an AOSP Android 14 emulator without LSPosed is connected;
+physical LSPosed composition, OEM blur support and Android 15–17 remain unverified.
+Protocol 17 is unchanged; update all companion payloads together.
+
+## 0.1.26 closing blur and response
 
 The recents effect layer previously sat below HOME; it could blur wallpaper but not the
 desktop buffer above it. Its strength also followed desktop depth down throughout HOME
