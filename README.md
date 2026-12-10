@@ -1,19 +1,17 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.27-dev, protocol 17, versionCode 29**.
+adapter. Current development build: **0.1.28-dev, protocol 17, versionCode 30**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
-The 0.1.27 revision softens closing blur: the previous near-icon envelope kept full blur
-for much of the return, then removed it in a short interval. Blur now fades over the
-whole remaining close using the native size-gap envelope and a single composed opacity
-smoothstep. Fresh quadratic window closes reach half blur at the midpoint, with a soft
-beginning and end; gesture release and reversals keep the current strength. Opening blur,
-app/icon morph, 260/380ms window timing, input response, blur layers, icon leases and the
-blink-safe endpoint handoff are unchanged. Protocol 17 is unchanged; update companion
-payloads together. Physical LSPosed appearance, compositor pacing and Android 15–17/OEM
-runtime still need device verification.
+Ioncher now drives wallpaper zoom and backdrop blur with one smooth curve over the
+full window transition. Opening zooms by half the previous maximum (+4.25%) and
+fades blur in over 380ms. Returning HOME starts at the opening endpoint and fades
+both back to normal over the 260ms close or the remaining gesture settlement. A
+reversal starts from the current backdrop; app/icon geometry and icon handoff are
+unchanged. Protocol 17 is unchanged; update companion payloads together. Physical
+LSPosed appearance and Android 15–17/OEM behavior still need device verification.
 See `docs/COMPATIBILITY.md` and `docs/VERIFICATION.md` for test scope.
 
 ## Components
@@ -54,7 +52,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.27-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.28-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror

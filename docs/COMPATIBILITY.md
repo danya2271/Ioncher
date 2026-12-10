@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-09. Version 0.1.27-dev, protocol 17, versionCode 29.
+Updated: 2026-12-09. Version 0.1.28-dev, protocol 17, versionCode 30.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,33 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.27 smooth closing blur
+## Current 0.1.28 synchronized wallpaper zoom and blur
+
+Eligible window opens and returns sample one native smoothstep over the full
+animation (380ms opening, 260ms closing). It drives actual blur-region opacity and
+centered wallpaper enlargement from 0 to +4.25% (half the former +8.5% limit), then
+back to zero on HOME. The same normalized curve drives gesture release for its existing
+140–260ms settlement; an uninterrupted drag starts at the open-app backdrop, and
+interruption, re-catch and a joined launch reuse the currently presented depth. The
+app/icon trajectory, animator admission, touch dispatch and icon leases are unchanged.
+Overview cards and the foreground app are not blurred by the backdrop effect.
+
+When Shell includes a wallpaper target, the effect scales its disposable wrapper in
+the surface transaction. Otherwise it coalesces the system zoom-out request on a
+SystemUI worker, using a primary-display bar window from its own WindowSession. On
+AOSP, 1 means scale 1; scale is computed against `config_wallpaperMaxScale` so the
+request matches the wrapper's range when the available zoom supports it. Successful
+opening keeps the zoom request at its open endpoint without keeping a transition
+surface or blur layer alive. HOME clears the animation to its baseline, and loss of
+bridge/HOME eligibility withdraws the system request. The fallback is asynchronous;
+other windows' zoom requests, OEM restrictions and live wallpapers can affect it.
+
+Only AOSP Android 14 emulator instrumentation without LSPosed was run. Tests cover
+the numerical trajectory, endpoints, handoff and regressions, not visible compositor
+pacing or the SystemUI wallpaper token on a physical device. Physical LSPosed, OEM
+wallpaper/blur and Android 15–17 remain unverified. Protocol 17 is unchanged.
+
+## 0.1.27 smooth closing blur
 
 User testing reported abrupt blur removal in 0.1.26. The near-icon coverage curve held
 full blur until the short edge fell below three icon sizes. Combined with the fixed

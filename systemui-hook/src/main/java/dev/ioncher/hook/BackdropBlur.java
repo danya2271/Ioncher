@@ -19,8 +19,11 @@ final class BackdropBlur {
     }
     void apply(SurfaceControl.Transaction tx, SurfaceControl layer, float depth)
             throws ReflectiveOperationException {
-        float d = Math.max(0f, Math.min(1f, depth));
-        region[0][1] = dev.ioncher.bridge.NativeMotion.reveal(d, 0, 1);
+        applyOpacity(tx, layer, dev.ioncher.bridge.NativeMotion.reveal(depth, 0, 1));
+    }
+    void applyOpacity(SurfaceControl.Transaction tx, SurfaceControl layer, float opacity)
+            throws ReflectiveOperationException {
+        region[0][1] = Math.max(0f, Math.min(1f, opacity));
         if (regions != null) regions.invoke(tx, layer, (Object) region);
         else radius.invoke(tx, layer, Math.round(region[0][0] * region[0][1]));
     }

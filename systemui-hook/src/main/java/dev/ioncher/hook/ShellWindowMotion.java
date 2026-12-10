@@ -24,10 +24,10 @@ final class ShellWindowMotion implements Choreographer.FrameCallback {
     private WindowTrajectory state;
     private long lastTime;
     private int generation;
-    private boolean closed,endpoint,completed,opening;
+    private boolean closed,endpoint,completed;
     private final Runnable fallback;
     ShellWindowMotion(Rect source,Rect icon,boolean opening,double[] snapshot,Output output) {
-        this.source=rect(source);this.icon=rect(icon);this.output=output;this.opening=opening;
+        this.source=rect(source);this.icon=rect(icon);this.output=output;
         fallback=()->{if(!closed && endpoint)complete();};
         state=new WindowTrajectory(this.source,this.icon,opening,snapshot);
     }
@@ -35,7 +35,6 @@ final class ShellWindowMotion implements Choreographer.FrameCallback {
     void start(){lastTime=System.nanoTime();publish(false);if(!closed)clock.postFrameCallback(this);}
     void retarget(boolean opening){
         if(closed)return;
-        this.opening=opening;
         generation++;endpoint=false;owner.removeCallbacks(fallback);
         state=new WindowTrajectory(source,icon,opening,state.snapshot());lastTime=System.nanoTime();
         clock.removeFrameCallback(this);clock.postFrameCallback(this);
@@ -68,6 +67,5 @@ final class ShellWindowMotion implements Choreographer.FrameCallback {
         output.frame(bounds,state.alpha(),state.depth(),state.radius(),commit);
     }
     private void complete(){if(!completed){completed=true;output.complete();}}
-    boolean opening(){return opening;}
     void close(){closed=true;generation++;clock.removeFrameCallback(this);owner.removeCallbacks(fallback);}
 }

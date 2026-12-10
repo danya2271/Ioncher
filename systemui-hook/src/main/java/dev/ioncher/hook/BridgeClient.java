@@ -1,5 +1,7 @@
 package dev.ioncher.hook;
 
+import android.animation.ValueAnimator;
+import android.app.KeyguardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -53,7 +55,9 @@ final class BridgeClient implements ServiceConnection {
     private volatile InteractiveRecents interactive;
     void interactive(InteractiveRecents controller) { interactive = controller; }
     private final WallpaperDepth wallpaperDepth;
-    void depth(float value) { wallpaperDepth.frame(value); }
+    void depth(float value) {
+        if (remote != null) wallpaperDepth.frame(value);
+    }
     void windowController(HomeTransitionController controller) { windows = controller; }
     boolean windowAnimating() { HomeTransitionController controller = windows; return controller != null && controller.animating(); }
     android.graphics.Rect iconTarget(String app) {
@@ -375,6 +379,7 @@ final class BridgeClient implements ServiceConnection {
             animationEnabled = (capabilities & Protocol.CAP_OWN_TRANSITION) != 0;
             recentsEnabled = recentsAvailable.getAsBoolean() &&
                 (capabilities & Protocol.CAP_INTERACTIVE_RECENTS) != 0;
+            updateWallpaperAvailability(bridge);
             if (lastCapabilities != capabilities || lastRecents != recentsEnabled) {
                 Log.i("IoncherHook", "Client capabilities=" + capabilities +
                     ", interactive adapter ready=" + recentsAvailable.getAsBoolean());
@@ -382,6 +387,21 @@ final class BridgeClient implements ServiceConnection {
             }
         } catch (RemoteException | RuntimeException error) { disconnect(); return; }
         worker.postDelayed(() -> pollCapabilities(bridge), 500);
+    }
+    private void updateWallpaperAvailability(IIoncherBridge bridge) {
+        boolean eligible = false;
+        try {
+            HomeTransitionController controller = windows;
+            if ((recentsEnabled || (animationEnabled && controller != null && controller.supportsWallpaperMotion())) &&
+                ValueAnimator.areAnimatorsEnabled()) {
+                var home = context.getPackageManager().resolveActivity(
+                    new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0);
+                var keyguard = context.getSystemService(KeyguardManager.class);
+                eligible = home != null && Protocol.LAUNCHER_PACKAGE.equals(home.activityInfo.packageName) &&
+                    keyguard != null && !keyguard.isKeyguardLocked();
+            }
+        } catch (RuntimeException ignored) { /* Wallpaper eligibility is cosmetic, not connection health. */ }
+        wallpaperDepth.enabled(eligible && remote == bridge);
     }
     private int lastCapabilities = -1;
     private boolean lastRecents;
@@ -449,8 +469,8 @@ final class BridgeClient implements ServiceConnection {
         animation = null;
         if (old != null && death != null) old.asBinder().unlinkToDeath(death, 0);
         death = null;
+        wallpaperDepth.enabled(false);
         onDeath.run();
-        depth(0f);
         HomeTransitionController controller = windows;
         if (controller != null) controller.clearTargets();
         // A failed capability poll need not kill the Android binding. Leaving it bound

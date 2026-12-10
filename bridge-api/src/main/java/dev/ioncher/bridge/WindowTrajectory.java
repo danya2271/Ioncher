@@ -42,8 +42,14 @@ public final class WindowTrajectory {
     public void step(double seconds) {
         if(!Double.isFinite(seconds)||seconds<0)throw new IllegalArgumentException("Invalid frame time");
         double dt=Math.min(10,seconds);elapsed+=dt;
+        if(settled()){terminal();return;}
         if(closing)NativeMotion.quadraticFrame(initial,elapsed,CLOSE_MILLIS/1000.0,carryVelocity,state);
-        else {NativeMotion.springStep(state,dt,5.2);if(elapsed>=OPEN_MILLIS/1000.0)terminal();}
+        else NativeMotion.springStep(state,dt,5.2);
+        // The captured depth is also the backdrop opacity. Restart the curve, not its
+        // value, when a new owner or direction takes over.
+        state[15]=BackdropMotion.sample((float)initial[15],(float)state[17],elapsed,
+            closing ? CLOSE_MILLIS : OPEN_MILLIS);
+        state[16]=0;
     }
     public double value(int channel) { return state[channel*3]; }
     private double size() { return Math.min(value(2)-value(0),value(3)-value(1)); }
@@ -51,7 +57,7 @@ public final class WindowTrajectory {
     public float depth() { return (float)Math.max(0,Math.min(1,value(5))); }
     public float radius() { return morph.radius(size()); }
     public void inheritDepth(WindowTrajectory previous) {
-        state[15]=previous.state[15];state[16]=previous.state[16];initial[15]=state[15];initial[16]=state[16];
+        initial[15]=state[15]=previous.state[15];initial[16]=state[16]=0;
     }
     public double[] snapshot() {
         double[] pose=new double[14];
@@ -68,11 +74,6 @@ public final class WindowTrajectory {
     }
     public void terminal() { for(int i=0;i<state.length;i+=3){state[i]=state[i+2];state[i+1]=0;} }
     public boolean settled() {
-        if(closing)return elapsed>=CLOSE_MILLIS/1000.0;
-        for(int i=0;i<state.length;i+=3){
-            double tolerance=i/3==4||i/3==5||i/3==7 ? .001 : .35;
-            if(Math.abs(state[i]-state[i+2])>=tolerance || Math.abs(state[i+1])>=tolerance*22)return false;
-        }
-        return true;
+        return elapsed>=(closing?CLOSE_MILLIS:OPEN_MILLIS)/1000.0;
     }
 }

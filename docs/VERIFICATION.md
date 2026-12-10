@@ -1,5 +1,26 @@
 # Verification — 2026-12-09
 
+## 0.1.28-dev / protocol 17 / versionCode 30
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/backdrop-clock/final-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **34**, bridge **43**, hook **30 legacy + 30 modern**.
+* Android 14 / API 34 x86_64 instrumentation: launcher **63/63**, hook **101/101**,
+  provider **2/2** (**166 total**).
+* Host and JVM tests cover the symmetric, full-duration backdrop curve at 60/90/120Hz,
+  exact endpoints, partial return/reopen, fast HOME settlements, and the conversion
+  from the wrapper's +4.25% inset to Android's inverted zoom-out request.
+* The Android numeric handoff exercises the production window and gesture paths with
+  JNI loaded. Existing window/recents endpoint, PiP policy and icon-lease tests passed.
+* Installer checks **11/11**, both hook flavors, Android lint, matching APK signers,
+  zip alignment, KernelSU payload and checksums passed.
+* ZIP: `dist/Ioncher-0.1.28-dev-kernelsu.zip` (**4,998,203 bytes**), SHA-256
+  `837f922dd414edbcf4ef628fde5f7c08cbe6a84b35e98339b49553002c635b98`.
+
+No LSPosed injection or physical/OEM visual verification was performed. Wallpaper
+zoom and blur composition may differ by device, as recorded in COMPATIBILITY.
+
 ## 0.1.27-dev / protocol 17 / versionCode 29
 
 Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

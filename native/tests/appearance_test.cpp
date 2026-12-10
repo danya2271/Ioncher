@@ -51,8 +51,26 @@ static void smooth_close() {
               "Quadratic close opacity is not the broad smoothstep");
     }
 }
+// Window and gesture backdrop clocks sample the same native curve once per frame.
+static void symmetric_backdrop() {
+    for (int hz : {60, 90, 120}) for (double duration : {.14, .26, .38}) {
+        double previous = 0;
+        for (int i = 0; i <= std::ceil(duration * hz); ++i) {
+            const double t = std::min(1., i / (duration * hz));
+            const double opening = ioncher::reveal_curve(t, 0, 1);
+            const double closing = ioncher::reveal_curve(1-t, 0, 1);
+            check(std::abs(opening + closing - 1) < 1e-12, "Backdrop curve is not reversible");
+            check(opening >= previous && opening - previous < .19 * 60 / hz, "Backdrop jumped");
+            if (t < 1) check(opening < 1 && closing > 0, "Backdrop reached its endpoint early");
+            previous = opening;
+        }
+        check(previous == 1, "Opening missed its endpoint");
+    }
+    check(ioncher::reveal_curve(.5, 0, 1) == .5, "Backdrop midpoint changed");
+}
 int main() {
     smooth_close();
+    symmetric_backdrop();
     for (double icon : {1., 48., 140., 200.}) {
         const ioncher::IconMorphSpec closing{1080, icon, 1080, false, 1, 0};
         double previous_alpha = 1;
