@@ -10,6 +10,7 @@ import dev.ioncher.bridge.AnimationSettings;
 import dev.ioncher.bridge.BackdropMotion;
 import dev.ioncher.bridge.IFrameCommit;
 import dev.ioncher.bridge.MotionOverlap;
+import dev.ioncher.bridge.MotionBrake;
 import dev.ioncher.bridge.Protocol;
 import dev.ioncher.bridge.WindowTrajectory;
 import java.util.List;
@@ -31,6 +32,42 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
     private Runnable endpointTimeout;
     private boolean homeEndpoint, completed;
     private long reopenDeadline;
+    private static final long TAP_TIMEOUT_MS = 350, CLICK_TIMEOUT_MS = 180;
+    private long tapDeadline, brakeStarted;
+    private boolean brakePending, braking;
+    private final Runnable brakeWake = this::wakeBrake;
+    private synchronized void wakeBrake() {
+        owner.removeCallbacks(brakeWake);
+        if (!queued && !closed && !endpoint) { queued = true; clock.postFrameCallback(this); }
+    }
+    /** DOWN reserves the presented return before LauncherApps or a live-task claim can race HOME. */
+    synchronized boolean homeTap(int action, long now) {
+        if (closed || completed || catchRequested || (endpoint && !homeEndpoint) ||
+            destination != Protocol.GESTURE_HOME) return false;
+        if (action == android.view.MotionEvent.ACTION_DOWN) {
+            interruptHomeEndpoint();
+            tapDeadline = now + TAP_TIMEOUT_MS;
+            brakePending = !braking;
+        } else if (action == android.view.MotionEvent.ACTION_UP) {
+            if (tapDeadline == 0 || now >= tapDeadline) return false;
+            tapDeadline = Math.min(tapDeadline, now + CLICK_TIMEOUT_MS);
+        } else if (action == android.view.MotionEvent.ACTION_CANCEL) tapDeadline = 0;
+        else return false;
+        wakeBrake();
+        return true;
+    }
+    private void resumeClose(long nanos) {
+        owner.removeCallbacks(brakeWake);
+        braking = brakePending = false; tapDeadline = 0;
+        if (joining) {
+            for (int i = 0; i < states.length; i++) if (!taskOpening[i]) {
+                taskStarted[i] = nanos; taskDuration[i] = states[i].close(icons[i], 0, true);
+            }
+        } else {
+            started = nanos; duration = 0; settling = true;
+            for (int i = 0; i < states.length; i++) duration = Math.max(duration, states[i].close(icons[i], 0, true));
+        }
+    }
     private RecentsMotionState[] states;
     private float[][] icons;
     private int[] tasks;
@@ -57,11 +94,17 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         interruptHomeEndpoint();
         pendingLaunches++;
         launchDeadline = now + 750;
+        // Different app: let the old close run in parallel if the new surface is slow.
+        // Only the final commit waits for it, not the background/window frames.
+        if (tapDeadline != 0) {
+            tapDeadline = Math.min(tapDeadline, now + (long) (MotionBrake.SECONDS * 1000));
+            wakeBrake();
+        }
         return true;
     }
     synchronized void cancelLaunch() {
         if (pendingLaunches > 0) pendingLaunches--;
-        if (pendingLaunches == 0) launchDeadline = 0;
+        if (pendingLaunches == 0) { launchDeadline = 0; tapDeadline = 0; wakeBrake(); }
     }
     synchronized boolean join(Bundle input, long nanos) {
         if (closed || endpoint || launchDeadline == 0 || android.os.SystemClock.uptimeMillis() > launchDeadline ||
@@ -74,6 +117,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         if (task < 0 || source == null || source.isEmpty() || icon == null || icon.isEmpty()) return false;
         if (existing < 0 && tasks.length >= 8) return false;
         nanos = Math.max(nanos, lastFrameNanos);
+        if (braking || brakePending) resumeClose(nanos);
         generation++;
         if (pendingLaunches > 0) pendingLaunches--;
         if (pendingLaunches == 0) launchDeadline = 0;
@@ -147,10 +191,14 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         if (closed || endpoint) return;
         generation++;
         catchRequested = false;
-        boolean wasReopening = reopening;
+        boolean wasReopening = reopening || braking;
+        boolean wasBraking = braking || brakePending;
+        if (wasBraking && joining) resumeClose(lastFrameNanos);
+        braking = brakePending = false; tapDeadline = 0;
+        owner.removeCallbacks(brakeWake);
         clock.removeFrameCallback(this); queued = false; settling = reopening = false; presented = false; duration = 0;
         if (joining) {
-            states[foreground].rebase(taskOpening[foreground]);
+            states[foreground].rebase(taskOpening[foreground] || wasBraking);
             taskOpening[foreground] = false;
             taskStarted[foreground] = 0; taskDuration[foreground] = 0;
         } else for (RecentsMotionState state : states) state.rebase(wasReopening);
@@ -163,6 +211,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         interruptHomeEndpoint();
         reopenDeadline = android.os.SystemClock.uptimeMillis() + 150;
         reopenRequested = true;
+        if (braking) wakeBrake();
         return true;
     }
     private void interruptHomeEndpoint() {
@@ -177,18 +226,21 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         long now = android.os.SystemClock.uptimeMillis();
         if (reopenRequested && now >= reopenDeadline) reopenRequested = false;
         if (launchDeadline != 0 && now >= launchDeadline) { launchDeadline = 0; pendingLaunches = 0; }
-        return reopenRequested || launchDeadline != 0;
+        return reopenRequested || launchDeadline != 0 || tapDeadline > now;
     }
     synchronized boolean reopening() { return reopening || reopenRequested; }
     synchronized void cancelReopenRequest() {
         if (!reopenRequested || closed || endpoint) return;
         reopenRequested = false;
-        if (!queued) { queued = true; clock.postFrameCallback(this); }
+        tapDeadline = 0;
+        wakeBrake();
     }
     synchronized boolean reopen() {
         if (closed || endpoint || !reopenRequested || android.os.SystemClock.uptimeMillis() >= reopenDeadline) return false;
         generation++; reopenRequested = false;
+        if (joining && (braking || brakePending)) resumeClose(lastFrameNanos);
         clock.removeFrameCallback(this); queued = false;
+        braking = brakePending = false; tapDeadline = 0;
         settling = reopening = true; started = 0;
         destination = Protocol.GESTURE_CANCEL;
         if (joining) {
@@ -201,7 +253,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
     }
     private long started, duration, handoffStarted, lastFrameNanos;
     private final float incomingHomeDepth;
-    private float homeDepth;
+    private volatile float homeDepth;
     ShellRecentsMotion(List<Bundle> input, Output output) {
         this(input, 1f, BackdropMotion.CLOSE_INSET, 0f, 0f, output);
     }
@@ -262,6 +314,23 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
         nanos = Math.max(lastFrameNanos, nanos);
         lastFrameNanos = nanos;
         try {
+            if (brakePending) {
+                brakePending = false; braking = true; brakeStarted = nanos;
+                for (RecentsMotionState state : states) state.brake();
+            }
+            if (braking) {
+                waitingForLaunch(); // Expire an abandoned Binder claim before deciding to hold.
+                long holdUntil = Math.max(tapDeadline, reopenRequested ? reopenDeadline : 0);
+                if (holdUntil > android.os.SystemClock.uptimeMillis()) {
+                    double seconds = (nanos - brakeStarted) / 1e9;
+                    for (RecentsMotionState state : states) state.brakeFrame(seconds);
+                    publish(null);
+                    if (seconds < MotionBrake.SECONDS) wakeBrake();
+                    else owner.postAtTime(brakeWake, holdUntil); // No repeated transactions at rest.
+                    return;
+                }
+                resumeClose(nanos);
+            }
             if (homeDepth > 0f) {
                 if (handoffStarted == 0) handoffStarted = nanos;
                 homeDepth = BackdropMotion.blend(incomingHomeDepth, 0f,
@@ -372,6 +441,7 @@ final class ShellRecentsMotion implements Choreographer.FrameCallback {
     }
     synchronized void close() {
         closed = true; generation++;
+        owner.removeCallbacks(brakeWake);
         if (endpointTimeout != null) owner.removeCallbacks(endpointTimeout);
         endpointTimeout = null;
         clock.removeFrameCallback(this); queued = false;

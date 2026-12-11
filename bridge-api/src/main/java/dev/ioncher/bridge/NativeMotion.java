@@ -87,6 +87,30 @@ public final class NativeMotion {
         }
     }
     private static native void nativeOverlapFrame(double[] brake, double seconds, double duration, double[] frame);
+    static void brakeFrame(double[] anchor, double seconds, double duration, double[] output) {
+        if (loaded) {
+            try { nativeBrakeFrame(anchor, seconds, duration, output); return; }
+            catch (LinkageError unavailable) { loaded = false; }
+        }
+        brakeFrameJava(anchor, seconds, duration, output);
+    }
+    static void brakeFrameJava(double[] anchor, double seconds, double duration, double[] output) {
+        if (anchor == null || output == null || anchor.length < 3 || anchor.length > 27 ||
+            anchor.length % 3 != 0 || output.length != anchor.length || !Double.isFinite(seconds) || seconds < 0 ||
+            !Double.isFinite(duration) || duration < .016 || duration > .1)
+            throw new IllegalArgumentException("Invalid motion brake");
+        for (int i = 0; i < anchor.length; i++)
+            if (!Double.isFinite(anchor[i]) || Math.abs(anchor[i]) > (i % 3 == 1 ? 1000000 : 32768))
+                throw new IllegalArgumentException("Invalid brake channel");
+        double u = 1 - Math.max(0, Math.min(1, seconds / duration));
+        for (int i = 0; i < anchor.length; i += 3) {
+            double delta = anchor[i+2] - anchor[i];
+            output[i] = u == 0 ? anchor[i+2] : anchor[i] + delta * (1 - u*u*u);
+            output[i+1] = 3 * delta * u*u / duration;
+            output[i+2] = anchor[i+2];
+        }
+    }
+    private static native void nativeBrakeFrame(double[] anchor, double seconds, double duration, double[] output);
     /** Triples {value, velocity, target}. Keep value/velocity when changing direction. */
     public static void springStep(double[] state, double seconds, double frequency) {
         if (state == null || state.length < 3 || state.length > 24 || state.length % 3 != 0)

@@ -5,6 +5,7 @@ import dev.ioncher.bridge.BackdropMotion;
 import dev.ioncher.bridge.CloseMotion;
 import dev.ioncher.bridge.WindowTrajectory;
 import dev.ioncher.bridge.MotionOverlap;
+import dev.ioncher.bridge.MotionBrake;
 import dev.ioncher.bridge.MotionSnapshot;
 import dev.ioncher.bridge.NativeMotion;
 
@@ -14,6 +15,14 @@ final class RecentsMotionState {
     private final float[] source, geometry = new float[8], bounds = new float[4], originBounds = new float[4];
     private final double[] inherited;
     private final AnimationSettings settings;
+    private MotionBrake brake;
+    void brake() { brake = new MotionBrake(pose, backdrop, wallpaperInset, backdropSpeed, wallpaperSpeed); }
+    void brakeFrame(double seconds) {
+        double[] frame = brake.sample(seconds);
+        for (int i = 0; i < 7; i++) { pose[2*i] = frame[3*i]; pose[2*i+1] = frame[3*i+1]; }
+        wallpaperInset = (float) frame[21]; wallpaperSpeed = (float) frame[22];
+        backdrop = (float) frame[24]; backdropSpeed = (float) frame[25];
+    }
     private CloseMotion close;
     private WindowTrajectory opening;
     private float[] icon;

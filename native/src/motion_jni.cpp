@@ -51,6 +51,23 @@ Java_dev_ioncher_bridge_NativeMotion_nativeOverlapFrame(JNIEnv* env, jclass, jdo
     } catch (const std::exception& error) { fail(env, error.what()); }
 }
 extern "C" JNIEXPORT void JNICALL
+Java_dev_ioncher_bridge_NativeMotion_nativeBrakeFrame(JNIEnv* env, jclass, jdoubleArray anchor,
+        jdouble seconds, jdouble duration, jdoubleArray output) {
+    if (!anchor || !output || env->GetArrayLength(anchor) < 3 || env->GetArrayLength(anchor) > 27 ||
+        env->GetArrayLength(anchor) % 3 || env->GetArrayLength(output) != env->GetArrayLength(anchor)) {
+        fail(env, "Invalid motion brake"); return;
+    }
+    std::array<jdouble, 27> initial{}, sample{};
+    const auto count = env->GetArrayLength(anchor);
+    env->GetDoubleArrayRegion(anchor, 0, count, initial.data());
+    if (env->ExceptionCheck()) return;
+    try {
+        ioncher::brake_frame(std::span<const double>(initial.data(), count), seconds, duration,
+            std::span<double>(sample.data(), count));
+        env->SetDoubleArrayRegion(output, 0, count, sample.data());
+    } catch (const std::exception& error) { fail(env, error.what()); }
+}
+extern "C" JNIEXPORT void JNICALL
 Java_dev_ioncher_bridge_NativeMotion_nativeSpringStep(JNIEnv* env, jclass, jdoubleArray state,
                                                      jdouble seconds, jdouble frequency) {
     if (!state || env->GetArrayLength(state) < 3 || env->GetArrayLength(state) > 24 ||

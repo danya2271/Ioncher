@@ -1,5 +1,34 @@
 # Verification — 2026-12-11
 
+## 0.1.33-dev / protocol 20 / versionCode 35
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/return-tap/full-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **34**, bridge **51**,
+  hook **32 legacy + 32 modern**. Tests cover braking from the sampled pose and
+  velocities, exact rest, safe bounds and continuity of the resumed trajectory.
+* Android 14 / API 34 x86_64 instrumentation: launcher **67/67**, hook **113/113**,
+  provider **2/2** (**182 total**). Tests check stock monitor pass-through,
+  duplicate and stale tap delivery, caller validation, and exact-once completion
+  when the old HOME acknowledgement arrives after a tap.
+* A platform-test-signed emulator fixture reused the initialized SystemUI and
+  WMShell, waited for stock input disposal and exercised the production provider
+  through InputDispatcher. Scripted touchscreen gestures/taps reproduced the
+  lost icon clicks on 0.1.32. On 0.1.33 the tap began and ended before session
+  cleanup in four cases: early and late Settings reopen, Settings to Clock,
+  and cancelled tap. Settings resumed without a new launcher start, Clock joined
+  the live transition, and cancellation completed HOME. Final focus was correct,
+  no app motion or icon artwork layers remained, and stock input was restored.
+  Logs: ignored `out/return-tap/{baseline-fast,final}-runtime.log`.
+* Installer checks **11/11**, both hook flavors, Android lint, matching APK signers,
+  zip alignment, KernelSU payload and checksums passed.
+* ZIP: `dist/Ioncher-0.1.33-dev-kernelsu.zip` (**5,061,810 bytes**), SHA-256
+  `f70bf3b792519cfb8a376c00c87e702a2eafdb5e6259582aae4db7af17820247`.
+
+The live fixture did not install LSPosed hooks. Physical gesture pacing and
+Android 15–17/OEM input and compositor behavior remain unverified.
+
 ## 0.1.32-dev / protocol 19 / versionCode 34
 
 Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

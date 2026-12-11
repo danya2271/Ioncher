@@ -87,7 +87,32 @@ final class BridgeClient implements ServiceConnection {
             if (revision <= previous.revision()) return;
         } while (!profile.compareAndSet(previous, update));
     }
+    private record HomeTile(String component, android.graphics.Rect bounds) {}
+    private volatile java.util.List<HomeTile> homeTiles = java.util.List.of();
+    String homeTileAt(float x, float y) {
+        if (!canRecents()) return null;
+        for (HomeTile tile : homeTiles) {
+            var r = tile.bounds();
+            if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return tile.component();
+        }
+        return null;
+    }
     private final ISystemUiSession session = new ISystemUiSession.Stub() {
+        @Override public void setHomeTapTargets(String[] components, android.graphics.Rect[] tiles) {
+            authenticateLauncher();
+            if (components == null || tiles == null || components.length != tiles.length || tiles.length > 128)
+                throw new IllegalArgumentException("Invalid HOME tiles");
+            var result = new java.util.ArrayList<HomeTile>(tiles.length);
+            for (int i = 0; i < tiles.length; i++) {
+                String component = Protocol.bounded(components[i], 512);
+                var rect = tiles[i];
+                if (ComponentName.unflattenFromString(component) == null || rect == null || rect.isEmpty() ||
+                    rect.left < 0 || rect.top < 0 || rect.right > 16384 || rect.bottom > 16384)
+                    throw new IllegalArgumentException("Invalid HOME tile");
+                result.add(new HomeTile(component, new android.graphics.Rect(rect)));
+            }
+            homeTiles = java.util.List.copyOf(result);
+        }
         @Override public void setAnimationSettings(long revision, int openingZoom, int closingZoom, int blur, int speed) {
             authenticateLauncher();
             updateAnimationSettings(revision, new AnimationSettings(openingZoom, closingZoom, blur, speed));
@@ -373,6 +398,9 @@ final class BridgeClient implements ServiceConnection {
                 if (target != null) target.recentsEnded(id, cancelled);
             } catch (RemoteException | RuntimeException error) { /* Shell already completed. */ }
         });
+    }
+    void homeTap(long id, String component, float x, float y, long time) {
+        historyCall(target -> target.homeTap(id, component, x, y, time));
     }
     void overviewInput(long id, int action, float x, float y, long downTime, long time) {
         motion(() -> {

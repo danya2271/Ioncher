@@ -90,6 +90,21 @@ public class ShellMotionUiTest {
             instrumentation.waitForIdleSync();
             Thread.sleep(60);
             assertEquals("Launcher competed with Shell's surface writer",0,frames.get());
+            var previousTap = RecentsAnimation.Companion.getHomeTileTap();
+            var launched = new AtomicInteger();
+            try {
+                instrumentation.runOnMainSync(() -> RecentsAnimation.Companion.setHomeTileTap((component, x, y) -> {
+                    assertEquals("test.app/.Main", component); launched.incrementAndGet(); return kotlin.Unit.INSTANCE;
+                }));
+                long tap = android.os.SystemClock.uptimeMillis();
+                motion.homeTap(901, "test.app/.Main", 500, 1000, tap); // Stale session.
+                motion.homeTap(900, "test.app/.Main", 500, 1000, tap); // No HOME panel frame yet.
+                motion.homeTap(900, "test.app/.Main", 500, 1000, tap); // Duplicate delivery.
+                instrumentation.waitForIdleSync();
+                assertEquals(1, launched.get());
+            } finally {
+                instrumentation.runOnMainSync(() -> RecentsAnimation.Companion.setHomeTileTap(previousTap));
+            }
             motion.progress(900,.4f,Protocol.GESTURE_HOME,2,0);
             Thread.sleep(60);drainMotion(motion);instrumentation.waitForIdleSync();
             assertTrue("Shell HOME state did not release overview interception",homes.get()>0);

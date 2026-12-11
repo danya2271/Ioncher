@@ -18,4 +18,6 @@ interface ISystemUiSession {
     oneway void setHomeIconArtwork(String component, in Bitmap artwork);
     // Fixed-size profile update from the authenticated launcher, never on the frame path.
     oneway void setAnimationSettings(long revision, int openingZoom, int closingZoom, int blur, int speed);
+    // Only visible primary-user app tiles, in untransformed HOME screen coordinates.
+    oneway void setHomeTapTargets(in String[] components, in Rect[] tiles);
 }

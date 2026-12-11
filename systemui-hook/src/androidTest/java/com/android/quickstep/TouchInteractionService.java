@@ -9,6 +9,8 @@ public class TouchInteractionService extends android.app.Service {
     public TaskAnimationManager mTaskAnimationManager = new TaskAnimationManager();
     public Object mInputMonitorDisplayModel;
     public boolean failDisposal;
+    public int inputs;
+    public void onInputEvent(android.view.InputEvent event) { inputs++; }
     private void disposeEventHandlers(String reason) {
         if (failDisposal) throw new IllegalStateException("Deliberate disposal failure");
         mInputEventReceiver.dispose(); mInputEventReceiver = null;

@@ -48,9 +48,13 @@ public class QuickstepAuthenticationTest {
         var f = new Fixture();
         f.uid(Process.myUid());
         for (int i = 0; i < 50; i++) f.motion();
+        assertFalse(f.input.beginHomeTap(42, 100, 100, SystemClock.uptimeMillis()));
+        assertThrows(IllegalArgumentException.class, () ->
+            f.input.beginHomeTap(42, Float.NaN, 100, SystemClock.uptimeMillis()));
         assertEquals(0, f.context.packageReads);
         f.uid(Process.myUid() + 1);
         assertThrows(SecurityException.class, f::motion);
+        assertThrows(SecurityException.class, () -> f.input.beginHomeTap(42, 100, 100, SystemClock.uptimeMillis()));
         assertThrows(SecurityException.class, () ->
             f.input.overviewInput(42, 2, 100, 100, 1, 1));
         f.uid(-1);

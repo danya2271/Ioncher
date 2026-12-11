@@ -79,6 +79,9 @@ final class InteractiveRecents {
         @Override public void updateGesture(long id, int action, float x, float y, long time) {
             authenticateQuickstep(); updateLocal(id, action, x, y, time);
         }
+        @Override public boolean beginHomeTap(long id, float x, float y, long down) {
+            authenticateQuickstep(); return beginHomeTapLocal(id, x, y, down);
+        }
         @Override public void overviewInput(long id, int action, float x, float y, long down, long time) {
             authenticateQuickstep(); overviewLocal(id, action, x, y, down, time);
         }
@@ -205,17 +208,86 @@ final class InteractiveRecents {
             }
         }
     }
+    private boolean returningHome(Session session) {
+        return session != null && session.published && !session.done.get() && session.shellOwnsMotion &&
+            session.destination == Protocol.GESTURE_HOME && session.localMotion != null && client.canRecents();
+    }
+    long homeTapSession() {
+        Session session = active;
+        return returningHome(session) ? session.id : 0;
+    }
+    boolean beginHomeTapLocal(long id, float x, float y, long down) {
+        long now = SystemClock.uptimeMillis();
+        GestureInput.validate(x, y, down, now);
+        Session session = active;
+        if (!returningHome(session) || session.id != id || now - down > 120) return false;
+        ShellRecentsMotion motion = session.localMotion;
+        Rect viewport = session.display;
+        if (motion == null || viewport == null || x < viewport.left || x >= viewport.right || y < viewport.top ||
+            y >= viewport.bottom - 28 * context.getResources().getDisplayMetrics().density) return false;
+        // Undo compositor retreat and the launcher workspace scale. Tile geometry is
+        // published at rest; the Shell and launcher apply these about the viewport centre.
+        float scale = (1f - .12f * motion.homeDepth()) * (1f - .12f * session.touchDepth);
+        float homeX = viewport.exactCenterX() + (x - viewport.exactCenterX()) / scale;
+        float homeY = viewport.exactCenterY() + (y - viewport.exactCenterY()) / scale;
+        String tile = client.homeTileAt(homeX, homeY);
+        if (tile == null) return false;
+        var keyguard = context.getSystemService(KeyguardManager.class);
+        if (keyguard == null || keyguard.isKeyguardLocked()) return false;
+        synchronized (session.homeTouch) {
+            // The monitor and the named consumer may see the same finger.
+            if (session.homeTouch.down == down) return session.homeTouch.component != null;
+            if (down < session.homeTouch.down) return false;
+            if (!returningHome(session) || active != session || !motion.homeTap(MotionEvent.ACTION_DOWN, now))
+                return false;
+            session.homeTouch.begin(tile, x, y, homeX, homeY, down);
+            return true;
+        }
+    }
     void overviewLocal(long id, int action, float x, float y, long down, long time) {
-        GestureInput.validate(x, y, time, SystemClock.uptimeMillis());
+        long now = SystemClock.uptimeMillis();
+        GestureInput.validate(x, y, time, now);
         if (down < 1 || down > time || time - down > 15000 || action < 0 || action > 3)
             throw new IllegalArgumentException("Invalid overview input");
+        Session session = active;
+        if (session == null || session.id != id || !session.published || session.done.get()) return;
+        HomeTouch touch = session.homeTouch;
+        ShellRecentsMotion motion = session.localMotion;
+        if (action == MotionEvent.ACTION_DOWN && beginHomeTapLocal(id, x, y, down)) return;
+        synchronized (touch) {
+            if (touch.down == down) {
+                if (touch.component == null || time < touch.time) return;
+                touch.time = time;
+                float dx = x - touch.x, dy = y - touch.y;
+                boolean moved = dx * dx + dy * dy > touch.slop * touch.slop;
+                if (moved || action == MotionEvent.ACTION_CANCEL || time - down > 250 || !returningHome(session)) {
+                    touch.component = null;
+                    if (motion != null) motion.homeTap(MotionEvent.ACTION_CANCEL, now);
+                } else if (action == MotionEvent.ACTION_UP) {
+                    String component = touch.component; touch.component = null;
+                    if (motion != null && motion.homeTap(action, now))
+                        client.homeTap(id, component, touch.homeX, touch.homeY, time);
+                }
+                return;
+            }
+        }
         main.post(() -> {
-            Session session = active;
-            if (session != null && session.id == id && session.published && !session.done.get() &&
-                (session.destination == Protocol.GESTURE_RECENTS || session.destination == Protocol.GESTURE_HOME ||
-                    session.joinedLaunch))
+            if (active == session && !session.done.get() &&
+                (session.destination == Protocol.GESTURE_RECENTS || (session.destination == Protocol.GESTURE_HOME
+                    ? !session.shellOwnsMotion : session.joinedLaunch)))
                 client.overviewInput(id, action, x, y, down, time);
         });
+    }
+    private static final class HomeTouch {
+        final int slop;
+        long down, time;
+        String component;
+        float x, y, homeX, homeY;
+        HomeTouch(int slop) { this.slop = slop; }
+        void begin(String component, float x, float y, float homeX, float homeY, long down) {
+            this.component = component; this.x = x; this.y = y;
+            this.homeX = homeX; this.homeY = homeY; this.down = time = down;
+        }
     }
     private void authenticateQuickstep() {
         QuickstepCaller.authenticate(quickstepUid, Binder.getCallingUid());
@@ -484,6 +556,8 @@ final class InteractiveRecents {
         IBinder.DeathRecipient inputDeath;
         volatile long gestureDownAt, homeRequestedAt;
         GestureInput inputOrder;
+        final HomeTouch homeTouch = new HomeTouch(ViewConfiguration.get(context).getScaledTouchSlop());
+        volatile float touchDepth;
         float pendingProgress, pendingVelocity, pendingHorizontal;
         boolean inputQueued;
         final long admittedAt = SystemClock.uptimeMillis();
@@ -778,7 +852,7 @@ final class InteractiveRecents {
                 float d = frame.depth();
                 long now = SystemClock.uptimeMillis();
                 if (!Float.isFinite(lastDepth) || Math.abs(lastDepth - d) >= .012f || now - depthSentAt >= 32) {
-                    lastDepth = d; depthSentAt = now; client.recentsDepth(id, d, joinedLaunch);
+                    lastDepth = d; touchDepth = d; depthSentAt = now; client.recentsDepth(id, d, joinedLaunch);
                 }
                 boolean sharedBackdrop = Float.isFinite(frame.backdrop());
                 float wallpaperInset = frame.wallpaperInset();

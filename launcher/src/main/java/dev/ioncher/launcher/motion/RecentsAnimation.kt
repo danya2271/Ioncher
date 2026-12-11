@@ -31,6 +31,7 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
     }
     companion object {
         @Volatile var host: Host? = null
+        var homeTileTap: ((String, Float, Float) -> Unit)? = null
         var iconTarget: ((String) -> Rect?)? = null
         var environment: ((Float) -> Unit)? = null
         @Volatile var active = false
@@ -562,6 +563,14 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
             if (earlyGesture?.first == sessionId) earlyGesture = null
             if (earlyTakeover?.sessionId == sessionId) earlyTakeover = null
             if (sessionId == id) closeCurrent(false)
+        }
+    }
+    private var lastHomeTap = 0L // Main-thread only; duplicate acknowledgements cannot relaunch.
+    fun homeTap(sessionId: Long, component: String, x: Float, y: Float, time: Long) {
+        main.post {
+            if (!active || startingId != sessionId || time <= lastHomeTap) return@post
+            lastHomeTap = time
+            homeTileTap?.invoke(component, x, y)
         }
     }
     fun overviewInput(sessionId: Long, action: Int, x: Float, y: Float, down: Long, time: Long) {

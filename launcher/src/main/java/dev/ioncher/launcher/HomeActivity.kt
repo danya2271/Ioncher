@@ -92,6 +92,10 @@ class HomeActivity : Activity() {
     private val publishedArtworks=linkedMapOf<String, dev.ioncher.launcher.model.AppEntry>() // IPC worker only
     private var artworkSession: android.os.IBinder?=null
     private val iconEntries=java.util.IdentityHashMap<View,AppEntry>()
+    private data class AppTile(val app: AppEntry, val view: View, val icon: AppIconView)
+    private data class HomeHit(val tile: AppTile, val bounds: Rect, val icon: Rect)
+    private val homeTiles = mutableListOf<AppTile>()
+    private var homeHits = emptyList<HomeHit>()
     private val iconViews = LinkedHashMap<String, MutableList<View>>()
     @Volatile private var launchGeneration = 0
     private var pendingLaunch: Runnable? = null
@@ -152,6 +156,7 @@ class HomeActivity : Activity() {
         }
         HistoryAnimation.backdropReturning = historyBackdrop::returningHome
         RecentsAnimation.host = recentsPanel
+        RecentsAnimation.homeTileTap = ::onHomeTileTap
         dropMarker = View(this).apply {
             background = rounded(0x38FFFFFF, 20)
             visibility = View.GONE
@@ -246,6 +251,7 @@ class HomeActivity : Activity() {
         launchGeneration++
         pendingLaunch?.run(); pendingLaunch = null
         RecentsAnimation.host = null
+        RecentsAnimation.homeTileTap = null
         RecentsAnimation.iconTarget = null
         executor.shutdownNow()
         launches.shutdownNow()
@@ -354,6 +360,7 @@ class HomeActivity : Activity() {
         iconViews.clear()
         iconEntries.clear()
         homeIcons.clear()
+        homeTiles.clear()
         if (!::pager.isInitialized) {
             pager = WorkspacePager(this).apply {
                 contentDescription = "Рабочие столы"
@@ -487,8 +494,10 @@ class HomeActivity : Activity() {
         if (trackIcon) trackHomeIcon(app, icon)
         if (libraryDrag) tile.setOnLongClickListener { beginWorkspaceDrag(app, icon) }
         tile.setOnClickListener { launch(app, icon) }
-        if (trackIcon && app.user == android.os.Process.myUserHandle())
+        if (trackIcon && app.user == android.os.Process.myUserHandle()) {
             iconViews.getOrPut(app.component.packageName) { mutableListOf() }.add(icon)
+            homeTiles += AppTile(app, tile, icon)
+        }
         val size = if (store.columns >= 6) 42 else if (store.columns == 5) 50 else 58
         tile.addView(icon, LinearLayout.LayoutParams(dp(size), dp(size)))
         tile.setOnTouchListener { _, event ->
@@ -683,6 +692,15 @@ class HomeActivity : Activity() {
         val bounds = Rect()
         if (it.isShown && it.getGlobalVisibleRect(bounds) && !bounds.isEmpty) bounds else null
     }
+    private fun onHomeTileTap(component: String, x: Float, y: Float) {
+        if (isDestroyed || drawerOpen || draggedApp != null) return
+        val hit = homeHits.firstOrNull {
+            it.tile.app.component.flattenToString() == component && it.bounds.contains(x.toInt(), y.toInt())
+        } ?: return
+        // The layout may have changed since publication (e.g. a package reload or page change).
+        if (homeTiles.any { it === hit.tile } && hit.tile.view.isEnabled && visibleIcon(hit.tile.view) != null)
+            launch(hit.tile.app, hit.tile.icon, hit.icon, fromHomeTap = true)
+    }
     private fun publishHomeTargets() {
         if (isDestroyed || !::root.isInitialized) return
         if (!HomeSurfaceAnimator.foreground || visualDepth > .001f ||
@@ -701,10 +719,18 @@ class HomeActivity : Activity() {
                 stableIconBounds[it.packageName] = Rect(bounds)
             }
         }
+        val hits = homeTiles.asReversed().asSequence().mapNotNull { tile ->
+            val bounds = visibleIcon(tile.view)
+            val icon = visibleIcon(tile.icon)
+            if (bounds != null && icon != null) HomeHit(tile, bounds, icon) else null
+        }.take(128).toList()
+        homeHits = hits
         val bridge = BridgeState.systemUi ?: return
         publishedSession = bridge.asBinder()
         val artworkApps=targets.mapNotNull { (component, _) -> apps.find { it.component.flattenToString()==component } }
         executor.execute {
+            runCatching { bridge.setHomeTapTargets(hits.map { it.tile.app.component.flattenToString() }.toTypedArray(),
+                hits.map { it.bounds }.toTypedArray()) }.onFailure { publishedSession = null }
             if(artworkSession!=bridge.asBinder()){publishedArtworks.clear();artworkSession=bridge.asBinder()}
             artworkApps.forEach { app ->
                 val component=app.component.flattenToString()
@@ -742,7 +768,7 @@ class HomeActivity : Activity() {
         // Blurring this workspace's large View tree again invalidates and rerasterizes it
         // on nearly every gesture frame, increasing UI/GPU work without adding depth.
     }
-    private fun launch(app: AppEntry, icon: View? = null, sourceBounds: Rect? = null) {
+    private fun launch(app: AppEntry, icon: View? = null, sourceBounds: Rect? = null, fromHomeTap: Boolean = false) {
         icon?.let { it.animate().cancel(); it.scaleX = 1f; it.scaleY = 1f }
         val bounds = (sourceBounds ?: visibleIcon(icon))?.let(::Rect)
         closeDrawer()
@@ -794,7 +820,7 @@ class HomeActivity : Activity() {
             override fun aborted(uptime: Long) {
                 authenticate(uptime)
                 if (attempt.abortResume()) main.post {
-                    if (HomeSurfaceAnimator.foreground) start()
+                    if (fromHomeTap || HomeSurfaceAnimator.foreground) start()
                 }
             }
         }
@@ -808,9 +834,10 @@ class HomeActivity : Activity() {
                     main.removeCallbacks(deadline)
                     return@execute
                 }
-                // Library/alias launches may not be among the published HOME targets.
-                // Publish their exact image before the ticket and activity dispatch.
-                if(token==launchGeneration && attempt.pending()) runCatching {
+                // A forwarded tap uses an already published HOME tile. Do not rasterize
+                // its icon again on the launch-critical IPC path. Normal taps can be
+                // on library/alias entries that have not published artwork yet.
+                if (!fromHomeTap && token == launchGeneration && attempt.pending()) runCatching {
                     val image=dev.ioncher.launcher.ui.IconArtwork.render(app.icon, resources)
                     try { bridge.setHomeIconArtwork(app.component.flattenToString(),image) }
                     finally { image.recycle() }

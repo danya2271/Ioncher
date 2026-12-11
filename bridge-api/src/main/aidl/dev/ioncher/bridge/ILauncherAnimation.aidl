@@ -32,4 +32,6 @@ interface ILauncherAnimation {
     oneway void windowMotionState(long sessionId, boolean active);
     // Empty packages releases namespace/id; ready acknowledges the resulting HOME frame.
     oneway void homeIconState(long id, boolean recents, in String[] packages, in IHomeIconsReady ready);
+    // Confirmed single-finger tap on a published workspace/dock tile during live HOME.
+    oneway void homeTap(long id, String component, float x, float y, long eventTime);
 }

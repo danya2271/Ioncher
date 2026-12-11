@@ -1,7 +1,7 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.32-dev, protocol 19, versionCode 34**.
+adapter. Current development build: **0.1.33-dev, protocol 20, versionCode 35**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
@@ -9,7 +9,8 @@ App opening uses the original fast spring, and an ordinary return uses quadratic
 ease-out. Wallpaper zoom and blur have a separate quick-start, gradual-braking curve
 that runs through the whole transition. Defaults: 1.40× on opening, 1.34× to 1× on a
 fresh HOME return, 95% blur and 80% speed. An immediate HOME swipe still blends from the current window,
-zoom and blur rather than restarting them. Static and live wallpaper use a Shell
+zoom and blur rather than restarting them. A tap on an app tile during that return brakes the live
+motion, then reverses the same task or overlaps it with the next app. Static and live wallpaper use a Shell
 layer or a cached compositor mirror; otherwise, Android limits the zoom range.
 
 In launcher settings, **Анимации приложений** controls both zoom amounts, blur strength
@@ -17,7 +18,7 @@ and speed. Changes are saved and sent to SystemUI as you move a slider. The next
 transition uses the new settings without a restart; an active transition keeps its
 profile to avoid a jump. The animation does not poll settings or read disk per frame.
 Existing preferences are preserved; **Сбросить** selects the new defaults.
-Protocol 19 requires updated companion packages.
+Protocol 20 requires updated companion packages.
 See `docs/COMPATIBILITY.md` and `docs/VERIFICATION.md` for test scope.
 
 ## Components
@@ -59,7 +60,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.32-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.33-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror

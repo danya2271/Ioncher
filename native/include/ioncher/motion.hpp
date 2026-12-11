@@ -40,6 +40,10 @@ void quadratic_frame(std::span<const double> initial, double seconds, double dur
 void overlap_frame(std::span<const double> brake, double seconds, double duration,
                    std::span<double> frame);
 
+// Bounded numerical braking anchors {value, velocity, stop}, sampled without allocation.
+void brake_frame(std::span<const double> anchor, double seconds, double duration,
+                 std::span<double> output);
+
 enum class Destination { drag = 0, home = 1, overview = 2, cancel = 3 };
 // Per task: source[4], settlement start[4], destination[4].
 // Output: bounds[4], alpha, radius per task; then depth and panel progress.

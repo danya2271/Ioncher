@@ -28,11 +28,13 @@ public class QuickstepOwnershipTest {
         @Override public void afterSuccess(Method method, After callback) {}
     }
     static final class Input extends IQuickstepInput.Stub {
-        int admissions, updates, overview;
+        int admissions, updates, overview, tapAdmissions;
+        boolean acceptTap;
         long admit = 42;
         @Override public int getProtocolVersion() { return Protocol.VERSION; }
         @Override public long beginGesture(float x, float y, long time, IBinder lifetime) { admissions++; return admit; }
         @Override public void updateGesture(long id, int action, float x, float y, long time) { updates++; }
+        @Override public boolean beginHomeTap(long id, float x, float y, long down) { tapAdmissions++; return acceptTap; }
         @Override public void overviewInput(long id, int action, float x, float y, long down, long time) { overview++; }
     }
     static final class Fixture {
@@ -123,6 +125,34 @@ public class QuickstepOwnershipTest {
             f = new Fixture(true, true);
             f.event(0, 0, 0, 0); f.event(2, 0, -60, 30); f.event(1, 0, -200, 60);
             assertEquals(0, f.input.admissions); assertEquals(List.of(0, 2, 1), f.consumer.events);
+        });
+    }
+    @Test public void homeReleaseRoutesOneTapThroughTheExistingMonitorWithoutSwallowingStock() {
+        main(() -> {
+            Fixture f = new Fixture(true, false);
+            f.event(MotionEvent.ACTION_DOWN, 0, 0, 0);
+            f.event(MotionEvent.ACTION_MOVE, 0, -160, 30);
+            f.event(MotionEvent.ACTION_UP, 0, -700, 45);
+            var service = new TouchInteractionService();
+            Method receive = TouchInteractionService.class.getMethod("onInputEvent", android.view.InputEvent.class);
+            Method named = InputConsumerController.InputEventReceiver.class.getMethod("onInputEvent", android.view.InputEvent.class);
+            for (boolean accept : new boolean[]{false, true}) {
+                f.input.acceptTap = accept;
+                long down = f.down + (accept ? 175 : 100);
+                for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                    var event = MotionEvent.obtain(down, down + action * 20L, action, f.x, f.y / 2, 0);
+                    event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                    try {
+                        assertFalse(f.runtime.before.get(receive).invoke(service, new Object[]{event}).skipOriginal());
+                        service.onInputEvent(event);
+                        if (accept) assertFalse(f.runtime.before.get(named).invoke(null, new Object[]{event}).skipOriginal());
+                    } finally { event.recycle(); }
+                }
+            }
+            assertEquals(2, f.input.tapAdmissions);
+            assertEquals(1, f.input.overview); // UP only; DOWN was already admitted by beginHomeTap.
+            assertEquals(1, service.mInputMonitorCompat.pilfers);
+            assertEquals(4, service.inputs);
         });
     }
     @Test public void originalExceptionsAreNotSwallowedOrRetried() {

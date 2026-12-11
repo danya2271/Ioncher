@@ -184,4 +184,46 @@ public class JoinedRecentsMotionTest {
             output.commit.committed(1);assertEquals(1,output.completions);
         });
     }
+    @Test public void downBrakesThePresentedPoseEvenAcrossTheOldHomeDeadline() throws Exception {
+        shell((motion, output) -> {
+            long now = System.nanoTime();
+            motion.update(.45f, Protocol.GESTURE_HOME, 2, 0); motion.doFrame(now);
+            motion.doFrame(now + 55_000_000);
+            var moving = new RectF(output.bounds[0]); float zoom = motion.wallpaperInset();
+            assertTrue(motion.homeTap(android.view.MotionEvent.ACTION_DOWN, SystemClock.uptimeMillis()));
+            motion.doFrame(now + 56_000_000);
+            assertEquals(moving, output.bounds[0]); assertEquals(zoom, motion.wallpaperInset(), 0);
+            motion.doFrame(now + 88_000_000);
+            var slowing = new RectF(output.bounds[0]);
+            assertTrue(slowing.width() < moving.width()); assertTrue(motion.wallpaperInset() < zoom);
+            motion.doFrame(now + 410_000_000);
+            var stopped = new RectF(output.bounds[0]); float stoppedZoom = motion.wallpaperInset();
+            assertTrue(stopped.width() > 140); assertNull(output.commit);
+            assertTrue(motion.homeTap(android.view.MotionEvent.ACTION_UP, SystemClock.uptimeMillis()));
+            assertTrue(motion.requestReopen()); assertTrue(motion.reopen());
+            motion.doFrame(now + 410_000_001);
+            assertEquals(stopped, output.bounds[0]); assertEquals(stoppedZoom, motion.wallpaperInset(), 0);
+            motion.doFrame(now + 520_000_000);
+            assertTrue(output.bounds[0].width() > stopped.width());
+            assertTrue(motion.wallpaperInset() > stoppedZoom); assertEquals(0, output.completions);
+            motion.doFrame(now + 910_000_000); output.commit.committed(1); output.commit.committed(1);
+            assertEquals(1, output.completions); assertFalse(output.home);
+        });
+    }
+    @Test public void cancellingABrakedTapFinishesHomeWithoutOldAcknowledgement() throws Exception {
+        shell((motion, output) -> {
+            long now = System.nanoTime();
+            motion.update(.4f, Protocol.GESTURE_HOME, 2, 0); motion.doFrame(now);
+            motion.doFrame(now + 350_000_000); var old = output.commit;
+            assertNotNull(old);
+            assertTrue(motion.homeTap(android.view.MotionEvent.ACTION_DOWN, SystemClock.uptimeMillis()));
+            old.committed(1); assertEquals(0, output.completions);
+            motion.doFrame(now + 365_000_000);
+            assertTrue(motion.homeTap(android.view.MotionEvent.ACTION_CANCEL, SystemClock.uptimeMillis()));
+            motion.doFrame(now + 430_000_000); motion.doFrame(now + 800_000_000);
+            assertNotSame(old, output.commit); old.committed(1); assertEquals(0, output.completions);
+            output.commit.committed(1); assertEquals(1, output.completions); assertTrue(output.home);
+            assertFalse(motion.homeTap(android.view.MotionEvent.ACTION_DOWN, SystemClock.uptimeMillis()));
+        });
+    }
 }

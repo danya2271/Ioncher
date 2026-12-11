@@ -44,6 +44,8 @@ final class QuickstepHooks implements ServiceConnection {
     private long gestureId;
     private IQuickstepInput overviewOwner;
     private long overviewId;
+    private long returnTapId, returnTapDown, homeTapUntil;
+    private IQuickstepInput tapOwner;
     private boolean captured, aborted;
     private final RecentsGesture gesture = new RecentsGesture();
     private final Runnable timeout = () -> abandon(true);
@@ -84,6 +86,9 @@ final class QuickstepHooks implements ServiceConnection {
             Class<?> recentsReceiver = Class.forName(
                 "com.android.systemui.shared.system.InputConsumerController$InputEventReceiver", false, loader);
             Method recentsInput = recentsReceiver.getDeclaredMethod("onInputEvent", android.view.InputEvent.class);
+            // Older Quickstep versions expose the single monitor callback. The relay
+            // is optional: an unknown monitor leaves the named consumer and stock intact.
+            installHomeTaps(service);
             hooks.beforeConstructor(constructor, (receiver, args) -> {
                 // Construct the same stock consumer in its supported deferred-start mode.
                 // Avoid mutating final fields after construction (ART may fold their reads).
@@ -91,10 +96,11 @@ final class QuickstepHooks implements ServiceConnection {
                 return HookRuntime.Decision.PROCEED;
             });
             hooks.before(recentsInput, (receiver, args) -> {
-                if (overviewOwner != null && args[0] instanceof MotionEvent event) {
+                if (overviewOwner != null && args[0] instanceof MotionEvent event && event.getDownTime() != returnTapDown) {
                     try {
-                        if (event.getPointerCount() == 1 && (Integer) displayId.invoke(event) == 0)
-                            overviewOwner.overviewInput(overviewId, event.getActionMasked(), event.getX(),
+                        if (event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) && (Integer) displayId.invoke(event) == 0)
+                            overviewOwner.overviewInput(overviewId,
+                                event.getPointerCount() == 1 ? event.getActionMasked() : MotionEvent.ACTION_CANCEL, event.getX(),
                                 event.getY(), event.getDownTime(), event.getEventTime());
                     } catch (ReflectiveOperationException | RemoteException | RuntimeException error) {
                         overviewOwner = null;
@@ -125,7 +131,7 @@ final class QuickstepHooks implements ServiceConnection {
                 abandon(true);
                 pendingConsumer = null;
                 input = null;
-                overviewOwner = null;
+                overviewOwner = tapOwner = null;
                 if (bound) { context.unbindService(this); bound = false; }
                 main.removeCallbacksAndMessages(null);
                 if (worker != null) worker.getLooper().quitSafely();
@@ -134,6 +140,44 @@ final class QuickstepHooks implements ServiceConnection {
             Log.i("IoncherHook", "Quickstep input contract installed; stock until relay admission");
         } catch (ReflectiveOperationException | RuntimeException error) {
             Log.w("IoncherHook", "Unknown Quickstep input contract; stock retained", error);
+        }
+    }
+
+    private void installHomeTaps(Class<?> service) {
+        try {
+            Field serviceMonitor = service.getDeclaredField("mInputMonitorCompat");
+            serviceMonitor.setAccessible(true);
+            if (serviceMonitor.getType() != monitor.getType()) return;
+            Method event = service.getDeclaredMethod("onInputEvent", android.view.InputEvent.class);
+            hooks.before(event, (receiver, args) -> {
+                if (!(args[0] instanceof MotionEvent touch) || !touch.isFromSource(InputDevice.SOURCE_TOUCHSCREEN))
+                    return HookRuntime.Decision.PROCEED;
+                try {
+                    if ((Integer) displayId.invoke(touch) != 0) return HookRuntime.Decision.PROCEED;
+                    int action = touch.getPointerCount() == 1 ? touch.getActionMasked() : MotionEvent.ACTION_CANCEL;
+                    if (action == MotionEvent.ACTION_DOWN) {
+                        tapOwner = null;
+                        IQuickstepInput target = overviewOwner;
+                        if (touch.getDownTime() > homeTapUntil || target == null || input != target) return HookRuntime.Decision.PROCEED;
+                        Object channel = serviceMonitor.get(receiver);
+                        if (channel == null || !target.beginHomeTap(overviewId, touch.getX(), touch.getY(), touch.getDownTime()))
+                            return HookRuntime.Decision.PROCEED;
+                        pilfer.invoke(channel);
+                        tapOwner = target; returnTapId = overviewId; returnTapDown = touch.getDownTime();
+                    } else if (tapOwner != null && action >= MotionEvent.ACTION_UP && action <= MotionEvent.ACTION_CANCEL) {
+                        tapOwner.overviewInput(returnTapId, action, touch.getX(), touch.getY(),
+                            touch.getDownTime(), touch.getEventTime());
+                        if (action != MotionEvent.ACTION_MOVE) tapOwner = null;
+                    }
+                } catch (ReflectiveOperationException | RemoteException | RuntimeException error) {
+                    tapOwner = null;
+                    Log.w("IoncherHook", "HOME tap relay unavailable", error);
+                }
+                // The stock callback and input acknowledgement always run exactly once.
+                return HookRuntime.Decision.PROCEED;
+            });
+        } catch (ReflectiveOperationException | RuntimeException unknown) {
+            Log.i("IoncherHook", "HOME tap monitor contract unavailable; named relay retained");
         }
     }
 
@@ -207,7 +251,10 @@ final class QuickstepHooks implements ServiceConnection {
                     event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
                     int destination = gesture.end(event.getX(), event.getY(), event.getEventTime(),
                         aborted || action == MotionEvent.ACTION_CANCEL);
-                    if (destination == Protocol.GESTURE_RECENTS) { overviewOwner = owner; overviewId = gestureId; }
+                    if (destination == Protocol.GESTURE_RECENTS || destination == Protocol.GESTURE_HOME) {
+                        overviewOwner = owner; overviewId = gestureId;
+                        homeTapUntil = destination == Protocol.GESTURE_HOME ? event.getEventTime() + 1500 : 0;
+                    }
                     finishConsumer();
                 }
             }
@@ -292,7 +339,7 @@ final class QuickstepHooks implements ServiceConnection {
         } catch (RemoteException | RuntimeException error) { input = null; }
     }
     @Override public void onServiceDisconnected(ComponentName name) {
-        input = null; main.post(() -> { overviewOwner = null; abandon(true); });
+        input = null; main.post(() -> { overviewOwner = tapOwner = null; abandon(true); });
     }
     @Override public void onBindingDied(ComponentName name) {
         onServiceDisconnected(name);

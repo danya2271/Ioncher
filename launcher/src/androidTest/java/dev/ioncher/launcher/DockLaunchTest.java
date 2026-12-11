@@ -113,6 +113,7 @@ public class DockLaunchTest {
                 artwork.set(image.getPixel(96,96));
             }
             @Override public void setHomeTargets(String[] components, Rect[] icons) {}
+            @Override public void setHomeTapTargets(String[] components, Rect[] tiles) {}
             @Override public void showOverview() {}
             @Override public boolean resumeReturningApp(String component, UserHandle user,
                                                        long uptime, ILaunchClaim claim) { return false; }

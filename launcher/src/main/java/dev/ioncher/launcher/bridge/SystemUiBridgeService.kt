@@ -80,6 +80,12 @@ class SystemUiBridgeService : Service() {
             authenticate(); require(id > 0 && task >= 0); history.removed(id, task)
         }
         override fun historyEnded(id: Long) { authenticate(); require(id > 0); history.ended(id) }
+        override fun homeTap(id: Long, component: String, x: Float, y: Float, time: Long) {
+            authenticate()
+            dev.ioncher.bridge.GestureInput.validate(x, y, time, android.os.SystemClock.uptimeMillis())
+            require(id > 0 && android.content.ComponentName.unflattenFromString(Protocol.bounded(component, 512)) != null)
+            recents.homeTap(id, component, x, y, time)
+        }
         override fun overviewInput(id: Long, action: Int, x: Float, y: Float, down: Long, time: Long) {
             authenticate()
             dev.ioncher.bridge.GestureInput.validate(x, y, time, android.os.SystemClock.uptimeMillis())

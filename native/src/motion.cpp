@@ -171,6 +171,22 @@ void overlap_frame(std::span<const double> brake, double seconds, double duratio
         frame[i+1] = (1-weight)*delta*speed + weight*frame[i+1] + slope*toward;
     }
 }
+void brake_frame(std::span<const double> anchor, double seconds, double duration,
+                 std::span<double> output) {
+    if (anchor.empty() || anchor.size() > 27 || anchor.size() % 3 || output.size() != anchor.size() ||
+        !std::isfinite(seconds) || seconds < 0 || !std::isfinite(duration) || duration < .016 || duration > .1)
+        throw std::invalid_argument("Invalid motion brake");
+    for (std::size_t i = 0; i < anchor.size(); ++i)
+        if (!std::isfinite(anchor[i]) || std::abs(anchor[i]) > (i % 3 == 1 ? 1000000 : 32768))
+            throw std::invalid_argument("Invalid brake channel");
+    const double u = 1 - std::clamp(seconds / duration, 0.0, 1.0);
+    for (std::size_t i = 0; i < anchor.size(); i += 3) {
+        const double delta = anchor[i+2] - anchor[i];
+        output[i] = u == 0 ? anchor[i+2] : anchor[i] + delta * (1 - u*u*u);
+        output[i+1] = 3 * delta * u*u / duration;
+        output[i+2] = anchor[i+2];
+    }
+}
 void recents_frame(std::span<const float> geometry, double progress, Destination destination,
                    int selected, double horizontal, double start_depth, double start_panel,
                    std::span<float> output) {

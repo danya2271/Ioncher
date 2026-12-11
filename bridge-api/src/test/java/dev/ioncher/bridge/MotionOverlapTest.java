@@ -52,4 +52,33 @@ public class MotionOverlapTest {
             if (i == 64) assertArrayEquals(newDriver, frame, 0);
         }
     }
+    @Test public void brakeKeepsTheCurrentPoseThenComesToRest() {
+        double[] pose = {50,800,100,3200,900,-500,1740,-400,1,0,.7,-2,20,0};
+        var brake = new MotionBrake(pose, .9f, .34f, -1.8f, -1.1f);
+        double[] first = brake.sample(0).clone(), middle = brake.sample(.032).clone();
+        for (int i = 0; i < 7; i++) {
+            assertEquals(pose[2*i], first[3*i], 0);
+            assertEquals(pose[2*i+1], first[3*i+1], 1e-9);
+        }
+        assertEquals(.34f, first[21], 0);
+        assertEquals(-1.1f, first[22], 1e-9);
+        assertTrue(middle[21] < first[21]);
+        assertTrue(Math.abs(middle[22]) < Math.abs(first[22]));
+        double[] last = brake.sample(.064).clone();
+        assertArrayEquals(last, brake.sample(.2), 0);
+        for (int i = 1; i < last.length; i += 3) assertEquals(0, last[i], 0);
+    }
+    @Test public void brakeBoundsEvenExtremeMomentumAndNeverInvertsWindow() {
+        double[] pose = {100,100000,100,100000,102,-100000,102,-100000,.05,-100000,.9,100000,20,-100000};
+        var brake = new MotionBrake(pose, .01f, .38f, -100000, 100000);
+        for (int t=0; t<=64; t++) {
+            double[] sample = brake.sample(t / 1000.0);
+            assertTrue(sample[6] - sample[0] >= 1);
+            assertTrue(sample[9] - sample[3] >= 1);
+            assertTrue(sample[12] >= 0 && sample[12] <= 1);
+            assertTrue(sample[21] >= 0 && sample[21] <= AnimationSettings.MAX_INSET);
+            assertTrue(sample[24] >= 0 && sample[24] <= 1);
+        }
+        assertThrows(IllegalArgumentException.class, () -> brake.sample(Double.NaN));
+    }
 }

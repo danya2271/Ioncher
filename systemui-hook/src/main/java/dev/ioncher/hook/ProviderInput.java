@@ -32,6 +32,7 @@ final class ProviderInput {
     private final Binder consumerToken = new Binder();
     private long gesture;
     private long homeGesture;
+    private long returnTap, returnTapDown;
     private boolean horizontal;
     private final NavigationGesture navigation = new NavigationGesture();
     private final RecentsGesture homeMotion = new RecentsGesture();
@@ -97,12 +98,31 @@ final class ProviderInput {
             if (!(event instanceof MotionEvent motion) || !motion.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return;
             if (overview) {
                 long id = recents.overviewInputSession();
-                if (id != 0 && gesture == 0 && motion.getPointerCount() == 1)
-                    recents.overviewLocal(id, motion.getActionMasked(), motion.getX(), motion.getY(),
+                if (id != 0 && gesture == 0 && motion.getDownTime() != returnTapDown)
+                    recents.overviewLocal(id, motion.getPointerCount() == 1 ? motion.getActionMasked() : MotionEvent.ACTION_CANCEL,
+                        motion.getX(), motion.getY(),
                         motion.getDownTime(), motion.getEventTime());
                 return;
             }
             int action = motion.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) returnTap = 0;
+            if (returnTap != 0) {
+                int routedAction = motion.getPointerCount() == 1 ? action : MotionEvent.ACTION_CANCEL;
+                recents.overviewLocal(returnTap, routedAction, motion.getX(), motion.getY(),
+                    motion.getDownTime(), motion.getEventTime());
+                if (routedAction == MotionEvent.ACTION_UP || routedAction == MotionEvent.ACTION_CANCEL) returnTap = 0;
+                return;
+            }
+            if (gesture == 0 && homeGesture == 0 && action == MotionEvent.ACTION_DOWN && motion.getPointerCount() == 1) {
+                long id = recents.homeTapSession();
+                if (id != 0 && recents.beginHomeTapLocal(id, motion.getX(), motion.getY(), motion.getDownTime())) {
+                    // Early taps may never reach the named consumer. Reuse this monitor only.
+                    pilfer.invoke(monitor);
+                    returnTap = id; returnTapDown = motion.getDownTime();
+                    pending = horizontal = false;
+                    return;
+                }
+            }
             if (motion.getPointerCount() != 1) {
                 if (gesture != 0) recents.updateLocal(gesture, MotionEvent.ACTION_CANCEL,
                     motion.getX(), motion.getY(), motion.getEventTime());
@@ -175,7 +195,7 @@ final class ProviderInput {
         if (overviewChannel != null) { channelType.getMethod("dispose").invoke(overviewChannel); overviewChannel = null; }
         if (receiver != null) { disposeReceiver(receiver); receiver = null; }
         if (monitor != null) { monitorDispose.invoke(monitor); monitor = null; }
-        gesture = homeGesture = 0; pending = horizontal = false;
+        gesture = homeGesture = returnTap = returnTapDown = 0; pending = horizontal = false;
     }
     private void disposeReceiver(Object wrapper) throws ReflectiveOperationException {
         Object disposable = receiverDispose.getDeclaringClass().isInstance(wrapper)

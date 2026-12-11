@@ -104,6 +104,34 @@ int main() {
             previous = p;
         }
     }
+    {
+        constexpr double duration = .064;
+        const std::array<double, 6> start{150, 900, 150 + 900 * duration / 3,
+                                         .30, -2, .30 - 2 * duration / 3};
+        std::array<double, 6> result{};
+        ioncher::brake_frame(start, 0, duration, result);
+        check(result[0] == start[0] && std::abs(result[1] - start[1]) < 1e-8 &&
+              result[3] == start[3] && std::abs(result[4] - start[4]) < 1e-8,
+              "Return brake changed the presented pose/velocity");
+        for (const double hz : {60., 90., 120.}) {
+            auto previous = result;
+            for (double time = 1 / hz; time < duration * 1.5; time += 1 / hz) {
+                ioncher::brake_frame(start, time, duration, result);
+                check(result[0] >= previous[0] && result[0] <= start[2] &&
+                      result[1] >= 0 && result[1] <= previous[1] &&
+                      result[3] <= previous[3] && result[3] >= start[5], "Return brake accelerated or overshot");
+                previous = result;
+            }
+            ioncher::brake_frame(start, 0, duration, result);
+        }
+        ioncher::brake_frame(start, duration, duration, result);
+        check(result[0] == start[2] && result[1] == 0 && result[3] == start[5] && result[4] == 0,
+              "Return brake did not reach exact rest");
+        const auto before = result;
+        try { ioncher::brake_frame(start, -1, duration, result); check(false, "Negative brake time accepted"); }
+        catch (const std::invalid_argument&) {}
+        check(result == before, "Invalid brake time partially changed pose");
+    }
     const auto finger = ioncher::follow_finger(source, .4, 0);
     check(std::abs(finger.bottom - (source.bottom - source.height() * .55 * .4)) < 1e-8,
           "Window bottom does not follow finger");

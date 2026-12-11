@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-11. Version 0.1.32-dev, protocol 19, versionCode 34.
+Updated: 2026-12-11. Version 0.1.33-dev, protocol 20, versionCode 35.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,26 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.32 — unified overview and interruptible HOME return
+## Current 0.1.33 — tap to interrupt the live HOME return
+
+An app tile can be tapped before the closing gesture animation completes. The
+configured input provider uses its existing monitor even before the recents
+consumer gets focus. On supported stock Quickstep builds the existing monitor
+relays an admitted HOME tap; the named consumer also works if it receives the
+stream. Only current workspace/dock app tiles on the primary portrait display
+are eligible; navigation, ordinary HOME, other profiles and PiP retain their old
+paths. The launcher revalidates the tile and never waits for the overview UI to
+finish a frame. A cancelled tap or an expired admission resumes the return.
+
+The closing pose and its blur/zoom coast to rest over at most 64 ms. The same
+task reverses from the displayed pose; a different app opens from its own icon
+while the old task finishes returning. Ordinary timings and profile defaults
+are unchanged. Protocol 20 changes the HOME tap bridge; update all companions.
+Actual LSPosed hooks, OEM input focus/order and physical smoothness remain
+unverified. See the Android 14 live InputDispatcher/recents fixture results in
+`docs/VERIFICATION.md`.
+
+## 0.1.32 — unified overview and interruptible HOME return
 
 When started from HOME, the overview cards rise, grow and fade into the stack.
 Task removal preserves each remaining card's displayed position and scale on the
