@@ -1,6 +1,7 @@
 package dev.ioncher.hook;
 
 import dev.ioncher.bridge.BackdropMotion;
+import dev.ioncher.bridge.NativeMotion;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -15,6 +16,23 @@ public class WallpaperZoomTest {
             float inset = BackdropMotion.OPEN_INSET * i / 120f;
             float x = WallpaperZoom.position(wallpaperLeft, center, inset);
             assertEquals(center, x + (center - wallpaperLeft) * WallpaperZoom.scale(inset), .0002f);
+        }
+    }
+
+    @Test public void overviewReturnsFromTheReleasedZoomWhileTheCardMoves() {
+        for (float released : new float[]{0f, .17f, BackdropMotion.CLOSE_INSET, BackdropMotion.OPEN_INSET}) {
+            for (float speed : new float[]{0f, 1f, 3f}) {
+                float previous = released;
+                assertEquals(released, WallpaperZoom.overviewInset(released, 0f), 0f);
+                for (int frame = 1; frame < 60; frame++) {
+                    float travel = NativeMotion.settle(frame / 60f, speed);
+                    float inset = WallpaperZoom.overviewInset(released, travel);
+                    if (released > 0f) assertTrue(inset < previous && inset > 0f);
+                    else assertEquals(0f, inset, 0f);
+                    previous = inset;
+                }
+                assertEquals(0f, WallpaperZoom.overviewInset(released, 1f), 0f);
+            }
         }
     }
 

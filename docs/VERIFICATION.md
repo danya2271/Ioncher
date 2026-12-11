@@ -1,5 +1,25 @@
 # Verification — 2026-12-12
 
+## 0.1.35-dev / protocol 22 / versionCode 37
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/overview-wallpaper/full-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **34**, bridge **51**, hook **33 legacy + 33 modern**.
+* Android 14 x86_64 instrumentation: launcher **69/69**, hook **114/114**,
+  provider **2/2** (**185 total**). Tests verify that the wallpaper moves while
+  the live task settles, reaches the resting scale before a delayed preview
+  draws, and stays at rest through the preview blend. The hook rejects invalid
+  travel and blend combinations.
+* A live Settings-to-overview run used InputDispatcher and the initialized WMShell.
+  It completed with `overview-settled`, cleared temporary layers, and restored
+  stock input. Recording and logs: ignored `out/overview-entry/synced.mp4` and
+  `out/overview-entry/synced-runtime.log`. No physical LSPosed or OEM test.
+* Installer checks **11/11**, both hook flavors, Android lint, signing, alignment,
+  KernelSU payloads and checksums passed.
+* ZIP: `dist/Ioncher-0.1.35-dev-kernelsu.zip` (**5,069,216 bytes**), SHA-256
+  `a9d7f97c1357dff77e2f6a8d3f7eacfb9d5d6ed579b3ad2bb8b71155d9ab71af`.
+
 ## 0.1.34-dev / protocol 21 / versionCode 36
 
 Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

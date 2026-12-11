@@ -81,7 +81,7 @@ public class RecentsEndpointTest {
             motion.start(97, new Bundle[]{task}, new IRecentsSession.Stub() {
                     @Override public void overviewSettled(long id) {}
                 @Override public void frame(long id, int[] ids, RectF[] bounds, float[] alpha,
-                        float[] radius, float depth, int destination, float overviewBlend, IFrameCommit committed) {
+                        float[] radius, float depth, int destination, float overviewTravel, float overviewBlend, IFrameCommit committed) {
                     try {
                         if (inherited.getCount() != 0) {
                             assertEquals("Gesture jumped to fullscreen", pose, bounds[0]);
@@ -165,7 +165,7 @@ public class RecentsEndpointTest {
                 motion.start(95, new Bundle[]{task}, new IRecentsSession.Stub() {
                     @Override public void overviewSettled(long id) {}
                     @Override public void frame(long id, int[] ids, RectF[] bounds, float[] alpha,
-                                                float[] radius, float depth, int destination, float overviewBlend,
+                                                float[] radius, float depth, int destination, float overviewTravel, float overviewBlend,
                                                 IFrameCommit committed) throws android.os.RemoteException {
                         if (destination == Protocol.GESTURE_HOME) {
                             moving.countDown();
@@ -251,7 +251,7 @@ public class RecentsEndpointTest {
                 motion.start(93, tasks, new IRecentsSession.Stub() {
                     @Override public void overviewSettled(long id) {}
                     @Override public void frame(long id, int[] ids, RectF[] bounds, float[] alpha,
-                                                float[] radius, float depth, int destination, float overviewBlend,
+                                                float[] radius, float depth, int destination, float overviewTravel, float overviewBlend,
                                                 IFrameCommit committed) {
                         if (destination == Protocol.GESTURE_RECENTS) {
                             if (committed != null) try { committed.committed(id); }
@@ -356,7 +356,7 @@ public class RecentsEndpointTest {
                 motion.start(91, new Bundle[]{task}, new IRecentsSession.Stub() {
                     @Override public void overviewSettled(long id) {}
                     @Override public void frame(long id, int[] ids, RectF[] bounds, float[] alpha,
-                                                float[] radius, float depth, int destination, float overviewBlend, IFrameCommit committed) {
+                                                float[] radius, float depth, int destination, float overviewTravel, float overviewBlend, IFrameCommit committed) {
                         if (committed == null) return;
                         try {
                             assertArrayEquals(new int[]{42}, ids);

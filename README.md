@@ -1,7 +1,7 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.34-dev, protocol 21, versionCode 36**.
+adapter. Current development build: **0.1.35-dev, protocol 22, versionCode 37**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
@@ -59,7 +59,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.34-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.35-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror
@@ -85,7 +85,7 @@ LSPosed or an injection runtime, and does not configure their scopes.
 `systemui-hook-modern.apk` requires libxposed API 101+. Install one hook variant.
 Zygisk release numbers are a different version namespace.
 
-Protocol 21 rejects incompatible companion protocol versions. Update launcher, hook and module together,
+Protocol 22 rejects incompatible companion protocol versions. Update launcher, hook and module together,
 then reboot to reload injected code and system payloads. To recover, disable the
 Ioncher module and/or LSPosed hook, reboot and select the previous HOME. Installed
 launcher/hook updates remain until explicitly uninstalled.
@@ -131,9 +131,10 @@ SystemUI contract/transaction coverage; physical LSPosed pacing remains unverifi
 Overview uses the same settled task catalogue and controls whether entered from
 HOME or a supported app gesture. The HOME entry scales and raises the cards.
 App entry settles the live window to the card bounds before blending into its
-snapshot or placeholder. The temporary Shell backdrop stays until the overview
-window has drawn. After the final surface commit, the same panel and window are
-adopted by HOME history. Swiping up on a card or tapping its close button removes
+snapshot or placeholder. Wallpaper returns to its resting scale in step with
+that movement, not during the snapshot crossfade. Shell's blur stays until the
+overview window has drawn. After the final surface commit, the same panel and
+window are adopted by HOME history. Swiping up on a card or tapping its close button removes
 the task; remaining cards animate from their presented positions.
 
 Overview uses an overlapping stack: older cards sit to the left, retreat in scale,

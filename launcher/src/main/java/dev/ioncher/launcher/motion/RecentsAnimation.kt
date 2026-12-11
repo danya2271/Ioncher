@@ -557,7 +557,8 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
                 }
             }
             if (!shellDriven) session?.frame(id, taskIds, frameBounds, frameAlphas, frameRadii,
-                renderedProgress, destination, if (overview) overviewBlend else 0f, ack)
+                // Use the original settlement fraction, not the geometry segment after a re-layout.
+                renderedProgress, destination, if (overview) p else 0f, if (overview) overviewBlend else 0f, ack)
             if (catalogueReady && !shellDriven && overview && raw == 1f && !previewRequested)
                 prepareOverviewPreviews(token)
         } catch (_: RuntimeException) { closeCurrent(true) }

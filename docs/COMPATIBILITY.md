@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-12. Version 0.1.34-dev, protocol 21, versionCode 36.
+Updated: 2026-12-12. Version 0.1.35-dev, protocol 22, versionCode 37.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,21 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.34 — app-to-overview handoff
+## Current 0.1.35 — wallpaper moves with the overview card
+
+On supported app-origin overview gestures, wallpaper now returns from the released
+zoom to its resting scale on the same frames that settle the live app into its card.
+The wallpaper is already at rest when the snapshot crossfade starts. Shell's blur
+still waits for the replacement overview frame; waiting for a snapshot no longer
+holds the zoom. Opening, HOME return and ordinary HOME history retain their curves.
+
+Protocol 22 carries a separate card-travel fraction: update launcher, hook, provider
+and overlay together. With disposable wallpaper layers or a compositor mirror,
+zoom is submitted with the task transform; the platform fallback still has Android's
+zoom limit and asynchronous timing. AOSP 14 emulator tests are not validation of
+physical LSPosed pacing, live wallpapers, Android 15–17 or OEM builds.
+
+## 0.1.34 — app-to-overview handoff
 
 Releasing a supported app gesture settles the live task from its last Shell pose
 into the same bounds and corner radius as the overview card. Snapshot arrival no

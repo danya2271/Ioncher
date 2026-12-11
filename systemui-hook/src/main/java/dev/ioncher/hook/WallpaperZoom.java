@@ -19,6 +19,10 @@ final class WallpaperZoom {
             position(x, centerX, inset), position(y, centerY, inset));
     }
 
+    static float overviewInset(float releasedInset, float travel) {
+        return releasedInset * (1f - travel);
+    }
+
     // Preserve the curve over the *whole* animation even if the fallback can only
     // zoom by 10%. Clamping the requested scale per frame would plateau at quarter depth.
     static float zoomOut(float inset, float platformInset) {

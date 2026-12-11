@@ -65,7 +65,7 @@ public class ShellMotionUiTest {
         };
         var commands=new IRecentsSession.Stub(){
                     @Override public void overviewSettled(long id) {}
-            @Override public void frame(long id,int[] ids,RectF[] b,float[] a,float[] r,float d,int target,float overviewBlend,IFrameCommit commit){
+            @Override public void frame(long id,int[] ids,RectF[] b,float[] a,float[] r,float d,int target,float overviewTravel,float overviewBlend,IFrameCommit commit){
                 frames.incrementAndGet();
                 if(ids.length==2) expandedFrame.countDown();
                 if(firstLauncherFrame.compareAndSet(null,new RectF(b[0])))firstFrame.countDown();
@@ -225,7 +225,7 @@ public class ShellMotionUiTest {
         var history = new HistoryAnimation(() -> kotlin.Unit.INSTANCE);
         var commands = new IRecentsSession.Stub() {
             @Override public void frame(long id, int[] ids, RectF[] bounds, float[] alpha, float[] radius,
-                                        float depth, int target, float overviewBlend, IFrameCommit commit) {
+                                        float depth, int target, float overviewTravel, float overviewBlend, IFrameCommit commit) {
                 if (target != Protocol.GESTURE_RECENTS) return;
                 try {
                     assertEquals(1f - overviewBlend, alpha[0], .0001f);

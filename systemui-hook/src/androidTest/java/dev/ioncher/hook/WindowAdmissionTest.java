@@ -7,6 +7,7 @@ import android.os.Process;
 import android.os.SystemClock;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import dev.ioncher.bridge.Protocol;
 import java.lang.reflect.Field;
 import java.util.Map;
 import org.junit.Test;
@@ -94,4 +95,19 @@ public class WindowAdmissionTest {
         assertThrows(IllegalArgumentException.class, () -> SurfaceFrames.validate(bounds, 1, Float.NaN, 0));
         assertThrows(IllegalArgumentException.class, () -> SurfaceFrames.validate(bounds, 1, 0, 5000));
     }
+    @Test public void overviewRejectsInvalidTravelAndBlendBeforeArrival() {
+        int recents = Protocol.GESTURE_RECENTS;
+        SurfaceFrames.validateOverview(recents, 0f, 0f);
+        SurfaceFrames.validateOverview(recents, .4f, 0f);
+        SurfaceFrames.validateOverview(recents, 1f, .25f);
+        SurfaceFrames.validateOverview(recents, 1f, 1f);
+        SurfaceFrames.validateOverview(Protocol.GESTURE_HOME, 0f, 0f);
+        for (float invalid : new float[]{Float.NaN, Float.POSITIVE_INFINITY, -1f, 1.01f}) {
+            assertThrows(IllegalArgumentException.class, () -> SurfaceFrames.validateOverview(recents, invalid, 0f));
+            assertThrows(IllegalArgumentException.class, () -> SurfaceFrames.validateOverview(recents, 1f, invalid));
+        }
+        assertThrows(IllegalArgumentException.class, () -> SurfaceFrames.validateOverview(recents, .75f, .25f));
+        assertThrows(IllegalArgumentException.class, () -> SurfaceFrames.validateOverview(Protocol.GESTURE_HOME, .25f, 0f));
+    }
+
 }

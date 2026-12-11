@@ -43,6 +43,9 @@ public class OverviewHandoffTest {
         var preview = new Preview();
         var finished = new CountDownLatch(1);
         var blended = new AtomicInteger();
+        var travelFrames = new AtomicInteger();
+        var lastTravel = new AtomicReference<>(0f);
+        var invalidTravel = new AtomicInteger();
         var adopted = new AtomicInteger();
         var endpoint = new AtomicReference<IFrameCommit>();
         var finishes = new AtomicInteger();
@@ -62,7 +65,13 @@ public class OverviewHandoffTest {
             });
             motion.start(904, new Bundle[]{live}, new IRecentsSession.Stub() {
                 @Override public void frame(long id, int[] tasks, RectF[] bounds, float[] alpha,
-                                            float[] radius, float depth, int target, float blend, IFrameCommit commit) {
+                                            float[] radius, float depth, int target, float travel, float blend, IFrameCommit commit) {
+                    if (target == Protocol.GESTURE_RECENTS) {
+                        float previous = lastTravel.getAndSet(travel);
+                        if (travel + .000001f < previous || (blend > 0f && travel != 1f))
+                            invalidTravel.incrementAndGet();
+                        if (travel > 0f && travel < 1f) travelFrames.incrementAndGet();
+                    } else if (travel != 0f) invalidTravel.incrementAndGet();
                     if (blend > 0 || (target == Protocol.GESTURE_RECENTS && alpha[0] != 1f))
                         blended.incrementAndGet();
                     if (commit != null) endpoint.set(commit);
@@ -78,6 +87,8 @@ public class OverviewHandoffTest {
             motion.catalogue(904, new Bundle[]{meta}, catalogue);
             motion.progress(904, .45f, Protocol.GESTURE_RECENTS, 0f, 0f);
             assertTrue("Overview did not request the replacement frame", preview.waiting.await(2, TimeUnit.SECONDS));
+            assertTrue("Wallpaper must move while the live task settles", travelFrames.get() > 0);
+            assertEquals("Wallpaper must be settled before the snapshot draws", 1f, lastTravel.get(), 0f);
             assertEquals(0, blended.get());
             assertNull(endpoint.get());
             assertEquals(1, finished.getCount());
@@ -102,6 +113,7 @@ public class OverviewHandoffTest {
         }
         assertEquals(1, finishes.get());
         assertEquals(0, adopted.get());
+        assertEquals("Wallpaper travel regressed or changed during the blend", 0, invalidTravel.get());
     }
 
     private static final class Preview implements HistoryAnimation.Host, RecentsAnimation.PreviewHost {

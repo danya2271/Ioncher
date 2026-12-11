@@ -4,6 +4,7 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.view.SurfaceControl;
 import java.lang.reflect.Method;
+import dev.ioncher.bridge.Protocol;
 
 /** Only coordinates are accepted over Binder; every affected layer is owned by this session. */
 final class SurfaceFrames {
@@ -19,6 +20,13 @@ final class SurfaceFrames {
             !Float.isFinite(depth) || depth < 0 || depth > 1 ||
             !Float.isFinite(radius) || radius < 0 || radius > 4096)
             throw new IllegalArgumentException("Invalid surface frame");
+    }
+    static void validateOverview(int destination, float travel, float blend) {
+        if (!Float.isFinite(travel) || travel < 0f || travel > 1f ||
+            !Float.isFinite(blend) || blend < 0f || blend > 1f ||
+            (destination != Protocol.GESTURE_RECENTS && (travel != 0f || blend != 0f)) ||
+            (blend > 0f && travel != 1f))
+            throw new IllegalArgumentException("Invalid overview frame phase");
     }
     static void apply(SurfaceControl.Transaction tx, SurfaceControl layer, Rect source,
                       RectF frame, float alpha, float radius, int originX, int originY,
