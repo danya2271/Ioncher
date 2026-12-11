@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-11. Version 0.1.33-dev, protocol 20, versionCode 35.
+Updated: 2026-12-12. Version 0.1.34-dev, protocol 21, versionCode 36.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,26 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.33 — tap to interrupt the live HOME return
+## Current 0.1.34 — app-to-overview handoff
+
+Releasing a supported app gesture settles the live task from its last Shell pose
+into the same bounds and corner radius as the overview card. Snapshot arrival no
+longer fades a moving app. The final overview window is laid out without taking
+input, and the live task and Shell backdrop stay in place until it draws the
+aligned preview and its own background blur. Then the transient surfaces fade
+out and wallpaper returns to its resting scale. Shell completes after the final
+surface transaction is confirmed; missing draw/commit acknowledgements recover
+without adopting the incomplete overview. HOME history reuses that panel and
+window rather than replaying its entry animation.
+
+Protocol 21 adds the overview handoff fraction to recents frames; update all
+companions together. This was exercised on AOSP Android 14 x86_64 with real
+InputDispatcher and WMShell and a test provider fixture. Physical LSPosed gesture
+arbitration and frame pacing, Android 15–17 and OEM window layering/blur remain
+unverified. Android may disable cross-window blur or supply only a placeholder
+for the task; no fresh screenshot is requested.
+
+## 0.1.33 — tap to interrupt the live HOME return
 
 An app tile can be tapped before the closing gesture animation completes. The
 configured input provider uses its existing monitor even before the recents

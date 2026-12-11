@@ -22,13 +22,17 @@ import dev.ioncher.launcher.motion.MotionRect
 import dev.ioncher.launcher.motion.MotionTiming
 import dev.ioncher.launcher.motion.OverviewGeometry
 import dev.ioncher.launcher.motion.OverviewPager
+import dev.ioncher.launcher.motion.RecentsAnimation
+import dev.ioncher.launcher.motion.afterOverviewFrame
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 
 /** One pager coordinate controls both actual Views and the live window geometry. */
-class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Host {
+class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Host, RecentsAnimation.PreviewHost {
     private data class Card(val id: Int, val source: Rect, val column: FrameLayout,
                             val slot: FrameLayout, val title: TextView, val image: ImageView,
-                            val close: TextView, var dismissible: Boolean, var distance: Float = 0f, var reflow: Float = 0f,
+                            val close: TextView, var dismissible: Boolean, var live: Boolean = false,
+                            var distance: Float = 0f, var reflow: Float = 0f,
                             var dismissY: Float = 0f,
                             var dismissTimeout: Runnable? = null)
     private val slots = mutableListOf<Card>()
@@ -56,6 +60,7 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
     private var snap: FrameMotion? = null
     private var reflow: FrameMotion? = null
     private var reflowRemaining = 0f
+    private var liveEntry = false
     private var entryMotion = false
     private var entry = 1f
     private val cardMotions = mutableMapOf<Int, FrameMotion>()
@@ -120,17 +125,23 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh); arrangeCards()
     }
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        // Reparenting can change the window origin even when the viewport size is the same.
+        geometryChanged?.invoke()
+    }
     override fun show(tasks: List<Bundle>, select: (Int) -> Unit, home: () -> Unit) {
-        showCards(tasks, select, null, home, null)
+        showCards(tasks, select, null, home, null, live = true)
     }
     override fun showHistory(tasks: List<Bundle>, select: (Int) -> Unit, dismiss: (Int) -> Unit,
                              home: () -> Unit, visible: (List<Int>) -> Unit) {
-        showCards(tasks, select, dismiss, home, visible)
+        val live = tasks.any { it.getBoolean("live", false) }
+        showCards(tasks, select, dismiss, home, visible, live)
     }
     override fun adoptHistory(tasks: List<Bundle>, select: (Int) -> Unit, dismiss: (Int) -> Unit,
                               home: () -> Unit, visible: (List<Int>) -> Unit) {
         selectAction = select; dismissAction = dismiss; homeAction = home; visibleTasks = visible
-        returningHome = false; entryMotion = true; entry = 1f
+        returningHome = false; liveEntry = false; entryMotion = true; entry = 1f
         val wanted = tasks.map { it.getInt("taskId") }.toSet()
         val previous = slots.associateBy { it.id }
         val selected = slots.getOrNull(OverviewPager.destination(position, 0f, slots.size))?.id
@@ -140,7 +151,7 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
         tasks.forEach { task -> slots += previous[task.getInt("taskId")] ?: createCard(task) }
         position = slots.indexOfFirst { it.id == selected }.takeIf { it >= 0 }?.toFloat()
             ?: position.coerceIn(0f, (slots.size - 1).coerceAtLeast(0).toFloat())
-        slots.forEach { it.dismissible = true; it.close.visibility = VISIBLE }
+        slots.forEach { it.dismissible = true; it.close.visibility = VISIBLE; it.slot.alpha = 1f }
         visibility = VISIBLE; alpha = 1f
         lastVisible = emptyList() // Retry missing thumbnails with the new session's commands.
         empty.visibility = if (slots.isEmpty()) VISIBLE else GONE
@@ -148,13 +159,20 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
         arrangeCards()
     }
     private fun showCards(tasks: List<Bundle>, select: (Int) -> Unit, dismiss: ((Int) -> Unit)?,
-                          home: () -> Unit, visible: ((List<Int>) -> Unit)?) {
+                          home: () -> Unit, visible: ((List<Int>) -> Unit)?, live: Boolean) {
+        val retainedAlpha = if (live && liveEntry) alpha else 0f
         hide()
+        liveEntry = live
         selectAction = select; homeAction = home; dismissAction = dismiss; visibleTasks = visible
-        entryMotion = dismiss != null && tasks.none { it.getBoolean("live", false) }
+        entryMotion = !live && dismiss != null
         entry = if (entryMotion) 0f else 1f
-        tasks.forEach { slots += createCard(it) }
-        position = 0f; visibility = VISIBLE; alpha = 0f
+        tasks.forEach { task ->
+            val card = createCard(task)
+            card.live = live && (dismiss == null || task.getBoolean("live", false))
+            if (card.live) card.slot.alpha = 0f
+            slots += card
+        }
+        position = 0f; visibility = VISIBLE; alpha = retainedAlpha
         empty.visibility = if (slots.isEmpty()) VISIBLE else GONE
         arrangeCards()
     }
@@ -320,17 +338,25 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
     }
     fun labels(entries: Map<String, CharSequence>) { labels.putAll(entries) }
     private fun screenBounds(card: Card): Rect {
-        val b = geometry(card); val v = viewport(); val scale = card.column.scaleX
-        val x = card.column.translationX + v.width / 2 * (1 - scale)
-        val y = card.column.translationY + v.height / 2 * (1 - scale)
-        return Rect((b.left * scale + x).toInt(), (b.top * scale + y).toInt(),
-            (b.right * scale + x).toInt(), (b.bottom * scale + y).toInt())
+        val slot = card.slot.layoutParams as LayoutParams
+        val column = card.column
+        val scale = column.scaleX
+        val x = column.translationX + column.pivotX * (1 - scale)
+        val y = column.translationY + column.pivotY * (1 - scale)
+        return Rect((slot.leftMargin * scale + x).roundToInt(), (slot.topMargin * scale + y).roundToInt(),
+            ((slot.leftMargin + slot.width) * scale + x).roundToInt(),
+            ((slot.topMargin + slot.height) * scale + y).roundToInt())
     }
     override fun cardBounds(taskId: Int): Rect? {
         val card = slots.firstOrNull { it.id == taskId } ?: return null
         val xy = IntArray(2); getLocationOnScreen(xy)
         return screenBounds(card).apply { offset(xy[0], xy[1]) }
     }
+    override fun cardRadius(taskId: Int): Float? = slots.firstOrNull { it.id == taskId }
+        ?.let { dp(28) * it.column.scaleX }
+    override fun showLivePreviews() { slots.forEach { if (it.live) it.slot.alpha = 1f } }
+    override fun hideLivePreviews() { slots.forEach { if (it.live) it.slot.alpha = 0f } }
+    override fun previewFrameSubmitted(submitted: (Boolean) -> Unit) = afterOverviewFrame(submitted)
     private fun entryOffset() = viewport().height * .09f * (1f - entry)
     override fun progress(value: Float) {
         alpha = if (entryMotion) MotionTiming.reveal(value, 0f, .85f) else MotionTiming.reveal(value, .15f, .85f)
@@ -399,7 +425,7 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
         visibility = GONE; slots.forEach(::discardCard)
         slots.clear(); dismissed.clear(); position = 0f
         thumbnails.evictAll()
-        returningHome = false; entryMotion = false; entry = 1f
+        returningHome = false; liveEntry = false; entryMotion = false; entry = 1f
         selectAction = null; homeAction = null; dismissAction = null; visibleTasks = null; lastVisible = emptyList()
     }
     override fun setOnGeometryChanged(callback: (() -> Unit)?) { geometryChanged = callback }

@@ -65,7 +65,7 @@ public class ShellMotionUiTest {
         };
         var commands=new IRecentsSession.Stub(){
                     @Override public void overviewSettled(long id) {}
-            @Override public void frame(long id,int[] ids,RectF[] b,float[] a,float[] r,float d,int target,IFrameCommit commit){
+            @Override public void frame(long id,int[] ids,RectF[] b,float[] a,float[] r,float d,int target,float overviewBlend,IFrameCommit commit){
                 frames.incrementAndGet();
                 if(ids.length==2) expandedFrame.countDown();
                 if(firstLauncherFrame.compareAndSet(null,new RectF(b[0])))firstFrame.countDown();
@@ -210,7 +210,13 @@ public class ShellMotionUiTest {
         var panel = new AtomicReference<dev.ioncher.launcher.ui.RecentsPanel>();
         var previousHost = RecentsAnimation.Companion.getHost();
         var previousBackdrop = HistoryAnimation.Companion.getBackdrop();
+        var previousOverviewBackdrop = RecentsAnimation.Companion.getOverviewBackdrop();
+        var submitted = new CountDownLatch(1);
         var faded = new CountDownLatch(1);
+        var endpoint = new AtomicReference<IFrameCommit>();
+        var finalPose = new AtomicReference<RectF>();
+        var finalRadius = new AtomicReference<Float>();
+        var movingFrames = new AtomicInteger();
         var adopted = new CountDownLatch(1);
         var failure = new AtomicReference<Throwable>();
         var completions = new AtomicInteger();
@@ -219,13 +225,28 @@ public class ShellMotionUiTest {
         var history = new HistoryAnimation(() -> kotlin.Unit.INSTANCE);
         var commands = new IRecentsSession.Stub() {
             @Override public void frame(long id, int[] ids, RectF[] bounds, float[] alpha, float[] radius,
-                                        float depth, int target, IFrameCommit commit) {
-                if (target != Protocol.GESTURE_RECENTS || commit == null) return;
+                                        float depth, int target, float overviewBlend, IFrameCommit commit) {
+                if (target != Protocol.GESTURE_RECENTS) return;
                 try {
-                    assertEquals(0f, alpha[0], 0f);
-                    handles.incrementAndGet();
-                    commit.committed(id); commit.committed(id);
-                } catch (Throwable error) { failure.set(error); faded.countDown(); }
+                    assertEquals(1f - overviewBlend, alpha[0], .0001f);
+                    if (depth < 1f) {
+                        assertEquals("Never fade a moving live window", 0f, overviewBlend, 0f);
+                        assertNull(commit);
+                        movingFrames.incrementAndGet();
+                    } else if (overviewBlend == 0f) {
+                        finalPose.set(new RectF(bounds[0]));
+                        finalRadius.set(radius[0]);
+                    } else {
+                        assertEquals("Blend uses the aligned pose", finalPose.get(), bounds[0]);
+                        assertEquals(finalRadius.get(), radius[0], 0f);
+                    }
+                    if (commit != null) {
+                        assertEquals(1f, overviewBlend, 0f);
+                        handles.incrementAndGet();
+                        endpoint.set(commit);
+                        submitted.countDown();
+                    }
+                } catch (Throwable error) { failure.set(error); submitted.countDown(); }
             }
             @Override public void overviewSettled(long id) { completions.incrementAndGet(); faded.countDown(); }
             @Override public void finish(long id, boolean home) { failure.set(new AssertionError("Live session finished twice")); }
@@ -251,6 +272,7 @@ public class ShellMotionUiTest {
                 panel.set(view);
                 RecentsAnimation.Companion.setHost(view);
                 HistoryAnimation.Companion.setBackdrop(null);
+                RecentsAnimation.Companion.setOverviewBackdrop(null);
             });
             motion.start(903, new Bundle[]{live}, commands);
             var preview = new Bundle(meta); preview.putBoolean("live", true);
@@ -258,10 +280,17 @@ public class ShellMotionUiTest {
             var pose = new Bundle(); pose.putInt("taskId", 42);
             pose.putDoubleArray("motion", new double[]{250,0,400,0,830,0,1430,0,1,0,.4,0,24,0});
             motion.takeover(903, new Bundle[]{pose}, .4f, Protocol.GESTURE_RECENTS, 0, 0);
-            assertTrue("The overview endpoint did not acquire confirmation", faded.await(2, TimeUnit.SECONDS));
+            assertTrue("No final overview surface frame", submitted.await(2, TimeUnit.SECONDS));
             if (failure.get() != null) throw new AssertionError(failure.get());
+            assertTrue(movingFrames.get() > 0);
+            assertEquals("Shell must wait for the compositor", 1, faded.getCount());
+            endpoint.get().committed(903);
+            endpoint.get().committed(903);
+            assertTrue("Commit did not release the live session", faded.await(1, TimeUnit.SECONDS));
             instrumentation.runOnMainSync(() -> {
                 var before = panel.get().cardBounds(42);
+                assertEquals(new RectF(before), finalPose.get());
+                assertEquals(panel.get().cardRadius(42), finalRadius.get());
                 motion.continueAsHistory(903, () -> {
                     try {
                         history.show(11, new Bundle[]{meta}, catalogue, true);
@@ -287,6 +316,7 @@ public class ShellMotionUiTest {
             instrumentation.runOnMainSync(() -> {
                 RecentsAnimation.Companion.setHost(previousHost);
                 HistoryAnimation.Companion.setBackdrop(previousBackdrop);
+                RecentsAnimation.Companion.setOverviewBackdrop(previousOverviewBackdrop);
                 var view = panel.get();
                 if (view != null) ((FrameLayout) view.getParent()).removeView(view);
             });

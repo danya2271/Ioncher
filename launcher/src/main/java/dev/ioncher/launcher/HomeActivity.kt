@@ -51,6 +51,7 @@ import dev.ioncher.launcher.ui.SymbolView
 import dev.ioncher.launcher.ui.WorkspacePager
 import dev.ioncher.launcher.ui.WorkspaceGrid
 import dev.ioncher.launcher.ui.RecentsPanel
+import dev.ioncher.launcher.motion.MotionTiming
 import dev.ioncher.launcher.motion.RecentsAnimation
 import dev.ioncher.launcher.motion.HistoryAnimation
 import dev.ioncher.launcher.model.WorkspacePlacement
@@ -152,9 +153,13 @@ class HomeActivity : Activity() {
         root.addView(recentsPanel, FrameLayout.LayoutParams(-1, -1))
         historyBackdrop = dev.ioncher.launcher.ui.HistoryBackdrop(this, root, recentsPanel)
         HistoryAnimation.backdrop = { visible, depth ->
-            if (visible) { historyBackdrop.show(); historyBackdrop.progress(depth) } else historyBackdrop.hide()
+            if (visible) {
+                historyBackdrop.show()
+                historyBackdrop.progress(MotionTiming.reveal(depth, 0f, 1f))
+            } else historyBackdrop.hide()
         }
         HistoryAnimation.backdropReturning = historyBackdrop::returningHome
+        RecentsAnimation.overviewBackdrop = historyBackdrop
         RecentsAnimation.host = recentsPanel
         RecentsAnimation.homeTileTap = ::onHomeTileTap
         dropMarker = View(this).apply {
@@ -250,6 +255,7 @@ class HomeActivity : Activity() {
         main.removeCallbacks(publishTargets)
         launchGeneration++
         pendingLaunch?.run(); pendingLaunch = null
+        RecentsAnimation.overviewBackdrop = null
         RecentsAnimation.host = null
         RecentsAnimation.homeTileTap = null
         RecentsAnimation.iconTarget = null

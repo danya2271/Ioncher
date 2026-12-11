@@ -1,4 +1,26 @@
-# Verification — 2026-12-11
+# Verification — 2026-12-12
+
+## 0.1.34-dev / protocol 21 / versionCode 36
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/overview-entry/final-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **34**, bridge **51**, hook **32 legacy + 32 modern**.
+* Android 14 x86_64 instrumentation: launcher **69/69**, hook **113/113**,
+  provider **2/2** (**184 total**). Coverage includes the exact live-to-card pose,
+  handoff only after a replacement frame is drawn, recovery when a draw or commit
+  acknowledgement is missing, and reuse of the prepared window without taking
+  input during the return to HOME.
+* The live emulator fixture swiped from Settings into Ioncher overview through
+  InputDispatcher and the initialized WMShell. The session ended once with
+  `overview-settled`, temporary recents/blur layers were gone, and stock input
+  was restored. Recording and runtime output: ignored
+  `out/overview-entry/final.mp4` and `out/overview-entry/final-runtime.log`.
+  The fixture does not load LSPosed or verify physical frame pacing.
+* Installer checks **11/11**, both hook flavors, Android lint, signing, alignment,
+  KernelSU payloads and checksums passed.
+* ZIP: `dist/Ioncher-0.1.34-dev-kernelsu.zip` (**5,073,062 bytes**), SHA-256
+  `28785271107654b877d6f7e771e74f5fda2a5eebdc022c5b607d80d6c1c0efa3`.
 
 ## 0.1.33-dev / protocol 20 / versionCode 35
 

@@ -1,7 +1,7 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.33-dev, protocol 20, versionCode 35**.
+adapter. Current development build: **0.1.34-dev, protocol 21, versionCode 36**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
@@ -18,7 +18,6 @@ and speed. Changes are saved and sent to SystemUI as you move a slider. The next
 transition uses the new settings without a restart; an active transition keeps its
 profile to avoid a jump. The animation does not poll settings or read disk per frame.
 Existing preferences are preserved; **Сбросить** selects the new defaults.
-Protocol 20 requires updated companion packages.
 See `docs/COMPATIBILITY.md` and `docs/VERIFICATION.md` for test scope.
 
 ## Components
@@ -60,7 +59,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.33-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.34-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror
@@ -86,7 +85,7 @@ LSPosed or an injection runtime, and does not configure their scopes.
 `systemui-hook-modern.apk` requires libxposed API 101+. Install one hook variant.
 Zygisk release numbers are a different version namespace.
 
-Protocol 19 rejects incompatible companion protocol versions. Update launcher, hook and module together,
+Protocol 21 rejects incompatible companion protocol versions. Update launcher, hook and module together,
 then reboot to reload injected code and system payloads. To recover, disable the
 Ioncher module and/or LSPosed hook, reboot and select the previous HOME. Installed
 launcher/hook updates remain until explicitly uninstalled.
@@ -131,9 +130,11 @@ SystemUI contract/transaction coverage; physical LSPosed pacing remains unverifi
 
 Overview uses the same settled task catalogue and controls whether entered from
 HOME or a supported app gesture. The HOME entry scales and raises the cards.
-App entry fades the live surfaces into the catalogue, finishes the Shell controller,
-and keeps the visible panel and selection. Swiping up on a card or tapping its close
-button removes the task; remaining cards animate from their presented positions.
+App entry settles the live window to the card bounds before blending into its
+snapshot or placeholder. The temporary Shell backdrop stays until the overview
+window has drawn. After the final surface commit, the same panel and window are
+adopted by HOME history. Swiping up on a card or tapping its close button removes
+the task; remaining cards animate from their presented positions.
 
 Overview uses an overlapping stack: older cards sit to the left, retreat in scale,
 and move under the centered card. Pull right to browse older tasks. The stack uses
@@ -148,11 +149,10 @@ same pager geometry, including during entry. Selection expands only the chosen t
 recents controller on Shell's queue before admission. Launch IPC and LauncherApps run
 on dedicated executors, separate from app/icon loading.
 
-The app-origin live session and HOME history remain separate. App-origin overview
-combines Shell's live targets with a bounded snapshot-only task catalogue; only live
-targets receive surface motion. Browsing extends the recovery deadline to 120 seconds.
-Swipe dismissal currently belongs to HOME history; dismissing live controller tasks
-and interactive two-window horizontal quick switch remain outstanding.
+Only Shell's live targets receive surface motion while entering overview. The
+settled catalogue is ordinary HOME history; it does not hold the Shell controller
+open for browsing. Interactive two-live-window horizontal quick switch remains
+outstanding.
 Several assistant/taskbar/display callbacks in the configured endpoint are placeholders;
 this is not yet a complete stock launcher replacement. Android 15–17/OEM runtime and
 physical smoothness of this revision remain unverified.

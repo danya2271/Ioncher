@@ -702,8 +702,12 @@ final class InteractiveRecents {
             endReason = "overview-settled";
             finish(true);
         }
+        // Shell-thread samples: the compositor keeps the last gesture backdrop until
+        // the overview window has drawn and can take over the blur.
+        private float overviewStartBlur, overviewStartInset;
+        private long visualFrameSequence; // Shell executor only.
         private record VisualFrame(int[] ids, android.graphics.RectF[] bounds, float[] alpha,
-                                   float[] radius, float depth, float backdrop, float wallpaperInset, int destination,
+                                   float[] radius, float depth, float backdrop, float wallpaperInset, int destination, float overviewBlend,
                                    dev.ioncher.bridge.IFrameCommit committed) {}
         private VisualFrame pendingFrame;
         private boolean frameQueued;
@@ -720,13 +724,15 @@ final class InteractiveRecents {
         final Runnable timeout = () -> { endReason = "watchdog"; finish(false); };
         final IRecentsSession commands = new IRecentsSession.Stub() {
             @Override public void frame(long sessionId, int[] ids, android.graphics.RectF[] bounds,
-                                        float[] alpha, float[] radius, float depth, int destination,
+                                        float[] alpha, float[] radius, float depth, int destination, float overviewBlend,
                                         dev.ioncher.bridge.IFrameCommit committed) {
                 client.authenticateLauncher();
                 if (ids == null || bounds == null || alpha == null || radius == null ||
                     ids.length < 1 || ids.length > 32 || bounds.length != ids.length ||
                     alpha.length != ids.length || radius.length != ids.length ||
-                    destination < Protocol.GESTURE_DRAG || destination > Protocol.GESTURE_CANCEL)
+                    destination < Protocol.GESTURE_DRAG || destination > Protocol.GESTURE_CANCEL ||
+                    !Float.isFinite(overviewBlend) || overviewBlend < 0 || overviewBlend > 1 ||
+                    (destination != Protocol.GESTURE_RECENTS && overviewBlend != 0f))
                     throw new IllegalArgumentException("Invalid recents frame");
                 java.util.HashSet<Integer> unique = new java.util.HashSet<>();
                 for (int i = 0; i < ids.length; i++) {
@@ -741,7 +747,7 @@ final class InteractiveRecents {
                             progress(progress);
                         }
                     });
-                    if (!shellOwnsMotion) applyFrame(ids, bounds, alpha, radius, depth, destination, committed);
+                    if (!shellOwnsMotion) applyFrame(ids, bounds, alpha, radius, depth, destination, overviewBlend, committed);
                 }
             }
             @Override public void finish(long sessionId, boolean home) {
@@ -812,7 +818,7 @@ final class InteractiveRecents {
             progress(progress);
         }
         synchronized void applyFrame(int[] ids, android.graphics.RectF[] bounds, float[] alpha,
-                                     float[] radius, float depth, int destination,
+                                     float[] radius, float depth, int destination, float overviewBlend,
                                      dev.ioncher.bridge.IFrameCommit committed) {
             if (done.get()) return;
             if (pendingFrame != null && pendingFrame.committed() != null) return;
@@ -820,7 +826,7 @@ final class InteractiveRecents {
             for (int i = 0; i < bounds.length; i++) copy[i] = new android.graphics.RectF(bounds[i]);
             float peak = destination == Protocol.GESTURE_HOME ? settings.closingInset() : settings.openingInset();
             pendingFrame = new VisualFrame(ids.clone(), copy, alpha.clone(), radius.clone(), depth,
-                Float.NaN, peak * depth, destination, committed);
+                Float.NaN, peak * depth, destination, overviewBlend, committed);
             if (frameQueued) return;
             frameQueued = true;
             access.executor.execute(this::drainFrame);
@@ -838,13 +844,15 @@ final class InteractiveRecents {
                                 float[] radius, float depth, int destination,
                                 dev.ioncher.bridge.IFrameCommit committed) {
             if (!shellOwnsMotion) return;
-            // Only the Shell-owned HOME flow uses the shared backdrop clock. Launcher
-            // overview takeover keeps its own depth and never blurs the overview cards.
+            // The release frame carries the same backdrop as the drag. Launcher
+            // overview frames take over from these exact presented values.
             boolean homeFlow = destination == Protocol.GESTURE_DRAG || destination == Protocol.GESTURE_HOME ||
+                destination == Protocol.GESTURE_RECENTS ||
                 (destination == Protocol.GESTURE_CANCEL && (joinedLaunch || localMotion.reopening()));
             float backdrop = homeFlow ? localMotion.backdrop() : Float.NaN;
             float inset = homeFlow ? localMotion.wallpaperInset() : settings.openingInset() * depth;
-            renderFrame(new VisualFrame(ids, bounds, alpha, radius, depth, backdrop, inset, destination, committed));
+            if (destination == Protocol.GESTURE_RECENTS) { overviewStartBlur = backdrop; overviewStartInset = inset; }
+            renderFrame(new VisualFrame(ids, bounds, alpha, radius, depth, backdrop, inset, destination, 0f, committed));
         }
         private void renderFrame(VisualFrame frame) {
             if (done.get()) return;
@@ -854,8 +862,10 @@ final class InteractiveRecents {
                 if (!Float.isFinite(lastDepth) || Math.abs(lastDepth - d) >= .012f || now - depthSentAt >= 32) {
                     lastDepth = d; touchDepth = d; depthSentAt = now; client.recentsDepth(id, d, joinedLaunch);
                 }
-                boolean sharedBackdrop = Float.isFinite(frame.backdrop());
-                float wallpaperInset = frame.wallpaperInset();
+                boolean overview = frame.destination() == Protocol.GESTURE_RECENTS;
+                float blurOpacity = overview ? overviewStartBlur * (1f - frame.overviewBlend()) : frame.backdrop();
+                boolean sharedBackdrop = Float.isFinite(blurOpacity);
+                float wallpaperInset = overview ? overviewStartInset * (1f - frame.overviewBlend()) : frame.wallpaperInset();
                 if (corners == null) corners = SurfaceControlMethods.transaction(
                     "setCornerRadius", SurfaceControl.class, float.class);
                 try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
@@ -898,7 +908,7 @@ final class InteractiveRecents {
                     client.wallpaperInset(compositorWallpaper ? 0f : wallpaperInset);
                     if (blurLayer != null && blurLayer.isValid() && sharedBackdrop) {
                         tx.setLayer(blurLayer, 1);
-                        blur.applyOpacity(tx, blurLayer, frame.backdrop());
+                        blur.applyOpacity(tx, blurLayer, blurOpacity);
                     } else if (blurLayer != null && blurLayer.isValid()) {
                         int front = taskIds.indexOf(joinedLaunch ? foregroundTask : taskIds.get(0));
                         if (front < 0) front = 0;
@@ -912,18 +922,23 @@ final class InteractiveRecents {
                         tx.setLayer(blurLayer, gestureBackdrop.layer());
                         blur.apply(tx, blurLayer, strength);
                     }
+                    boolean overviewEndpoint = overview && !shellOwnsMotion && frame.committed() != null &&
+                        frame.overviewBlend() == 1f && frame.ids().length == taskIds.size();
+                    if (overviewEndpoint) {
+                        for (float opacity : frame.alpha()) if (opacity != 0f) overviewEndpoint = false;
+                    }
+                    final boolean settled = overviewEndpoint;
+                    long sequence = ++visualFrameSequence;
+                    overviewSurfaceEndpoint = false;
                     if (frame.committed() != null) tx.addTransactionCommittedListener(access.executor, () -> {
                         if (done.get()) return;
+                        if (settled && sequence == visualFrameSequence && destination == Protocol.GESTURE_RECENTS)
+                            overviewSurfaceEndpoint = true;
                         try { frame.committed().committed(id); }
                         catch (android.os.RemoteException error) { main.post(() -> finish(false)); }
                     });
                     tx.apply();
                     homeIconEndpoint = frame.committed() != null && frame.destination() == Protocol.GESTURE_HOME;
-                    if (frame.destination() != Protocol.GESTURE_RECENTS) overviewSurfaceEndpoint = false;
-                    else if (frame.committed() != null && !shellOwnsMotion) {
-                        overviewSurfaceEndpoint = frame.ids().length == taskIds.size();
-                        for (float opacity : frame.alpha()) if (opacity != 0f) overviewSurfaceEndpoint = false;
-                    }
                     if (!firstSurface) {
                         firstSurface = true;
                         Log.i("IoncherHook", "First recents surface frame: admissionMs=" +
