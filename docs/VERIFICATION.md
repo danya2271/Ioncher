@@ -1,5 +1,29 @@
 # Verification — 2026-12-12
 
+## 0.1.37-dev / protocol 22 / versionCode 39
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/pip-home/full-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **34**, bridge **51**, hook **33 legacy + 33 modern**.
+* Android 14 x86_64 instrumentation: launcher **69/69**, hook **118/118**,
+  provider **2/2** (**189 total**). Tests cover saved/non-auto-enter parameters,
+  auto-entry allowed and denied by the collected target, missing metadata, and
+  normal HOME settling without suppressing the user-leave hint.
+* The live InputDispatcher/WMShell fixture reproduced the skipped close with
+  saved PiP parameters on 0.1.36 (`platform-pip-home`, no PiP). With the fix the
+  same gesture reached `shell-home-commit` (release to commit 278 ms), without
+  entering PiP. Legacy PiP also reached that endpoint, then entered PiP on
+  user-leave. Auto-PiP still entered through Shell; overview and cancel did not
+  pin the task. Temporary layers cleared and stock input was restored.
+  Logs: ignored `out/pip-home/{baseline-saved-home,saved-home,legacy-home,auto-home,auto-overview,auto-cancel}.log`.
+* YouTube itself, physical LSPosed, Android 15–17 and OEM devices were not tested.
+  This does not verify a seamless final system PiP animation.
+* Installer checks **11/11**, both hook flavors, Android lint, signing, alignment,
+  KernelSU payloads and checksums passed.
+* ZIP: `dist/Ioncher-0.1.37-dev-kernelsu.zip` (**5,068,765 bytes**), SHA-256
+  `80f00278bb17b69edf5d38ff83da67ebbf41824c953f4f69d6cc5f05fa2b5c93`.
+
 ## 0.1.36-dev / protocol 22 / versionCode 38
 
 Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

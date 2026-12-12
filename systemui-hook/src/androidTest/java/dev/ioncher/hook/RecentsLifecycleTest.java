@@ -107,11 +107,6 @@ public class RecentsLifecycleTest {
             set(session,"finish",Class.forName("android.view.IRecentsAnimationController")
                 .getMethod("finish",boolean.class,boolean.class));
         }
-        void configurePip(boolean autoEnter) throws Exception {
-            call(session,"configureGesture",new Class<?>[]{android.app.ActivityManager.RunningTaskInfo.class},
-                ForegroundTasksTest.pipTask(true,autoEnter));
-            assertEquals(true,get(session,"pipTask"));
-        }
         void requestFinish() throws Exception {
             call(session, "finish", new Class<?>[]{boolean.class, Runnable.class}, false, (Runnable) () -> afters++);
         }
@@ -156,7 +151,7 @@ public class RecentsLifecycleTest {
             var fixture = new Fixture();
             var token = new android.os.Binder();
             set(fixture.session, "parallelToken", token);
-            set(fixture.session, "platformOrigin", 73);
+            set(fixture.session, "originTask", 73);
             assertNull(fixture.interactive.pendingGesture(null));
             assertNull(fixture.interactive.pendingGesture(new android.os.Binder()));
             var request = fixture.interactive.pendingGesture(token);
@@ -206,25 +201,23 @@ public class RecentsLifecycleTest {
         });
         main(() -> assertNull(get(fixture[0].interactive, "active")));
     }
-    @Test public void configuredPipStartsShellDuringDragInsteadOfWaitingForUp() {
+    @Test public void shellStartsDuringDragBeforePipEligibilityIsKnown() {
         main(() -> {
-            for (boolean autoEnter : new boolean[]{false,true}) {
-                Fixture f = new Fixture(); f.configurePip(autoEnter); f.readyToStart();
-                call(f.session,"start",new Class<?>[0]);
-                assertFalse("PiP deferred Shell startup until release", f.queue.isEmpty());
-                f.drain();
-                assertEquals(1,((PendingHandler)f.access.handler).starts);
-                assertEquals(dev.ioncher.bridge.Protocol.GESTURE_DRAG,get(f.session,"destination"));
-                assertFalse(((java.util.concurrent.atomic.AtomicBoolean)get(f.session,"done")).get());
-                f.requestFinish(); f.drain();
-                assertEquals(1,f.pending.cancels); assertEquals(0,f.finishes);
-            }
+            Fixture f = new Fixture(); f.readyToStart();
+            call(f.session,"start",new Class<?>[0]);
+            assertFalse("Shell startup was deferred until release", f.queue.isEmpty());
+            f.drain();
+            assertEquals(1,((PendingHandler)f.access.handler).starts);
+            assertEquals(dev.ioncher.bridge.Protocol.GESTURE_DRAG,get(f.session,"destination"));
+            assertFalse(((java.util.concurrent.atomic.AtomicBoolean)get(f.session,"done")).get());
+            f.requestFinish(); f.drain();
+            assertEquals(1,f.pending.cancels); assertEquals(0,f.finishes);
         });
     }
-    @Test public void configuredPipHomeFinishesTheOwnedControllerWithUserLeaveExactlyOnce() {
+    @Test public void autoPipHomeFinishesTheOwnedControllerWithUserLeaveExactlyOnce() {
         Fixture[] fixture = new Fixture[1];
         main(() -> {
-            Fixture f = fixture[0] = new Fixture(); f.configurePip(true); f.attachController();
+            Fixture f = fixture[0] = new Fixture(); set(f.session,"autoPipOnHome",true); f.attachController();
             set(f.session,"published",true);
             set(f.session,"destination",dev.ioncher.bridge.Protocol.GESTURE_HOME);
             call(f.session,"drainInput",new Class<?>[0]);
@@ -240,7 +233,7 @@ public class RecentsLifecycleTest {
     @Test public void earlyPipHomeWaitsForControllerAndWatchdogStillRecoversPendingRunner() {
         Fixture[] fixture = new Fixture[1];
         main(() -> {
-            Fixture f = fixture[0] = new Fixture(); f.configurePip(false);
+            Fixture f = fixture[0] = new Fixture();
             set(f.session,"destination",dev.ioncher.bridge.Protocol.GESTURE_HOME);
             call(f.session,"drainInput",new Class<?>[0]);
             assertTrue(f.queue.isEmpty());
@@ -252,10 +245,11 @@ public class RecentsLifecycleTest {
         });
         main(() -> assertNull(get(fixture[0].interactive,"active")));
     }
-    @Test public void configuredPipOverviewFinishesWithoutUserLeaveAndCancelReturnsToApp() {
+    @Test public void autoPipOverviewFinishesWithoutUserLeaveAndCancelReturnsToApp() {
         main(() -> {
             for (boolean overview : new boolean[]{false,true}) {
-                Fixture f = new Fixture(); f.configurePip(false); f.attachController();
+                Fixture f = new Fixture(); f.attachController();
+                set(f.session,"autoPipOnHome",true);
                 set(f.session,"browsing",overview);
                 call(f.session,"finish",new Class<?>[]{boolean.class},overview); f.drain();
                 assertEquals(1,f.finishes); assertEquals(overview,f.finishedHome);
@@ -265,26 +259,24 @@ public class RecentsLifecycleTest {
     }
     @Test public void shellCancelSuppressesQueuedPipHomeCompletion() {
         main(() -> {
-            Fixture f = new Fixture(); f.configurePip(true); f.attachController();
+            Fixture f = new Fixture(); set(f.session,"autoPipOnHome",true); f.attachController();
             set(f.session,"published",true);
             set(f.session,"destination",dev.ioncher.bridge.Protocol.GESTURE_HOME);
             call(f.session,"drainInput",new Class<?>[0]); f.shellCancel(); f.drain();
             assertEquals(0,f.finishes); assertEquals(0,f.pending.cancels);
         });
     }
-    @Test public void manifestOnlyPipDoesNotBypassTheLiveProviderHomePath() {
+    @Test public void nonAutoPipDoesNotSkipSettlementAndHomeStillSendsUserLeave() {
         Fixture[] fixture=new Fixture[1];
         main(() -> {
-            Fixture f=fixture[0]=new Fixture();
-            call(f.session,"configureGesture",new Class<?>[]{android.app.ActivityManager.RunningTaskInfo.class},
-                ForegroundTasksTest.pipTask(false,false));
-            assertEquals(false,get(f.session,"pipTask"));
+            Fixture f=fixture[0]=new Fixture(); f.attachController();
+            set(f.session,"published",true);
             set(f.session,"destination",dev.ioncher.bridge.Protocol.GESTURE_HOME);
             call(f.session,"drainInput",new Class<?>[0]);
             assertFalse(((java.util.concurrent.atomic.AtomicBoolean)get(f.session,"done")).get());
             assertEquals("pending",get(f.session,"endReason"));
-            f.requestFinish();f.lateStart();f.drain();
-            assertEquals(1,f.finishes);
+            call(f.session,"finish",new Class<?>[]{boolean.class},true); f.drain();
+            assertEquals(1,f.finishes); assertTrue(f.finishedHome); assertTrue(f.userLeave);
         });
         main(() -> assertNull(get(fixture[0].interactive,"active")));
     }

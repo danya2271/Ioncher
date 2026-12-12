@@ -55,15 +55,15 @@ public class ForegroundTasksTest {
         assertNull(ForegroundTasks.select(List.of(app)));
         assertNull(ForegroundTasks.select(java.util.Collections.nCopies(32,app)));
     }
-    @Test public void unknownActivityOrTaskRetainsPlatformHome() throws Exception {
+    @Test public void unknownActivityOrTaskDoesNotJoinLaunch() throws Exception {
         var context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         var info=new ActivityInfo();info.flags=0;
         assertFalse(PipTaskPolicy.supports(info));
         info.flags=0x400000;assertTrue(PipTaskPolicy.supports(info));
         var unknown=(Task)task(90,1,1,"not.installed.app",true);
         unknown.topActivityInfo=null;
-        assertTrue(PipTaskPolicy.platformHome(context,unknown));
-        assertTrue(PipTaskPolicy.platformHome(context,null));
+        assertTrue(PipTaskPolicy.avoidLaunchJoin(context,unknown));
+        assertTrue(PipTaskPolicy.avoidLaunchJoin(context,null));
     }
     static Task pipTask(boolean configured, boolean autoEnter) {
         Task task=new Task();task.taskId=90;
@@ -77,20 +77,33 @@ public class ForegroundTasksTest {
             .setAspectRatio(new android.util.Rational(16,9)).setAutoEnterEnabled(autoEnter).build();
         return task;
     }
-    @Test public void manifestOnlyFullscreenUsesLiveHomeButConfiguredVideoKeepsPlatform() {
+    @Test public void configuredParamsConservativelyBlockOnlyLaunchJoin() {
         var context=InstrumentationRegistry.getInstrumentation().getTargetContext();
-        assertFalse(PipTaskPolicy.platformHome(context,pipTask(false,false)));
-        assertTrue(PipTaskPolicy.platformHome(context,pipTask(true,true)));
-        assertTrue("Legacy user-leave PiP must remain with Shell",
-            PipTaskPolicy.platformHome(context,pipTask(true,false)));
+        assertFalse(PipTaskPolicy.avoidLaunchJoin(context,pipTask(false,false)));
+        assertTrue(PipTaskPolicy.avoidLaunchJoin(context,pipTask(true,true)));
+        assertTrue("Do not merge a legacy PiP-capable opening into an unrelated return",
+            PipTaskPolicy.avoidLaunchJoin(context,pipTask(true,false)));
         Task pinned=pipTask(false,false);pinned.configuration.windowConfiguration.mode=2;
-        assertTrue(PipTaskPolicy.platformHome(context,pinned));
+        assertTrue(PipTaskPolicy.avoidLaunchJoin(context,pinned));
+    }
+    private static final class RemoteTarget {
+        private final boolean allowEnterPip;
+        RemoteTarget(boolean allowed) { allowEnterPip = allowed; }
+    }
+    @Test public void onlyAllowedAutoEnterUsesThePipHomeHandoff() {
+        var allowed = new RemoteTarget(true);
+        assertTrue(PipTaskPolicy.autoEnterOnHome(allowed,pipTask(true,true)));
+        assertFalse(PipTaskPolicy.autoEnterOnHome(new RemoteTarget(false),pipTask(true,true)));
+        assertFalse(PipTaskPolicy.autoEnterOnHome(allowed,pipTask(true,false)));
+        assertFalse(PipTaskPolicy.autoEnterOnHome(allowed,pipTask(false,false)));
+        assertFalse(PipTaskPolicy.autoEnterOnHome(new Object(),pipTask(true,true)));
+        assertFalse(PipTaskPolicy.autoEnterOnHome(allowed,null));
     }
     @Test public void collectedFullscreenCloseIsNotVetoedBySavedVideoParams() {
         var context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         for (boolean auto : new boolean[]{false,true}) {
             Task configured=pipTask(true,auto);
-            assertTrue("Pre-HOME legacy/auto PiP must stay on platform", PipTaskPolicy.platformHome(context,configured));
+            assertTrue("Configured PiP opening must keep its own transition", PipTaskPolicy.avoidLaunchJoin(context,configured));
             assertTrue("Collected fullscreen close incorrectly treated as PiP entry", PipTaskPolicy.fullscreenTransition(configured));
             configured.configuration.windowConfiguration.mode=2;
             assertFalse("Actual pinned PiP was claimed",PipTaskPolicy.fullscreenTransition(configured));
@@ -103,7 +116,7 @@ public class ForegroundTasksTest {
         var context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         var fullscreen=pipTask(false,false);
         assertTrue(PipTaskPolicy.supports(fullscreen.topActivityInfo));
-        assertFalse(PipTaskPolicy.platformHome(context,fullscreen));
+        assertFalse(PipTaskPolicy.avoidLaunchJoin(context,fullscreen));
         // Transition admission is driven by the current window mode, not the manifest bit.
         assertTrue(PipTaskPolicy.isFullscreenWindowingMode(1));
         assertFalse(PipTaskPolicy.isFullscreenWindowingMode(2));

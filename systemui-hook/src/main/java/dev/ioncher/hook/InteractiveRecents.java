@@ -147,7 +147,7 @@ final class InteractiveRecents {
                 }
                 if (!isFullscreenApp(foreground)) return 0;
                 session.gestureDownAt = time;
-                session.configureGesture(foreground);
+                session.originTask = foreground.taskId;
                 // Validate all private contracts and arm recovery before direction-locked admission.
                 session.prepareRunner();
                 session.inputOrder = new GestureInput(time);
@@ -179,7 +179,7 @@ final class InteractiveRecents {
     PendingGesture pendingGesture(IBinder token) {
         Session session = active;
         if (session == null || session.done.get() || token == null || token != session.parallelToken) return null;
-        return new PendingGesture(session.platformOrigin, session::installHandoff);
+        return new PendingGesture(session.originTask, session::installHandoff);
     }
     void updateLocal(long id, int action, float x, float y, long time) {
         GestureInput.validate(x, y, time, SystemClock.uptimeMillis());
@@ -508,15 +508,9 @@ final class InteractiveRecents {
         final AtomicBoolean controllerFinished = new AtomicBoolean();
         final AtomicBoolean cleaned = new AtomicBoolean();
         final RecentsGesture gesture = new RecentsGesture();
-        boolean pipTask;
-        int platformOrigin = -1;
-        void configureGesture(ActivityManager.RunningTaskInfo foreground) {
-            pipTask = PipTaskPolicy.platformHome(context, foreground);
-            // PiP changes HOME completion, not whether a fullscreen task follows the finger.
-            // Recents' transient launch defers the user-leave/PiP decision until release.
-            platformOrigin = foreground == null ? -1 : foreground.taskId;
-        }
-        void platformHome() {
+        volatile boolean autoPipOnHome; // Set once from the collected foreground closing target.
+        int originTask = -1;
+        void finishAutoPipHome() {
             // Finish the transient launch with user-leave so Android can choose PiP.
             // Do not animate the task into a workspace icon or relaunch HOME over it.
             endReason = "platform-pip-home";
@@ -730,11 +724,11 @@ final class InteractiveRecents {
                     if (destination == Protocol.GESTURE_HOME) main.post(() -> {
                         if (!done.get() && Session.this.destination != Protocol.GESTURE_HOME) {
                             Session.this.destination = Protocol.GESTURE_HOME;
-                            if (pipTask) access.execute(Session.this::drainInput);
+                            if (autoPipOnHome) access.execute(Session.this::drainInput);
                             else progress(progress, Protocol.GESTURE_HOME);
                         }
                     });
-                    if (!shellOwnsMotion && !(pipTask && destination == Protocol.GESTURE_HOME))
+                    if (!shellOwnsMotion && !(autoPipOnHome && destination == Protocol.GESTURE_HOME))
                         applyFrame(ids, bounds, alpha, radius, depth, destination, overviewTravel, overviewBlend, committed);
                 }
             }
@@ -794,10 +788,8 @@ final class InteractiveRecents {
                 target = destination;
             }
             if (active != this || done.get()) return;
-            if (pipTask && target == Protocol.GESTURE_HOME) {
-                // Early UP can arrive while Shell is collecting targets. Wait for started()
-                // or let the startup watchdog recover this pending runner.
-                if (published) platformHome();
+            if (autoPipOnHome && target == Protocol.GESTURE_HOME) {
+                if (published) finishAutoPipHome();
                 return;
             }
             if (localMotion != null && shellOwnsMotion) localMotion.input(progress, target, velocity, horizontal);
@@ -996,7 +988,7 @@ final class InteractiveRecents {
                     (Integer) window.getClass().getMethod("getWindowingMode").invoke(window) != 1 ||
                     (Integer) window.getClass().getMethod("getActivityType").invoke(window) != 1)
                     throw new IllegalStateException("Opening task identity mismatch");
-                if (PipTaskPolicy.platformHome(context, info))
+                if (PipTaskPolicy.avoidLaunchJoin(context, info))
                     throw new IllegalStateException("Configured PiP opening retains platform transition");
                 SurfaceControl parent = (SurfaceControl) field(target, "leash");
                 SurfaceControl original = originalLeash((Map<?, ?>) privateField(controller, "mLeashMap"), parent);
@@ -1094,7 +1086,7 @@ final class InteractiveRecents {
         }
         void start() {
             Log.i("IoncherHook", "Requesting interactive Shell recents transition");
-            if (access.parallelReady() && client.canOverlapGesture(platformOrigin)) {
+            if (access.parallelReady() && client.canOverlapGesture(originTask)) {
                 client.warmWallpaper();
                 requestRecents(true);
             } else client.beforeGesture(access.poseReady(), inherited -> {
@@ -1265,6 +1257,8 @@ final class InteractiveRecents {
                         if (info.topActivity != null) taskComponents.add(info.topActivity);
                     }
                     int taskId = task.getInt("taskId");
+                    if (target.closing() && taskId == originTask)
+                        autoPipOnHome = PipTaskPolicy.autoEnterOnHome(app, info);
                     Rect icon = handoff.iconBounds(taskId);
                     if (icon == null) icon = client.iconTarget(info.baseActivity.getPackageName());
                     if (icon != null) {
@@ -1329,7 +1323,8 @@ final class InteractiveRecents {
                 client.recentsStarted(id, tasks.toArray(new Bundle[0]), commands);
                 startPublished = true;
                 main.post(this::publishCatalogue);
-                // Apply already-delivered input now, before waiting for a later vsync.
+                // Apply already-delivered input now, including HOME released before the
+                // closing target (and its PiP eligibility) was known.
                 targetsReadyAt = SystemClock.uptimeMillis();
                 drainInput();
                 Log.i("IoncherHook", "Interactive recents published with Shell motion: " + tasks.size() + " task(s)");

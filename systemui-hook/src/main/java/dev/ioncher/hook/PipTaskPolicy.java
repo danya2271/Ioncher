@@ -1,14 +1,16 @@
 package dev.ioncher.hook;
 
 import android.app.ActivityManager;
+import android.app.PictureInPictureParams;
 import android.content.Context;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 
-/** Gesture intent and a collected transition are different PiP decisions. */
+/** PiP capability, auto-entry, and the resulting window mode are separate decisions. */
 final class PipTaskPolicy {
     private static final int SUPPORTS_PICTURE_IN_PICTURE = 0x400000;
-    static boolean platformHome(Context context, ActivityManager.RunningTaskInfo task) {
+    // Do not join a potentially PiP-capable opening into a running recents close.
+    static boolean avoidLaunchJoin(Context context, ActivityManager.RunningTaskInfo task) {
         if (task == null || task.topActivity == null) return true;
         try {
             Object window = PrivateAccess.get(PrivateAccess.get(task, "configuration"), "windowConfiguration");
@@ -19,8 +21,7 @@ final class PipTaskPolicy {
                 ? (ActivityInfo) metadata : context.getPackageManager().getActivityInfo(task.topActivity, 0);
             if (!supports(info)) return false;
             // AOSP Task.fillTaskInfo supplies null when the activity's PiP args are empty.
-            // Keep any configured args (including legacy/manual user-leave PiP) with Shell.
-            // Do not test only autoEnterEnabled: legacy players can enter PiP on HOME too.
+            // Keep a configured opening on its own transition, including legacy players.
             return PrivateAccess.get(task, "pictureInPictureParams") != null;
         } catch (ReflectiveOperationException | PackageManager.NameNotFoundException |
                  RuntimeException unavailable) {
@@ -28,10 +29,22 @@ final class PipTaskPolicy {
             return true;
         }
     }
+    // Match Quickstep's auto-entry signal on the collected closing target. Aspect ratio,
+    // source hint and other saved params alone cannot distinguish playback from browsing.
+    // Ordinary HOME still sends user-leave: a legacy player may decide to enter PiP then.
+    static boolean autoEnterOnHome(Object target, ActivityManager.RunningTaskInfo task) {
+        if (target == null || task == null) return false;
+        try {
+            return Boolean.TRUE.equals(PrivateAccess.get(target, "allowEnterPip")) &&
+                PrivateAccess.get(task, "pictureInPictureParams") instanceof PictureInPictureParams params &&
+                params.isAutoEnterEnabled();
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            // Keep the normal animation and let Android make the final PiP decision.
+            return false;
+        }
+    }
     // At transition admission WMShell has already collected the resulting window mode.
     // Saved PiP args are not evidence of entry: players retain them after playback ends.
-    // Do not reuse platformHome here; that conservative pre-HOME policy preserves
-    // legacy onUserLeaveHint before the resulting transition is known.
     static boolean fullscreenTransition(ActivityManager.RunningTaskInfo task) {
         if (task == null) return false;
         try {

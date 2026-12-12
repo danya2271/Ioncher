@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-12. Version 0.1.36-dev, protocol 22, versionCode 38.
+Updated: 2026-12-12. Version 0.1.37-dev, protocol 22, versionCode 39.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,21 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.36 — fullscreen PiP apps follow the gesture
+## Current 0.1.37 — normal HOME settle when PiP is not auto-entering
+
+Saved PiP parameters no longer bypass the close-to-HOME animation. Only the
+collected foreground closing target with both `allowEnterPip` and
+`isAutoEnterEnabled()` uses the direct system PiP handoff. The regular animated
+HOME path still sends user-leave after settling: legacy apps can enter PiP then.
+Neither overview nor cancellation requests PiP. No app-specific rules or
+changes to ordinary fullscreen transition admission were added.
+
+Verified with a configured but idle test app and automatic and legacy PiP on
+AOSP Android 14 x86_64. YouTube itself, physical LSPosed gestures and Android
+15–17/OEM behavior remain unverified. This fixes the skipped ordinary close,
+not the visual continuity of the final platform PiP animation. Protocol stays 22.
+
+## 0.1.36 — fullscreen PiP apps follow the gesture
 
 A fullscreen app with PiP parameters now uses the same live finger tracking as
 other fullscreen apps, including wallpaper and blur. On HOME release, Android
