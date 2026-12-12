@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-12. Version 0.1.35-dev, protocol 22, versionCode 37.
+Updated: 2026-12-12. Version 0.1.36-dev, protocol 22, versionCode 38.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,24 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.35 — wallpaper moves with the overview card
+## Current 0.1.36 — fullscreen PiP apps follow the gesture
+
+A fullscreen app with PiP parameters now uses the same live finger tracking as
+other fullscreen apps, including wallpaper and blur. On HOME release, Android
+chooses whether to enter PiP: the owned Shell controller finishes with a
+user-leave hint, without a second HOME launch or an Ioncher close-to-icon
+animation. A fast HOME release can wait for Shell targets under the existing
+startup watchdog. Overview and cancellation do not request PiP; pinned and
+split-screen windows are still outside fullscreen admission.
+
+The Android 14 x86_64 fixture exercises automatic PiP, legacy user-leave PiP,
+and saved parameters that do not trigger PiP. The platform owns the final PiP
+animation. Emulator recordings still show a short fullscreen reappearance during
+the system PiP handoff; this revision fixes finger tracking, not seamless PiP
+settlement. Physical devices, LSPosed, Android 15–17 and OEM builds remain
+unverified. Protocol remains 22.
+
+## 0.1.35 — wallpaper moves with the overview card
 
 On supported app-origin overview gestures, wallpaper now returns from the released
 zoom to its resting scale on the same frames that settle the live app into its card.

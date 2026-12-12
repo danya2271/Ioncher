@@ -31,6 +31,15 @@ public class RecentsLifecycleTest {
     }
     static final class PendingHandler {
         private final ArrayList<PendingController> mControllers = new ArrayList<>();
+        int starts;
+        static IBinder asRunner(IBinder binder) { return binder; }
+        static void sourceInfo(int type, long time) {}
+        public IBinder start(android.app.PendingIntent home, android.content.Intent intent,
+                             android.os.Bundle options, Object app, Object runner) {
+            assertNotNull(home); assertNotNull(options); assertNotNull(runner);
+            starts++;
+            return null;
+        }
     }
     static final class Fixture {
         final ArrayDeque<Runnable> queue = new ArrayDeque<>();
@@ -41,6 +50,7 @@ public class RecentsLifecycleTest {
         final Object session, controller, runner;
         final PendingController pending;
         int finishes, afters;
+        boolean finishedHome, userLeave;
         boolean throwFinish;
         Fixture() throws Exception {
             var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -64,6 +74,7 @@ public class RecentsLifecycleTest {
             controller = Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (proxy, method, args) -> {
                 if (method.getName().equals("finish")) {
                     finishes++;
+                    finishedHome = (Boolean) args[0]; userLeave = (Boolean) args[1];
                     if (throwFinish) throw new IllegalStateException("Test controller failure");
                     events.add("finish");
                     queue.addLast(() -> {
@@ -76,6 +87,30 @@ public class RecentsLifecycleTest {
                 if (method.getName().equals("equals")) return proxy == args[0];
                 return null;
             });
+        }
+        void readyToStart() throws Exception {
+            Method start = PendingHandler.class.getDeclaredMethod("start", android.app.PendingIntent.class,
+                android.content.Intent.class, android.os.Bundle.class, Object.class, Object.class);
+            start.setAccessible(true);
+            set(access, "start", start);
+            // The test APK cannot resolve SystemUI's hidden options/Stub methods.
+            // Only verify scheduling and start, not framework option serialization.
+            Method asRunner = PendingHandler.class.getDeclaredMethod("asRunner", IBinder.class);
+            Method sourceInfo = PendingHandler.class.getDeclaredMethod("sourceInfo", int.class, long.class);
+            asRunner.setAccessible(true); sourceInfo.setAccessible(true);
+            set(access, "asInterface", asRunner);
+            set(access, "transientLaunch", android.app.ActivityOptions.class.getMethod("getLaunchBounds"));
+            set(access, "sourceInfo", sourceInfo);
+        }
+        void attachController() throws Exception {
+            set(session,"controller",controller);
+            set(session,"finish",Class.forName("android.view.IRecentsAnimationController")
+                .getMethod("finish",boolean.class,boolean.class));
+        }
+        void configurePip(boolean autoEnter) throws Exception {
+            call(session,"configureGesture",new Class<?>[]{android.app.ActivityManager.RunningTaskInfo.class},
+                ForegroundTasksTest.pipTask(true,autoEnter));
+            assertEquals(true,get(session,"pipTask"));
         }
         void requestFinish() throws Exception {
             call(session, "finish", new Class<?>[]{boolean.class, Runnable.class}, false, (Runnable) () -> afters++);
@@ -171,19 +206,70 @@ public class RecentsLifecycleTest {
         });
         main(() -> assertNull(get(fixture[0].interactive, "active")));
     }
-    @Test public void platformPipGestureCompletesWithoutTouchingAnyShellController() {
+    @Test public void configuredPipStartsShellDuringDragInsteadOfWaitingForUp() {
+        main(() -> {
+            for (boolean autoEnter : new boolean[]{false,true}) {
+                Fixture f = new Fixture(); f.configurePip(autoEnter); f.readyToStart();
+                call(f.session,"start",new Class<?>[0]);
+                assertFalse("PiP deferred Shell startup until release", f.queue.isEmpty());
+                f.drain();
+                assertEquals(1,((PendingHandler)f.access.handler).starts);
+                assertEquals(dev.ioncher.bridge.Protocol.GESTURE_DRAG,get(f.session,"destination"));
+                assertFalse(((java.util.concurrent.atomic.AtomicBoolean)get(f.session,"done")).get());
+                f.requestFinish(); f.drain();
+                assertEquals(1,f.pending.cancels); assertEquals(0,f.finishes);
+            }
+        });
+    }
+    @Test public void configuredPipHomeFinishesTheOwnedControllerWithUserLeaveExactlyOnce() {
         Fixture[] fixture = new Fixture[1];
         main(() -> {
-            Fixture f = fixture[0] = new Fixture();
-            set(f.session,"platformGesture",true);
-            f.requestFinish();f.requestFinish();
-            assertTrue("Platform HOME queued a Shell operation",f.queue.isEmpty());
-            assertEquals(0,f.finishes);assertEquals(0,f.pending.cancels);
+            Fixture f = fixture[0] = new Fixture(); f.configurePip(true); f.attachController();
+            set(f.session,"published",true);
+            set(f.session,"destination",dev.ioncher.bridge.Protocol.GESTURE_HOME);
+            call(f.session,"drainInput",new Class<?>[0]);
+            call(f.session,"drainInput",new Class<?>[0]);
+            f.drain();
+            assertEquals(1,f.finishes); assertEquals(0,f.pending.cancels);
+            assertTrue(f.finishedHome); assertTrue(f.userLeave);
+            assertEquals("platform-pip-home",get(f.session,"endReason"));
+            assertEquals(List.of("finish","shell-cleanup"),f.events);
         });
+        main(() -> assertNull(get(fixture[0].interactive,"active")));
+    }
+    @Test public void earlyPipHomeWaitsForControllerAndWatchdogStillRecoversPendingRunner() {
+        Fixture[] fixture = new Fixture[1];
         main(() -> {
-            Fixture f=fixture[0];
-            assertNull(get(f.interactive,"active"));
-            assertEquals(1,f.afters);assertEquals(0,f.finishes);assertEquals(0,f.pending.cancels);
+            Fixture f = fixture[0] = new Fixture(); f.configurePip(false);
+            set(f.session,"destination",dev.ioncher.bridge.Protocol.GESTURE_HOME);
+            call(f.session,"drainInput",new Class<?>[0]);
+            assertTrue(f.queue.isEmpty());
+            assertFalse(((java.util.concurrent.atomic.AtomicBoolean)get(f.session,"done")).get());
+            assertSame(f.session,get(f.interactive,"active"));
+            ((Runnable)get(f.session,"timeout")).run(); f.drain();
+            assertEquals(1,f.pending.cancels); assertEquals(0,f.finishes);
+            assertEquals("watchdog",get(f.session,"endReason"));
+        });
+        main(() -> assertNull(get(fixture[0].interactive,"active")));
+    }
+    @Test public void configuredPipOverviewFinishesWithoutUserLeaveAndCancelReturnsToApp() {
+        main(() -> {
+            for (boolean overview : new boolean[]{false,true}) {
+                Fixture f = new Fixture(); f.configurePip(false); f.attachController();
+                set(f.session,"browsing",overview);
+                call(f.session,"finish",new Class<?>[]{boolean.class},overview); f.drain();
+                assertEquals(1,f.finishes); assertEquals(overview,f.finishedHome);
+                assertFalse("PiP was requested without a HOME release",f.userLeave);
+            }
+        });
+    }
+    @Test public void shellCancelSuppressesQueuedPipHomeCompletion() {
+        main(() -> {
+            Fixture f = new Fixture(); f.configurePip(true); f.attachController();
+            set(f.session,"published",true);
+            set(f.session,"destination",dev.ioncher.bridge.Protocol.GESTURE_HOME);
+            call(f.session,"drainInput",new Class<?>[0]); f.shellCancel(); f.drain();
+            assertEquals(0,f.finishes); assertEquals(0,f.pending.cancels);
         });
     }
     @Test public void manifestOnlyPipDoesNotBypassTheLiveProviderHomePath() {
@@ -192,7 +278,6 @@ public class RecentsLifecycleTest {
             Fixture f=fixture[0]=new Fixture();
             call(f.session,"configureGesture",new Class<?>[]{android.app.ActivityManager.RunningTaskInfo.class},
                 ForegroundTasksTest.pipTask(false,false));
-            assertEquals(false,get(f.session,"platformGesture"));
             assertEquals(false,get(f.session,"pipTask"));
             set(f.session,"destination",dev.ioncher.bridge.Protocol.GESTURE_HOME);
             call(f.session,"drainInput",new Class<?>[0]);
@@ -202,23 +287,6 @@ public class RecentsLifecycleTest {
             assertEquals(1,f.finishes);
         });
         main(() -> assertNull(get(fixture[0].interactive,"active")));
-    }
-    @Test public void configuredPipUsesCapabilityFreeProviderRecovery() {
-        Fixture[] fixture=new Fixture[1];
-        main(() -> {
-            Fixture f=fixture[0]=new Fixture();
-            call(f.session,"configureGesture",new Class<?>[]{android.app.ActivityManager.RunningTaskInfo.class},
-                ForegroundTasksTest.pipTask(true,true));
-            assertEquals(true,get(f.session,"platformGesture"));
-            assertEquals(true,get(f.session,"pipTask"));
-            f.requestFinish();
-            assertTrue(f.queue.isEmpty());
-        });
-        main(() -> {
-            Fixture f=fixture[0];
-            assertNull(get(f.interactive,"active"));
-            assertEquals(0,f.finishes);assertEquals(0,f.pending.cancels);
-        });
     }
     @Test public void shellCancelBeforeQueuedFinishSuppressesFinishAndTaskLaunch() {
         Fixture[] fixture = new Fixture[1];

@@ -1,7 +1,7 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.35-dev, protocol 22, versionCode 37**.
+adapter. Current development build: **0.1.36-dev, protocol 22, versionCode 38**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
@@ -12,6 +12,9 @@ fresh HOME return, 95% blur and 80% speed. An immediate HOME swipe still blends 
 zoom and blur rather than restarting them. A tap on an app tile during that return brakes the live
 motion, then reverses the same task or overlaps it with the next app. Static and live wallpaper use a Shell
 layer or a cached compositor mirror; otherwise, Android limits the zoom range.
+Fullscreen PiP-capable apps also follow the finger. A HOME release lets Android
+choose PiP, while overview and cancellation do not request it; the final system
+PiP handoff is not yet seamless.
 
 In launcher settings, **Анимации приложений** controls both zoom amounts, blur strength
 and speed. Changes are saved and sent to SystemUI as you move a slider. The next
@@ -59,7 +62,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.35-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.36-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror

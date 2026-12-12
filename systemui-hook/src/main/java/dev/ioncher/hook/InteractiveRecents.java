@@ -154,7 +154,7 @@ final class InteractiveRecents {
                 session.lifetime = lifetime;
                 session.inputDeath = () -> main.post(() -> session.finish(false));
                 lifetime.linkToDeath(session.inputDeath, 0);
-                if (!main.postDelayed(session.timeout, session.platformGesture ? 15000 : 1500)) {
+                if (!main.postDelayed(session.timeout, 1500)) {
                     lifetime.unlinkToDeath(session.inputDeath, 0);
                     return 0;
                 }
@@ -347,7 +347,6 @@ final class InteractiveRecents {
         Session session = active;
         if (session != null) {
             if (home && session.published && session.destination == Protocol.GESTURE_RECENTS) {
-                if (session.pipTask) { session.platformHome(); return; }
                 session.destination = Protocol.GESTURE_HOME;
                 session.inputQueuedAt = SystemClock.uptimeMillis();
                 access.execute(session::drainInput);
@@ -500,19 +499,6 @@ final class InteractiveRecents {
         if (history != null) history.close();
         if (active != null) active.finish(false);
     }); }
-    private void launchPlatformHome(int expectedTask) {
-        client.worker(() -> {
-            if (!eligible(false)) return;
-            var foreground = ForegroundTasks.current(context);
-            if (foreground == null || foreground.taskId != expectedTask) return;
-            try {
-                context.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                    .setComponent(new ComponentName(Protocol.LAUNCHER_PACKAGE, "dev.ioncher.launcher.HomeActivity"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), android.app.ActivityOptions.makeBasic().toBundle());
-                client.wallpaperInset(0f);
-            } catch (RuntimeException error) { Log.w("IoncherHook", "Platform PiP HOME unavailable", error); }
-        });
-    }
     private final class Session {
         final long id;
         final AnimationSettings settings = client.animationSettings();
@@ -522,17 +508,19 @@ final class InteractiveRecents {
         final AtomicBoolean controllerFinished = new AtomicBoolean();
         final AtomicBoolean cleaned = new AtomicBoolean();
         final RecentsGesture gesture = new RecentsGesture();
-        volatile boolean platformGesture;
         boolean pipTask;
         int platformOrigin = -1;
         void configureGesture(ActivityManager.RunningTaskInfo foreground) {
             pipTask = PipTaskPolicy.platformHome(context, foreground);
-            platformGesture = pipTask;
+            // PiP changes HOME completion, not whether a fullscreen task follows the finger.
+            // Recents' transient launch defers the user-leave/PiP decision until release.
             platformOrigin = foreground == null ? -1 : foreground.taskId;
         }
         void platformHome() {
+            // Finish the transient launch with user-leave so Android can choose PiP.
+            // Do not animate the task into a workspace icon or relaunch HOME over it.
             endReason = "platform-pip-home";
-            finish(false, () -> launchPlatformHome(platformOrigin));
+            finish(true);
         }
         dev.ioncher.bridge.ILaunchClaim resumeClaim;
         long resumeUptime;
@@ -741,12 +729,12 @@ final class InteractiveRecents {
                 if (sessionId == id) {
                     if (destination == Protocol.GESTURE_HOME) main.post(() -> {
                         if (!done.get() && Session.this.destination != Protocol.GESTURE_HOME) {
-                            if (pipTask) { platformHome(); return; }
                             Session.this.destination = Protocol.GESTURE_HOME;
-                            progress(progress);
+                            if (pipTask) access.execute(Session.this::drainInput);
+                            else progress(progress, Protocol.GESTURE_HOME);
                         }
                     });
-                    if (!shellOwnsMotion)
+                    if (!shellOwnsMotion && !(pipTask && destination == Protocol.GESTURE_HOME))
                         applyFrame(ids, bounds, alpha, radius, depth, destination, overviewTravel, overviewBlend, committed);
                 }
             }
@@ -797,25 +785,23 @@ final class InteractiveRecents {
         final Binder runner = new Binder();
         Session(long id) { this.id = id; }
         void drainInput() {
+            int target;
             synchronized (this) {
                 inputQueued = false;
                 progress = pendingProgress;
                 velocity = pendingVelocity;
                 horizontal = pendingHorizontal;
+                target = destination;
             }
             if (active != this || done.get()) return;
-            if (pipTask && destination == Protocol.GESTURE_HOME) {
-                platformHome(); return;
-            }
-            if (platformGesture) {
-                if (destination == Protocol.GESTURE_DRAG) return;
-                if (destination == Protocol.GESTURE_CANCEL) { finish(false); return; }
-                platformGesture = false;
-                start();
+            if (pipTask && target == Protocol.GESTURE_HOME) {
+                // Early UP can arrive while Shell is collecting targets. Wait for started()
+                // or let the startup watchdog recover this pending runner.
+                if (published) platformHome();
                 return;
             }
-            if (localMotion != null && shellOwnsMotion) localMotion.input(progress, destination, velocity, horizontal);
-            progress(progress);
+            if (localMotion != null && shellOwnsMotion) localMotion.input(progress, target, velocity, horizontal);
+            progress(progress, target);
         }
         synchronized void applyFrame(int[] ids, android.graphics.RectF[] bounds, float[] alpha,
                                      float[] radius, float depth, int destination, float overviewTravel,
@@ -1107,7 +1093,6 @@ final class InteractiveRecents {
             }
         }
         void start() {
-            if (platformGesture) return;
             Log.i("IoncherHook", "Requesting interactive Shell recents transition");
             if (access.parallelReady() && client.canOverlapGesture(platformOrigin)) {
                 client.warmWallpaper();
@@ -1346,11 +1331,7 @@ final class InteractiveRecents {
                 main.post(this::publishCatalogue);
                 // Apply already-delivered input now, before waiting for a later vsync.
                 targetsReadyAt = SystemClock.uptimeMillis();
-                synchronized (this) {
-                    progress = pendingProgress; velocity = pendingVelocity; horizontal = pendingHorizontal;
-                    localMotion.input(progress, destination, velocity, horizontal);
-                }
-                client.recentsProgress(id, progress, destination, velocity, horizontal);
+                drainInput();
                 Log.i("IoncherHook", "Interactive recents published with Shell motion: " + tasks.size() + " task(s)");
             } catch (Throwable error) {
                 Log.w("IoncherHook", "Recents target rejected; returning to app", error);
@@ -1461,14 +1442,14 @@ final class InteractiveRecents {
                     return (SurfaceControl) entry.getKey();
             return null;
         }
-        void progress(float value) {
+        void progress(float value, int target) {
             progress = Math.max(0, Math.min(1, value));
             if (published && !done.get()) {
-                if (destination == Protocol.GESTURE_RECENTS) {
+                if (target == Protocol.GESTURE_RECENTS) {
                     main.removeCallbacks(timeout);
                     main.postDelayed(timeout, 120000);
                 }
-                if ((destination == Protocol.GESTURE_RECENTS || destination == Protocol.GESTURE_HOME) && !focusRequested) {
+                if ((target == Protocol.GESTURE_RECENTS || target == Protocol.GESTURE_HOME) && !focusRequested) {
                     focusRequested = true;
                     access.executor.execute(() -> {
                         if (done.get()) return;
@@ -1479,7 +1460,7 @@ final class InteractiveRecents {
                         }
                     });
                 }
-                client.recentsProgress(id, progress, destination, velocity, horizontal);
+                client.recentsProgress(id, progress, target, velocity, horizontal);
             }
         }
         void cancelled() {
@@ -1498,15 +1479,7 @@ final class InteractiveRecents {
             finish(home, () -> {});
         }
         void finish(boolean home, Runnable after) {
-            if (home && pipTask && !browsing) {
-                finish(false, () -> { launchPlatformHome(platformOrigin); after.run(); });
-                return;
-            }
             if (!done.compareAndSet(false, true)) return;
-            if (platformGesture && controller == null) {
-                main.post(() -> { cleanup(true); if (!shellCancelled.get()) after.run(); });
-                return;
-            }
             resolveResume(!home && ("shell-reopen-commit".equals(endReason) ||
                 "shell-reopen-fallback".equals(endReason)));
             access.executor.execute(() -> {

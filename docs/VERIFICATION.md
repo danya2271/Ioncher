@@ -1,5 +1,31 @@
 # Verification — 2026-12-12
 
+## 0.1.36-dev / protocol 22 / versionCode 38
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/pip-drag/full-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **34**, bridge **51**, hook **33 legacy + 33 modern**.
+* Android 14 x86_64 instrumentation: launcher **69/69**, hook **117/117**,
+  provider **2/2** (**188 total**). New lifecycle tests cover PiP startup during
+  drag, early HOME release under the startup watchdog, exactly-once HOME finish
+  with user-leave, overview/cancel without user-leave, and Shell cancellation.
+* The live InputDispatcher/WMShell fixture exercised automatic and legacy PiP
+  HOME, overview and cancellation, plus HOME with saved non-auto-enter params.
+  Before UP the fullscreen task was published and its width shrank from 1080px
+  to approximately 707–722px. HOME entered PiP for automatic and legacy players;
+  overview and cancellation did not. Sessions cleared temporary layers and
+  stock input restoration was acknowledged. Logs: ignored
+  `out/pip-drag/final-*.log` and `out/pip-drag/hidden-*-home.log`.
+* Recordings still show a short fullscreen reappearance during Android's final
+  PiP animation. Hiding the disposable Shell leash did not remove it. This is
+  not a claim of seamless PiP settlement, physical LSPosed frame pacing or
+  Android 15–17/OEM compatibility. No private PiP controller was replaced.
+* Installer checks **11/11**, both hook flavors, Android lint, signing, alignment,
+  KernelSU payloads and checksums passed.
+* ZIP: `dist/Ioncher-0.1.36-dev-kernelsu.zip` (**5,068,680 bytes**), SHA-256
+  `8c0e2fe832b3da33067268aadaf3845e74853d0f61e0dea778eb34de5b82d814`.
+
 ## 0.1.35-dev / protocol 22 / versionCode 37
 
 Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
