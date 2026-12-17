@@ -18,6 +18,7 @@ import dev.ioncher.bridge.AnimationSettings;
 import dev.ioncher.bridge.IFrameCommit;
 import dev.ioncher.bridge.TransitionLease;
 import dev.ioncher.bridge.Protocol;
+import dev.ioncher.bridge.ShortcutIcon;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
@@ -41,6 +42,7 @@ final class HomeTransitionController {
     private final Map<String, Rect> launchedTargets = new java.util.LinkedHashMap<>();
     private final java.util.LinkedHashMap<Long, Ticket> tickets = new java.util.LinkedHashMap<>();
     private record Ticket(ComponentName component, int userId, Rect icon, long time) {}
+    private final ShortcutOrigins shortcuts = new ShortcutOrigins();
     private OverviewLaunch overviewLaunch;
     private final class OverviewLaunch {
         final int task, user;
@@ -240,25 +242,45 @@ final class HomeTransitionController {
         }
         return true;
     }
+    synchronized android.os.Bundle prepareShortcut(String pkg, String key, android.os.UserHandle user, Rect icon, long time) {
+        validateIcon(icon);
+        long now = SystemClock.uptimeMillis();
+        if (!ShortcutIcon.valid(key) || !Protocol.bounded(pkg, 256).matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+") ||
+            user == null || time <= 0 || time > now || now - time > 1000)
+            throw new IllegalArgumentException("Invalid shortcut launch");
+        if (!lifecycleHooksReady || !client.canAnimate() || !selectedHome() || !active.isEmpty() ||
+            !user.equals(android.os.Process.myUserHandle()) || !icon.equals(targets.get(key)) ||
+            !artworks.containsKey(key)) return null;
+        return shortcuts.prepare(pkg, key, time);
+    }
+    synchronized String iconKey(ActivityManager.RunningTaskInfo task) {
+        String pkg = task.baseActivity.getPackageName();
+        return shortcuts.returning(task, pkg);
+    }
+    private static String targetKey(String component) {
+        if (ShortcutIcon.valid(component)) return component;
+        ComponentName name = ComponentName.unflattenFromString(Protocol.bounded(component, 512));
+        if (name == null) throw new IllegalArgumentException("Invalid component");
+        return name.getPackageName();
+    }
     synchronized void setHomeTargets(String[] components, Rect[] icons) {
         if (components == null || icons == null || components.length != icons.length || components.length > 128)
             throw new IllegalArgumentException("Invalid HOME targets");
         Map<String, Rect> next = new HashMap<>();
         for (int i = 0; i < components.length; i++) {
-            ComponentName name = ComponentName.unflattenFromString(Protocol.bounded(components[i], 512));
-            if (name == null) throw new IllegalArgumentException("Invalid component");
             validateIcon(icons[i]);
-            next.put(name.getPackageName(), new Rect(icons[i]));
+            next.put(targetKey(components[i]), new Rect(icons[i]));
         }
         for (var entry : next.entrySet())
             if (!entry.getValue().equals(launchedTargets.get(entry.getKey())))
                 launchedTargets.remove(entry.getKey());
+        shortcuts.retain(next.keySet());
         targets = Map.copyOf(next);
         launchedTargets.keySet().retainAll(next.keySet());
     }
     synchronized void setHomeIconArtwork(String component, android.graphics.Bitmap artwork) {
-        ComponentName name=ComponentName.unflattenFromString(Protocol.bounded(component,512));
-        if(name==null || artwork==null || artwork.isRecycled() || artwork.isMutable() ||
+        String key = targetKey(component);
+        if(artwork==null || artwork.isRecycled() || artwork.isMutable() ||
             artwork.getConfig()!=android.graphics.Bitmap.Config.ARGB_8888 ||
             artwork.getWidth()!=dev.ioncher.bridge.IconArtworkSpec.SIZE ||
             artwork.getHeight()!=dev.ioncher.bridge.IconArtworkSpec.SIZE ||
@@ -267,12 +289,12 @@ final class HomeTransitionController {
         // Bitmap isn't a surface capability. Keep a private immutable copy, bounded by count.
         android.graphics.Bitmap image=artwork.copy(android.graphics.Bitmap.Config.ARGB_8888,false);
         if(image==null) throw new IllegalArgumentException("HOME artwork copy unavailable");
-        artworks.put(name.getPackageName(),image);
+        artworks.put(key,image);
         while(artworks.size()>dev.ioncher.bridge.IconArtworkSpec.MAX_ENTRIES)
             artworks.remove(artworks.keySet().iterator().next());
     }
     synchronized android.graphics.Bitmap iconArtwork(String app) { return artworks.get(app); }
-    synchronized void clearTargets() { cancelOverview(); tickets.clear(); targets = Map.of(); launchedTargets.clear(); artworks.clear(); }
+    synchronized void clearTargets() { cancelOverview(); shortcuts.clear(); tickets.clear(); targets = Map.of(); launchedTargets.clear(); artworks.clear(); }
     synchronized Rect iconTarget(String app) {
         Rect icon = launchedTargets.getOrDefault(app, targets.get(app));
         return icon == null ? null : new Rect(icon);
@@ -282,6 +304,7 @@ final class HomeTransitionController {
         return ticket == null ? null : ticket.component();
     }
     synchronized void cancelLaunch(long time) {
+        shortcuts.cancel(time);
         tickets.remove(time);
     }
     private final class Owned {
@@ -1047,6 +1070,7 @@ final class HomeTransitionController {
             .invoke(android.os.Process.myUserHandle());
         if ((Integer) field(task, "userId") != owner) return null;
         ComponentName component = task.topActivity != null ? task.topActivity : task.baseActivity;
+        String iconKey = component.getPackageName();
         Rect icon;
         OverviewLaunch overview = null;
         if (opening) {
@@ -1055,16 +1079,25 @@ final class HomeTransitionController {
                 icon = new Rect(overview.card);
             } else {
                 long now = SystemClock.uptimeMillis();
-                tickets.entrySet().removeIf(entry -> now - entry.getValue().time() > 1500);
-                int taskUser = (Integer) field(task, "userId");
-                Ticket pending = tickets.values().stream().filter(value ->
-                    LaunchIdentity.matchesTask(value.component(), task) && value.userId() == taskUser)
-                    .findFirst().orElse(null);
-                if (pending == null) return null;
-                icon = pending.icon();
-                tickets.remove(pending.time());
+                String shortcut = shortcuts.opening(task, now);
+                if (shortcut != null) {
+                    iconKey = shortcut;
+                    icon = targets.get(shortcut);
+                } else {
+                    tickets.entrySet().removeIf(entry -> now - entry.getValue().time() > 1500);
+                    Ticket pending = tickets.values().stream().filter(value ->
+                        LaunchIdentity.matchesTask(value.component(), task) && value.userId() == owner)
+                        .findFirst().orElse(null);
+                    if (pending == null) return null;
+                    shortcuts.normalLaunch(task.taskId);
+                    icon = pending.icon();
+                    tickets.remove(pending.time());
+                }
             }
-        } else icon = launchedTargets.getOrDefault(component.getPackageName(), targets.get(component.getPackageName()));
+        } else {
+            iconKey = shortcuts.returning(task, iconKey);
+            icon = iconTarget(iconKey);
+        }
         Rect display = context.getSystemService(android.view.WindowManager.class).getMaximumWindowMetrics().getBounds();
         if (icon == null || (overview == null ? !display.contains(icon) : !Rect.intersects(display, icon))) return null;
         SurfaceControl leash = (SurfaceControl) call(app, "getLeash");
@@ -1077,7 +1110,7 @@ final class HomeTransitionController {
         if (!homeLeash.isValid() || homeBounds.isEmpty()) return null;
         return new Candidate(leash, homeLeash, rootLeash,
             bounds, new Point(bounds.left, bounds.top),
-            component.getPackageName(), task, new Rect(icon), opening, List.copyOf(wallpapers),
+            iconKey, task, new Rect(icon), opening, List.copyOf(wallpapers),
             homeBounds, overview);
     }
     private static SurfaceControl buildLayer(SurfaceControl parent, String name, boolean effect)

@@ -49,7 +49,7 @@ class SystemUiBridgeService : Service() {
         override fun homeIconState(id: Long, recents: Boolean, packages: Array<String>?, ready: dev.ioncher.bridge.IHomeIconsReady?) {
             authenticate()
             require(id > 0 && packages != null && packages.size <= 32)
-            require(packages.all { it.length in 1..256 && it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) })
+            require(packages.all { dev.ioncher.bridge.ShortcutIcon.valid(it) || it.length in 1..256 && it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) })
             HomeIconVisibility.state(id, recents, packages, ready)
         }
         override fun historyStarted(id: Long, replacingRecentsId: Long, tasks: Array<Bundle>?, commands: IHistorySession?) {
@@ -83,7 +83,8 @@ class SystemUiBridgeService : Service() {
         override fun homeTap(id: Long, component: String, x: Float, y: Float, time: Long) {
             authenticate()
             dev.ioncher.bridge.GestureInput.validate(x, y, time, android.os.SystemClock.uptimeMillis())
-            require(id > 0 && android.content.ComponentName.unflattenFromString(Protocol.bounded(component, 512)) != null)
+            require(id > 0 && (dev.ioncher.bridge.ShortcutIcon.valid(component) ||
+                android.content.ComponentName.unflattenFromString(Protocol.bounded(component, 512)) != null))
             recents.homeTap(id, component, x, y, time)
         }
         override fun overviewInput(id: Long, action: Int, x: Float, y: Float, down: Long, time: Long) {

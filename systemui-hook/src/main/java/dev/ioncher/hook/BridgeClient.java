@@ -74,6 +74,10 @@ final class BridgeClient implements ServiceConnection {
         HomeTransitionController controller = windows;
         if (controller != null) controller.cancelOverview(owner);
     }
+    String iconKey(ActivityManager.RunningTaskInfo task) {
+        HomeTransitionController controller = windows;
+        return controller == null ? task.baseActivity.getPackageName() : controller.iconKey(task);
+    }
     android.graphics.Rect iconTarget(String app) {
         HomeTransitionController controller = windows;
         return controller == null ? null : controller.iconTarget(app);
@@ -114,7 +118,7 @@ final class BridgeClient implements ServiceConnection {
             for (int i = 0; i < tiles.length; i++) {
                 String component = Protocol.bounded(components[i], 512);
                 var rect = tiles[i];
-                if (ComponentName.unflattenFromString(component) == null || rect == null || rect.isEmpty() ||
+                if ((!dev.ioncher.bridge.ShortcutIcon.valid(component) && ComponentName.unflattenFromString(component) == null) || rect == null || rect.isEmpty() ||
                     rect.left < 0 || rect.top < 0 || rect.right > 16384 || rect.bottom > 16384)
                     throw new IllegalArgumentException("Invalid HOME tile");
                 result.add(new HomeTile(component, new android.graphics.Rect(rect)));
@@ -140,6 +144,19 @@ final class BridgeClient implements ServiceConnection {
             }
             wallpaperMirror.warm();
             return true;
+        }
+        @Override public android.os.Bundle prepareShortcutLaunch(String pkg, String key, android.os.UserHandle user,
+                                                               android.graphics.Rect icon, long uptime) {
+            authenticateLauncher();
+            HomeTransitionController controller = windows;
+            if (controller == null) return null;
+            android.os.Bundle options = controller.prepareShortcut(pkg, key, user, icon, uptime);
+            if (options == null) return null;
+            InteractiveRecents recents = interactive;
+            // A shortcut must run its action. Never reverse or join the package's main task.
+            if (recents != null && !recents.finishForLaunch()) { controller.cancelLaunch(uptime); return null; }
+            wallpaperMirror.warm();
+            return options;
         }
         @Override public void setHomeTargets(String[] components, android.graphics.Rect[] icons) {
             authenticateLauncher();

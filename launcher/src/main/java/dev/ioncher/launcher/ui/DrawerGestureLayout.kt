@@ -23,8 +23,11 @@ class DrawerGestureLayout(context: Context) : FrameLayout(context) {
     private var dragging = false
     private var tracker: VelocityTracker? = null
 
+    internal val workspaceTouch = WorkspaceTouch(this)
+    override fun dispatchTouchEvent(event: MotionEvent) = workspaceTouch.dispatch(event, ::dispatchNormal)
+
     // Observe exactly once, including UP/CANCEL when a child disallows interception.
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    private fun dispatchNormal(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             recycle()
             downX = event.x; downY = event.y

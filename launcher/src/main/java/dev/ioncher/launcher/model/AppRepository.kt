@@ -26,7 +26,9 @@ data class ShortcutEntry(
     val user: UserHandle,
     val icon: Drawable,
     val enabled: Boolean,
-)
+) {
+    val iconKey = dev.ioncher.bridge.ShortcutIcon.key(identity.key)
+}
 
 class AppRepository(private val context: Context) {
     val launcherApps: LauncherApps = context.getSystemService(LauncherApps::class.java)

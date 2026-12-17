@@ -1,6 +1,7 @@
 package dev.ioncher.bridge;
 
 import android.graphics.Rect;
+import android.os.Bundle;
 import android.graphics.Bitmap;
 import android.os.UserHandle;
 import dev.ioncher.bridge.ILaunchClaim;
@@ -9,6 +10,8 @@ interface ISystemUiSession {
     oneway void setObservationEnabled(boolean enabled);
     // One-use, short-lived geometry, submitted off the UI thread before LauncherApps.
     boolean prepareLaunch(String component, in UserHandle user, in Rect icon, long uptime);
+    // Returns only platform-generated launch options, or null for the ordinary launcher path.
+    Bundle prepareShortcutLaunch(String packageName, String tileKey, in UserHandle user, in Rect icon, long uptime);
     oneway void cancelLaunch(long uptime);
     oneway void setHomeTargets(in String[] components, in Rect[] icons);
     oneway void showOverview();

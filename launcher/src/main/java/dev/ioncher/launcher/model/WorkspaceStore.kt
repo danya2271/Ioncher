@@ -30,8 +30,7 @@ class WorkspaceStore(context: Context) {
             save()
         }
     }
-    // A pin confirmation is a separate Activity. Observe just its workspace change,
-    // not package broadcasts, so a running HOME never writes back an obsolete list.
+    // A background pin operation may outlive its original HOME instance.
     fun observeHome(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
         prefs.registerOnSharedPreferenceChangeListener(listener)
     fun stopObservingHome(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
@@ -51,6 +50,31 @@ class WorkspaceStore(context: Context) {
         home = WorkspacePlacement.place(home, shortcut.key, cell).toMutableList()
         saveHome()
         return true
+    }
+    fun placeVisible(visible: List<String>, key: String, cell: Int, folder: String? = null): Boolean {
+        if (cell !in 0..4095 || visible.size > 4096 ||
+            (key !in visible && visible.size == 4096 && WorkspacePlacement.EMPTY !in visible)) return false
+        val members = folder?.let { folders[it] ?: return false }
+        if (members != null && (key !in members || folder !in visible)) return false
+        val shown = visible.toHashSet()
+        // Preserve unavailable/hidden keys outside the rendered grid instead of deleting them on drop.
+        val retained = home.filter { it !in shown && it != key }
+        val placed = WorkspacePlacement.place(visible, key, cell).toMutableList()
+        if (folder != null && members != null) {
+            members.remove(key)
+            if (members.size <= 1) {
+                val remaining = members.firstOrNull()
+                placed[placed.indexOf(folder)] = remaining?.takeUnless { it in placed } ?: WorkspacePlacement.EMPTY
+                folders.remove(folder)
+            }
+        }
+        home = placed.apply { addAll(retained) }
+        return true
+    }
+    fun removeHome(key: String) {
+        val index = home.indexOf(key)
+        if (index >= 0) home[index] = WorkspacePlacement.EMPTY
+        while (home.lastOrNull() == WorkspacePlacement.EMPTY) home.removeAt(home.lastIndex)
     }
     fun removeShortcut(shortcut: ShortcutKey) = removeShortcuts { it == shortcut }
     fun removePackageShortcuts(packageName: String, serial: Long) = removeShortcuts {

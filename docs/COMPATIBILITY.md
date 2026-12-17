@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-17. Version 0.1.39-dev, protocol 23, versionCode 41.
+Updated: 2026-12-17. Version 0.1.40-dev, protocol 24, versionCode 42.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,31 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.39 — overview exit and pinned shortcuts
+## Current 0.1.40 — workspace dragging, shortcut placement and animation
+
+A stationary long press opens an in-window menu. Moving past the system touch
+slop dismisses it and transfers the same gesture to the workspace. Existing
+icons, pinned shortcuts and folders can move between cells and pages. Holding
+at the edge turns the page. A valid drop saves the placement; cancellation and
+out-of-grid drops leave the layout unchanged. The system pin confirmation
+activity passes a one-use, in-process request to HOME. Only dropping the
+preview or choosing automatic placement accepts it. This does not require the
+root bridge, and shortcut actions still use `LauncherApps.startShortcut`.
+
+Protocol 24 adds a dedicated shortcut animation request. The launcher publishes
+separate opaque tile keys, bounds and artwork. On compatible builds the hook
+uses a launch cookie to match a fullscreen primary-user task and its subsequent
+return, never package identity alone. It does not resume the package's main
+activity in place of a shortcut. Missing artwork, absent bridge, hidden API
+mismatch or a missing cookie can leave the launch to Android. Update launcher,
+hook, provider and overlay together.
+
+AOSP Android 14 x86_64 was tested with an independent shortcut publisher and a
+live WMShell fixture. Physical LSPosed timing, ProxGram itself, trampoline and
+cross-package shortcuts, work profiles, rotation during a drag, Android 15–17
+and OEM handling of launch cookies remain unverified.
+
+## 0.1.39 — overview exit and pinned shortcuts
 
 On return to HOME, the launcher waits for the transparent overview window and
 restored desktop to submit their final buffers before dismissing the dialog.

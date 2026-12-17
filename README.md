@@ -1,7 +1,7 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.39-dev, protocol 23, versionCode 41**.
+adapter. Current development build: **0.1.40-dev, protocol 24, versionCode 42**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
@@ -21,10 +21,16 @@ and rounded corners, without an icon morph. The same transition works from HOME
 history and an app-origin overview; the overview stays underneath until completion.
 Unsupported window layouts retain Android's animation.
 
-As the default HOME, Ioncher can confirm Android shortcut pin requests without
-root. Long-press an app on the workspace or dock and choose **Закрепить ярлык…**
-to pin a published shortcut. Long-press the shortcut itself to remove it. Each
-tile opens its own action rather than the package's main activity.
+Hold a tile to see its actions. Without lifting your finger, move to dismiss the
+menu and drag the icon to a highlighted cell. Hold at the edge to change pages.
+Moving onto another icon swaps their cells. Release outside the grid to cancel.
+
+As the default HOME, Ioncher shows a draggable preview for Android shortcut pin
+requests. Drop it on the workspace or choose **Добавить автоматически**. You can
+also drag a published shortcut from an app's menu or use **Закрепить ярлык…**.
+Placement and shortcut actions work without root. With a compatible SystemUI
+bridge, supported shortcut launches animate from and back to the exact pinned
+tile, independently of other icons for that package.
 
 In launcher settings, **Анимации приложений** controls both zoom amounts, blur strength
 and speed. Changes are saved and sent to SystemUI as you move a slider. The next
@@ -72,7 +78,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.39-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.40-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror
@@ -98,7 +104,7 @@ LSPosed or an injection runtime, and does not configure their scopes.
 `systemui-hook-modern.apk` requires libxposed API 101+. Install one hook variant.
 Zygisk release numbers are a different version namespace.
 
-Protocol 22 rejects incompatible companion protocol versions. Update launcher, hook and module together,
+Protocol 24 rejects incompatible companion protocol versions. Update launcher, hook and module together,
 then reboot to reload injected code and system payloads. To recover, disable the
 Ioncher module and/or LSPosed hook, reboot and select the previous HOME. Installed
 launcher/hook updates remain until explicitly uninstalled.

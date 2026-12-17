@@ -20,6 +20,14 @@ public class WorkspacePlacementTest {
         assertEquals("app:a", placed.get(5));
         assertEquals(1L, placed.stream().filter("app:a"::equals).count());
     }
+    @Test public void movingSwapsOnlySourceAndDestinationAndRetainsSparseCells() {
+        String empty = WorkspacePlacement.EMPTY, shortcut = "shortcut:0:test.app:chats";
+        var before = List.of("a", empty, "folder:1", "b", shortcut);
+        assertEquals(List.of("a", empty, shortcut, "b", "folder:1"),
+            WorkspacePlacement.INSTANCE.place(before,shortcut,2));
+        assertEquals(before,WorkspacePlacement.INSTANCE.place(before,shortcut,4));
+        assertEquals(List.of("a", shortcut, "folder:1", "b"),WorkspacePlacement.INSTANCE.place(before,shortcut,1));
+    }
     @Test public void occupiedSlotInsertsAndInputRemainsUntouched() {
         var original = List.of("app:a", "app:b");
         var placed = WorkspacePlacement.INSTANCE.place(original, "app:c", 1);

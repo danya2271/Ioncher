@@ -1164,7 +1164,7 @@ final class InteractiveRecents {
                 for (Target target : ordered) {
                     ActivityManager.RunningTaskInfo task = (ActivityManager.RunningTaskInfo) field(target.value(), "taskInfo");
                     if (task != null && task.baseActivity != null) {
-                        String app = task.baseActivity.getPackageName();
+                        String app = client.iconKey(task);
                         if (!Protocol.LAUNCHER_PACKAGE.equals(app) && client.iconTarget(app) != null && !handoff.keepsHidden(app))
                             hiddenInCurrentBuffer = false;
                     }
@@ -1248,17 +1248,18 @@ final class InteractiveRecents {
                     int taskId = task.getInt("taskId");
                     if (target.closing() && taskId == originTask)
                         autoPipOnHome = PipTaskPolicy.autoEnterOnHome(app, info);
+                    String iconKey = client.iconKey(info);
                     Rect icon = handoff.iconBounds(taskId);
-                    if (icon == null) icon = client.iconTarget(info.baseActivity.getPackageName());
+                    if (icon == null) icon = client.iconTarget(iconKey);
                     if (icon != null) {
-                        hiddenIconPackages.add(info.baseActivity.getPackageName());
+                        hiddenIconPackages.add(iconKey);
                         task.putParcelable("icon", icon);
                         iconBounds.put(taskId, new Rect(icon));
                         float size = Math.min(icon.width(), icon.height());
                         TransitionIcon artwork = handoff.takeArtwork(taskId, leash, bounds, inherited);
-                        if (artwork != null) returningIcons.put(taskId, new Icon(artwork, size, info.baseActivity.getPackageName()));
+                        if (artwork != null) returningIcons.put(taskId, new Icon(artwork, size, iconKey));
                         if (iconRequests.add(taskId) && artwork == null)
-                            prepareIcon(info.baseActivity.getPackageName(), leash, taskId, size);
+                            prepareIcon(iconKey, leash, taskId, size);
                     }
                     task.putParcelable("bounds", new Rect(bounds));
                     if (inherited != null) task.putDoubleArray("motion", inherited);
@@ -1328,7 +1329,7 @@ final class InteractiveRecents {
                 int task = metadata.getInt("taskId"), index = taskIds.indexOf(task);
                 Bundle target = new Bundle(metadata);
                 target.putParcelable("leash", surfaces.get(index).wrapper());
-                target.putParcelable("icon", client.iconTarget(metadata.getString("package")));
+                target.putParcelable("icon", iconBounds.get(task));
                 target.putBoolean("shellMotion", true);
                 for (Bundle pose : poses) if (pose.getInt("taskId") == task)
                     target.putDoubleArray("motion", pose.getDoubleArray("motion"));

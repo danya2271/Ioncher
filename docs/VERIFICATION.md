@@ -1,5 +1,31 @@
 # Verification — 2026-12-17
 
+## 0.1.40-dev / protocol 24 / versionCode 42
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/icon-drag/full-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **37**, bridge **54**, hook **33 legacy + 33 modern**.
+* Android 14 x86_64 instrumentation: launcher **74/74**, hook **125/125**,
+  provider **2/2** (**201 total**). Checks include holding versus moving, small
+  touch jitter, swap and edge paging, cancellation and persistence, moving a
+  folder member, and rejecting stale or wrong-profile launch cookies.
+* The test publisher's system request was dropped in cell 14, moved to 13, and
+  opened its chat activity. A second dynamic shortcut was dragged directly from
+  the popup into cell 14 beside the first and the main app. Cancellation by
+  button or out-of-grid drop, automatic placement and cleanup were exercised.
+  Logs: ignored `out/icon-drag/{place,dynamic,retry-cancel}.log`.
+* The live InputDispatcher/WMShell fixture launched both actions on the same
+  task. Their first app bounds matched their separate 152 px icons centered
+  at x=415 and x=664. Both returns targeted the corresponding tile, reached
+  `shell-home-commit`, cleared temporary layers and restored stock input.
+  See ignored `out/icon-drag/two-shortcuts.log`. This was not a physical
+  LSPosed or ProxGram test.
+* Installer checks **11/11**, both hook flavors, Android lint, signing, alignment,
+  KernelSU payloads and checksums passed.
+* ZIP: `dist/Ioncher-0.1.40-dev-kernelsu.zip` (**5,120,311 bytes**), SHA-256
+  `d258a2307d0dfe8761321b9b81aeabfd139a8a3d51acd4d47cea6edeaeed9492`.
+
 ## 0.1.39-dev / protocol 23 / versionCode 41
 
 Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.

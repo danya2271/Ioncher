@@ -29,6 +29,21 @@ public class ShortcutWorkspaceTest {
         assertEquals("android.permission.ACCESS_SHORTCUTS", result.activityInfo.permission);
         assertTrue(result.activityInfo.exported);
     }
+    @Test public void draggingFromFolderOnlyCommitsOnValidDropAndKeepsHiddenItems() {
+        var target = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        var store = new WorkspaceStore(target); // Isolated in-memory edits; no save.
+        String folder = "folder:drag-test";
+        var visible = List.of(folder, "other", WorkspacePlacement.EMPTY, "last");
+        store.setHome(new ArrayList<>(visible));
+        store.getHome().add("hidden");
+        store.getFolders().put(folder, new ArrayList<>(List.of("first", "second")));
+        assertFalse(store.placeVisible(visible, "first", -1, folder));
+        assertEquals(List.of("first", "second"), store.getFolders().get(folder));
+        assertFalse(store.placeVisible(visible, "missing", 2, folder));
+        assertTrue(store.placeVisible(visible, "first", 2, folder));
+        assertFalse(store.getFolders().containsKey(folder));
+        assertEquals(List.of("second", "other", "first", "last", "hidden"), store.getHome());
+    }
     @Test public void pinUsesEmptySlotSurvivesReloadAndUninstallIsProfileScoped() {
         var target = InstrumentationRegistry.getInstrumentation().getTargetContext();
         var prefs = target.getSharedPreferences("shortcut-test-workspace", Context.MODE_PRIVATE);

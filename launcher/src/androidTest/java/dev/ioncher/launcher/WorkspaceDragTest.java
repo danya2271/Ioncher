@@ -68,6 +68,77 @@ public class WorkspaceDragTest {
         } while (SystemClock.uptimeMillis() < deadline);
         throw new AssertionError("Library did not finish opening/loading within four seconds");
     }
+    private boolean menuVisible() throws Exception {
+        return field(field(activity.getActivity(), "iconMenu"), "overlay") != null;
+    }
+    private void assertHeld() {
+        main(() -> {
+            assertTrue("Holding must open the tile menu", menuVisible());
+            assertNull("Hold without motion started a drag", field(activity.getActivity(), "drag"));
+        });
+    }
+    private void assertMoving() {
+        main(() -> {
+            assertFalse("Menu stayed over the drag", menuVisible());
+            assertNotNull("Motion did not pick up held tile", field(activity.getActivity(), "drag"));
+        });
+    }
+    @Test public void heldWorkspaceIconCanSwapAndMoveToANewPageInOneStream() throws Exception {
+        var target = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        var original = new ArrayList<>(new WorkspaceStore(target).getHome());
+        var apps = new AppRepository(target).load();
+        String first = apps.get(0).getKey(), second = apps.get(1).getKey();
+        try {
+            SystemClock.sleep(650);
+            main(() -> {
+                var store = (WorkspaceStore) field(activity.getActivity(), "store");
+                store.setHome(new ArrayList<>(List.of(first, second)));
+                invoke(activity.getActivity(), "saveWorkspace");
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            Rect a = new Rect(), b = new Rect();
+            int[] edge = new int[1], size = new int[1];
+            main(() -> {
+                var pager = (WorkspacePager) field(activity.getActivity(), "pager");
+                pager.setPage(pager.getChildCount() - 1, false);
+                var grid = (WorkspaceGrid) pager.getChildAt(pager.getCurrentPage());
+                assertTrue(grid.getChildAt(0).getGlobalVisibleRect(a));
+                assertTrue(grid.getChildAt(1).getGlobalVisibleRect(b));
+                edge[0] = pager.getWidth() - 8;
+                size[0] = grid.getRows() * grid.getColumns();
+            });
+            long down = SystemClock.uptimeMillis();
+            touch(down, MotionEvent.ACTION_DOWN, a.centerX(), a.centerY());
+            SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 220);
+            assertHeld();
+            touch(down, MotionEvent.ACTION_MOVE, a.centerX() + 1, a.centerY());
+            assertHeld();
+            touch(down, MotionEvent.ACTION_MOVE, b.centerX(), b.centerY());
+            assertMoving();
+            touch(down, MotionEvent.ACTION_UP, b.centerX(), b.centerY());
+            SystemClock.sleep(300);
+            assertEquals(List.of(second, first), new WorkspaceStore(target).getHome());
+            down = SystemClock.uptimeMillis();
+            touch(down, MotionEvent.ACTION_DOWN, b.centerX(), b.centerY());
+            SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 220);
+            assertHeld();
+            touch(down, MotionEvent.ACTION_MOVE, edge[0], b.centerY());
+            assertMoving();
+            SystemClock.sleep(1100);
+            touch(down, MotionEvent.ACTION_MOVE, a.centerX(), a.centerY());
+            touch(down, MotionEvent.ACTION_UP, a.centerX(), a.centerY());
+            SystemClock.sleep(300);
+            var placed = new WorkspaceStore(target).getHome();
+            assertEquals(first, placed.get(size[0]));
+            assertEquals(second, placed.get(0));
+            assertEquals(1, placed.stream().filter(first::equals).count());
+        } finally {
+            main(() -> {
+                var store = (WorkspaceStore) field(activity.getActivity(), "store");
+                store.setHome(original); invoke(activity.getActivity(), "saveWorkspace");
+            });
+        }
+    }
     @Test public void libraryLongPressDropsIntoChosenCellAndSurvivesRecreation() throws Exception {
         var target = InstrumentationRegistry.getInstrumentation().getTargetContext();
         List<AppEntry> apps = new AppRepository(target).load();
@@ -93,11 +164,12 @@ public class WorkspaceDragTest {
             long down = SystemClock.uptimeMillis();
             touch(down, MotionEvent.ACTION_DOWN, start.centerX(), start.centerY());
             SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 200);
+            assertHeld();
+            touch(down, MotionEvent.ACTION_MOVE, start.centerX() + start.width() / 2f, start.centerY());
+            assertMoving();
             final float[] destination = new float[2];
             final int[] slot = new int[1];
             main(() -> {
-                assertNotNull("Long press did not start a workspace drag",
-                    field(activity.getActivity(), "draggedApp"));
                 WorkspacePager pager = (WorkspacePager) field(activity.getActivity(), "pager");
                 WorkspaceGrid grid = (WorkspaceGrid) pager.getChildAt(pager.getCurrentPage());
                 slot[0] = grid.getColumns() * 2 + 1;
@@ -119,7 +191,7 @@ public class WorkspaceDragTest {
                 WorkspaceStore store = (WorkspaceStore) field(activity.getActivity(), "store");
                 assertEquals("Drop did not preserve the chosen cell", app.getKey(), store.getHome().get(slot[0]));
                 assertEquals(1L, store.getHome().stream().filter(app.getKey()::equals).count());
-                assertNull(field(activity.getActivity(), "draggedApp"));
+                assertNull(field(activity.getActivity(), "drag"));
             });
             WorkspaceStore restored = new WorkspaceStore(target);
             assertEquals(app.getKey(), restored.getHome().get(slot[0]));
@@ -152,15 +224,15 @@ public class WorkspaceDragTest {
         long down = SystemClock.uptimeMillis();
         touch(down, MotionEvent.ACTION_DOWN, start.centerX(), start.centerY());
         SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 200);
-        main(() -> assertNotNull(field(activity.getActivity(), "draggedApp")));
+        assertHeld();
         touch(down, MotionEvent.ACTION_MOVE, 100, 12);
         touch(down, MotionEvent.ACTION_UP, 100, 12);
         SystemClock.sleep(300);
         main(() -> {
             WorkspaceStore store = (WorkspaceStore) field(activity.getActivity(), "store");
             assertEquals(original.get(), store.getHome());
-            assertNull(field(activity.getActivity(), "draggedApp"));
-            assertFalse((Boolean) field(activity.getActivity(), "temporaryDragPage"));
+            assertNull(field(activity.getActivity(), "drag"));
+            assertFalse(menuVisible());
         });
     }
 }

@@ -102,6 +102,7 @@ public class DockLaunchTest {
         ISystemUiSession bridge = new ISystemUiSession.Stub() {
             @Override public void setObservationEnabled(boolean enabled) {}
             @Override public void setAnimationSettings(long revision, int openingZoom, int closingZoom, int blur, int speed) {}
+            @Override public android.os.Bundle prepareShortcutLaunch(String pkg, String key, UserHandle user, Rect bounds, long time) { return null; }
             @Override public boolean prepareLaunch(String component, UserHandle user, Rect icon, long uptime) {
                 assertEquals("Ticket arrived without the tile's activity image",Color.BLUE,artwork.get());
                 launches.add(new Launch(component, user, new Rect(icon))); return true;
