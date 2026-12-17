@@ -47,6 +47,18 @@ public class WindowAdmissionTest {
         assertThrows(IllegalArgumentException.class, () -> controller.prepareLaunch(
             "dev.example/.Main", null, new Rect(0, 0, 100, 100), now));
     }
+    @Test public void overviewGeometryIsBoundedButAllowsAnExposedSideCard() {
+        var card = new Rect(-132,306,562,1539);
+        HomeTransitionController.validateOverview(card,69);
+        var selection = new HistoryOverview.Selection(42,card,69);
+        card.offset(500,500);
+        assertEquals(new Rect(-132,306,562,1539),selection.card());
+        assertFalse(controller().prepareOverview(42,"test.app",selection.card(),69,()->fail("Disconnected request queued")));
+        for (Rect bad : new Rect[]{new Rect(),new Rect(-16385,0,100,200),new Rect(0,0,17000,200)})
+            assertThrows(IllegalArgumentException.class,()->HomeTransitionController.validateOverview(bad,0));
+        for (float bad : new float[]{Float.NaN,Float.POSITIVE_INFINITY,-1,4000})
+            assertThrows(IllegalArgumentException.class,()->HomeTransitionController.validateOverview(selection.card(),bad));
+    }
     @Test public void targetsAreBoundedCopiedAndReplacedAtomically() throws Exception {
         var controller = controller();
         Rect input = new Rect(10, 20, 110, 120);

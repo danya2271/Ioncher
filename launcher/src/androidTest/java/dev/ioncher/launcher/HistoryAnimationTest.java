@@ -35,7 +35,7 @@ public class HistoryAnimationTest {
         List<Bundle> tasks = List.of();
         Function1<? super Integer, Unit> select, dismiss;
         Function1<? super List<Integer>, Unit> visible;
-        int shown, hidden, thumbnails, removed;
+        int shown, hidden, thumbnails, removed, frozen;
         float progress;
         @Override public void showHistory(List<Bundle> tasks, Function1<? super Integer, Unit> select,
                 Function1<? super Integer, Unit> dismiss, Function0<Unit> home,
@@ -44,14 +44,14 @@ public class HistoryAnimationTest {
         }
         @Override public void show(List<Bundle> tasks, Function1<? super Integer, Unit> select,
                 Function0<Unit> home) { fail("History must not start live recents"); }
-        @Override public Rect cardBounds(int task) { return null; }
+        @Override public Rect cardBounds(int task) { return new Rect(-145, 320, 615, 1600); }
         @Override public void progress(float value) { progress = value; }
         @Override public void hide() { hidden++; }
         @Override public void thumbnail(int task, Bitmap image) { thumbnails++; }
         @Override public void removeTask(int task) { removed++; }
         @Override public void setOnGeometryChanged(Function0<Unit> callback) {}
         @Override public void input(MotionEvent event) {}
-        @Override public void returningHome() {}
+        @Override public void returningHome() { frozen++; }
     }
 
     private static final class Commands extends IHistorySession.Stub {
@@ -59,7 +59,10 @@ public class HistoryAnimationTest {
         final HashMap<Integer, ITaskThumbnail> thumbnails = new HashMap<>();
         int finishes;
         @Override public void finish(long id) { finishes++; }
-        @Override public void launchTask(long id, int task) { launches.add(task); }
+        @Override public void launchTask(long id, int task, Rect card, float radius) {
+            assertEquals(new Rect(-145,320,615,1600),card); assertEquals(0,radius,0);
+            launches.add(task);
+        }
         @Override public void dismissTask(long id, int task) { dismissals.add(task); }
         @Override public void requestThumbnail(long id, int task, ITaskThumbnail callback) {
             assertNull("Duplicate thumbnail request", thumbnails.put(task, callback));
@@ -135,6 +138,8 @@ public class HistoryAnimationTest {
             host.select.invoke(99); host.select.invoke(43);
             host.select.invoke(42); host.select.invoke(42); host.dismiss.invoke(42);
             assertEquals(List.of(42), commands.launches);
+            assertEquals(1,host.frozen);
+            assertEquals("Overview hidden before the app covered it",0,host.hidden);
             assertEquals(List.of(43), commands.dismissals);
             assertEquals(1, host.removed);
         });

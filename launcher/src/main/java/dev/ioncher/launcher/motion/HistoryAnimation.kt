@@ -92,11 +92,17 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
     }
     private fun select(current: Long, task: Int) {
         if (current != token || task !in ids || session == null || pendingAction) return
+        val host = RecentsAnimation.host ?: return
+        val card = host.cardBounds(task) ?: return
+        val radius = (host as? RecentsAnimation.PreviewHost)?.cardRadius(task) ?: 0f
         pendingAction = true
+        motion?.close(); motion = null
+        host.returningHome()
         backdropReturning?.invoke()
-        // Platform owns the task-open transition; don't fade HOME to fake a live app transform.
-        runCatching { session?.launchTask(id, task) }.onFailure { closeCurrent(true) }
-        main.postDelayed(actionTimeout, 1500)
+        // Keep the overview buffer until Shell has expanded the real task and committed.
+        runCatching { session?.launchTask(id, task, android.graphics.Rect(card), radius) }
+            .onFailure { closeCurrent(true) }
+        main.postDelayed(actionTimeout, 2200)
     }
     private fun dismiss(current: Long, task: Int) {
         if (current != token || task !in ids || session == null || pendingAction) return

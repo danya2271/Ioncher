@@ -2,6 +2,7 @@ package dev.ioncher.hook;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.SystemClock;
@@ -18,6 +19,12 @@ import java.util.function.BooleanSupplier;
 
 /** HOME overview does not hold a Shell transition open. All task APIs run on the IPC worker. */
 final class HistoryOverview {
+    record Selection(int task, Rect card, float radius) {
+        Selection {
+            HomeTransitionController.validateOverview(card, radius);
+            card = new Rect(card);
+        }
+    }
     private final Handler main;
     private final BridgeClient client;
     private final Context context;
@@ -56,7 +63,7 @@ final class HistoryOverview {
     void checkForeground() {
         Session session = active;
         if (session != null && SystemClock.uptimeMillis() >= session.checkAfter &&
-            (!session.allowed() || !homeOnTop())) main.post(session::close);
+            (!session.allowed() || (!session.mutation.get() && !homeOnTop()))) main.post(session::close);
     }
     long begin() { return begin(homeOnTop()); }
     long begin(android.app.ActivityManager.RunningTaskInfo foreground) {
@@ -88,14 +95,17 @@ final class HistoryOverview {
         return session.id;
     }
     /** The visual overview is already settled on HOME; drop the live Shell controller. */
-    boolean adopt(long recentsId, TaskCatalogue source, List<TaskCatalogue.Task> tasks, BooleanSupplier stillAllowed) {
+    boolean adopt(long recentsId, TaskCatalogue source, List<TaskCatalogue.Task> tasks,
+                  BooleanSupplier stillAllowed, Selection selection) {
         if (!stillAllowed.getAsBoolean()) return false;
         close();
         Session session = new Session(ids.incrementAndGet(), stillAllowed, SystemClock.uptimeMillis() + 500);
         session.progress = 1f;
         session.destination = Protocol.GESTURE_RECENTS;
         active = session;
-        return session.publish(source, tasks, recentsId);
+        if (!session.publish(source, tasks, recentsId)) return false;
+        if (selection != null) session.launch(selection);
+        return true;
     }
     void progress(long id, float value, int destination) {
         Session session = active;
@@ -126,6 +136,7 @@ final class HistoryOverview {
         final long id;
         final AtomicBoolean closed = new AtomicBoolean();
         final AtomicBoolean mutation = new AtomicBoolean();
+        final Runnable launchCompleted = this::close;
         final Set<Integer> thumbnails = java.util.concurrent.ConcurrentHashMap.newKeySet();
         volatile Set<Integer> ids = Set.of();
         volatile boolean published;
@@ -152,28 +163,39 @@ final class HistoryOverview {
         void close() {
             if (!closed.compareAndSet(false, true)) return;
             main.removeCallbacks(timeout);
+            client.cancelOverview(launchCompleted);
             if (active == this) active = null;
             if (published) client.historyEnded(id);
         }
         boolean valid(int task) {
             return active == this && !closed.get() && ids.contains(task) && allowed();
         }
+        void launch(Selection selection) {
+            int task = selection.task();
+            if (!valid(task) || !mutation.compareAndSet(false, true)) return;
+            client.worker(() -> {
+                boolean waiting = false;
+                try {
+                    if (!valid(task) || !tasks.homeOnTop()) return;
+                    TaskCatalogue.Task selected = tasks.load().stream().filter(t -> t.id() == task).findFirst().orElse(null);
+                    if (selected == null || !valid(task)) return;
+                    boolean prepared = client.prepareOverview(task, selected.app(), selection.card(), selection.radius(), launchCompleted);
+                    if (!valid(task)) return;
+                    waiting = tasks.launch(task) && prepared;
+                } catch (ReflectiveOperationException | RuntimeException error) {
+                    Log.w("IoncherHook", "History launch refused", error);
+                } finally {
+                    if (!waiting) main.post(this::close);
+                }
+            });
+        }
         final IHistorySession commands = new IHistorySession.Stub() {
             @Override public void finish(long token) {
                 client.authenticateLauncher(); if (token == id) main.post(Session.this::close);
             }
-            @Override public void launchTask(long token, int task) {
+            @Override public void launchTask(long token, int task, Rect card, float radius) {
                 client.authenticateLauncher();
-                if (token != id || !valid(task) || !mutation.compareAndSet(false, true)) return;
-                client.worker(() -> {
-                    try {
-                        if (valid(task) && tasks.homeOnTop() && tasks.load().stream().anyMatch(t -> t.id() == task)) {
-                            main.post(Session.this::close);
-                            tasks.launch(task);
-                        }
-                    } catch (ReflectiveOperationException | RuntimeException error) { Log.w("IoncherHook", "History launch refused", error); }
-                    finally { mutation.set(false); }
-                });
+                if (token == id && ids.contains(task)) launch(new Selection(task, card, radius));
             }
             @Override public void dismissTask(long token, int task) {
                 client.authenticateLauncher();

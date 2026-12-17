@@ -7,6 +7,7 @@ public class ProtocolTest {
     @Test public void refusesOwnershipInObservationRevision() {
         assertTrue(Protocol.compatible(Protocol.VERSION, Protocol.CAP_OBSERVE));
         assertTrue(Protocol.compatible(Protocol.VERSION, Protocol.CAP_OBSERVE | Protocol.CAP_INTERACTIVE_RECENTS));
+        assertFalse(Protocol.compatible(22, Protocol.CAP_OBSERVE));
         assertFalse(Protocol.compatible(1, Protocol.CAP_OBSERVE));
         assertFalse(Protocol.compatible(5, Protocol.CAP_OBSERVE));
         assertFalse(Protocol.compatible(6, Protocol.CAP_OBSERVE));

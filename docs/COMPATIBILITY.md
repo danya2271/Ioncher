@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-12. Version 0.1.37-dev, protocol 22, versionCode 39.
+Updated: 2026-12-15. Version 0.1.38-dev, protocol 23, versionCode 40.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,32 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.37 — normal HOME settle when PiP is not auto-entering
+## Current 0.1.38 — expand a recent-task card into the live app
+
+Selecting a supported fullscreen task from overview opens its real WMShell leash
+from the tapped card's current screen bounds and corner radius. It stays opaque
+and expands to fullscreen with the shared opening spring, without workspace
+icon artwork or another wallpaper zoom. The overview remains underneath until
+the final compositor commit and Shell completion; missing callbacks recover
+through the existing watchdogs. HOME history and adopted app-origin overview
+use the same task-open path. A selection received during app-origin entry waits
+for that overview's handoff instead of launching over a live recents controller.
+
+Protocol 23 adds bounded card coordinates and radius to the catalogue selection
+command. Update launcher, hook, provider and overlay together. The task is
+revalidated against the current-user catalogue; a one-use launch request must
+match its task ID, user and package before the window adapter takes ownership.
+Unsupported display/rotation/window layouts or a disconnected bridge leave
+Android's original transition in place. Actual pinned PiP transitions are not claimed.
+
+Android 14 x86_64 live InputDispatcher/WMShell checks confirm central and exposed
+side cards from HOME and app-origin overview, correct initial bounds/corners,
+intermediate expansion, task focus, layer cleanup and restored stock input.
+The fixture does not install LSPosed. Physical frame pacing, snapshot-to-live
+pixel continuity, cold task restoration, Android 15–17 and OEM layering remain
+unverified. This is not universal gesture or Trebuchet parity validation.
+
+## 0.1.37 — normal HOME settle when PiP is not auto-entering
 
 Saved PiP parameters no longer bypass the close-to-HOME animation. Only the
 collected foreground closing target with both `allowEnterPip` and

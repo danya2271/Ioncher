@@ -34,9 +34,16 @@ final class ShellWindowMotion implements Choreographer.FrameCallback {
     }
     ShellWindowMotion(Rect source,Rect icon,boolean opening,double[] snapshot,float wallpaperInset,float wallpaperVelocity,
                       boolean continuing, AnimationSettings settings, Output output) {
-        this.source=rect(source);this.icon=rect(icon);this.output=output;this.settings=settings;
+        this(source, icon, settings, output, new WindowTrajectory(rect(source), rect(icon), opening, snapshot,
+            wallpaperInset, wallpaperVelocity, continuing, settings));
+    }
+    private ShellWindowMotion(Rect source, Rect icon, AnimationSettings settings, Output output, WindowTrajectory state) {
+        this.source=rect(source);this.icon=rect(icon);this.output=output;this.settings=settings;this.state=state;
         fallback=()->{if(!closed && endpoint)complete();};
-        state=new WindowTrajectory(this.source,this.icon,opening,snapshot,wallpaperInset,wallpaperVelocity,continuing,settings);
+    }
+    static ShellWindowMotion fromOverview(Rect source, Rect card, float radius, AnimationSettings settings, Output output) {
+        return new ShellWindowMotion(source, card, settings, output,
+            WindowTrajectory.fromOverview(rect(source), rect(card), radius, settings));
     }
     private static float[] rect(Rect r){return new float[]{r.left,r.top,r.right,r.bottom};}
     void start(){lastTime=System.nanoTime();publish(false);if(!closed)clock.postFrameCallback(this);}

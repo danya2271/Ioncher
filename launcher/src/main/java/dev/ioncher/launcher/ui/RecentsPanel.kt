@@ -243,7 +243,13 @@ class RecentsPanel(context: Context) : FrameLayout(context), HistoryAnimation.Ho
     }
     override fun dispatchTouchEvent(event: MotionEvent): Boolean =
         if (returningHome || alpha <= 0f) false else super.dispatchTouchEvent(event)
-    override fun returningHome() { returningHome = true; releaseTouch() }
+    override fun returningHome() {
+        returningHome = true; releaseTouch()
+        // A tap can interrupt a snap or reflow. Keep the buffer aligned with the
+        // sampled on-screen bounds until the real window covers the card.
+        snap?.close(); snap = null
+        reflow?.close(); reflow = null
+    }
     override fun onTouchEvent(event: MotionEvent): Boolean {
         tracker?.addMovement(event)
         val i = event.findPointerIndex(pointer)

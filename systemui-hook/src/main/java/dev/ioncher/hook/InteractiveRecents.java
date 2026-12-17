@@ -582,32 +582,21 @@ final class InteractiveRecents {
         boolean catalogueValid(int task) {
             return active == this && !done.get() && published && catalogueIds.contains(task) && eligible(false);
         }
+        HistoryOverview.Selection earlySelection; // Main only, transferred once at adoption.
         final dev.ioncher.bridge.IHistorySession historyCommands = new dev.ioncher.bridge.IHistorySession.Stub() {
             @Override public void finish(long token) {
                 client.authenticateLauncher();
                 if (token == id) main.post(() -> Session.this.finish(false));
             }
-            @Override public void launchTask(long token, int task) {
+            @Override public void launchTask(long token, int task, Rect card, float radius) {
                 client.authenticateLauncher();
-                if (token != id || !catalogueValid(task) || !catalogueMutation.compareAndSet(false, true)) return;
-                client.worker(() -> {
-                    try {
-                        if (!catalogueValid(task) || catalogue.load().stream().noneMatch(t -> t.id() == task)) return;
-                        main.post(() -> {
-                            if (!catalogueValid(task)) return;
-                            endReason = "catalogue-select";
-                            Session.this.finish(true, () -> client.worker(() -> {
-                                try {
-                                    if (eligible(false) && catalogue.load().stream().anyMatch(t -> t.id() == task))
-                                        catalogue.launch(task);
-                                } catch (ReflectiveOperationException | RuntimeException error) {
-                                    Log.w("IoncherHook", "Overview history resume failed", error);
-                                }
-                            }));
-                        });
-                    } catch (ReflectiveOperationException | RuntimeException error) {
-                        Log.w("IoncherHook", "Overview history selection refused", error);
-                    } finally { catalogueMutation.set(false); }
+                if (token != id || !catalogueIds.contains(task)) return;
+                var selection = new HistoryOverview.Selection(task, card, radius);
+                // Don't launch a second transition over the still-owned recents task.
+                // The same panel and this selection pass to HOME at the committed pose.
+                main.post(() -> {
+                    if (catalogueValid(task) && destination == Protocol.GESTURE_RECENTS && earlySelection == null)
+                        earlySelection = selection;
                 });
             }
             @Override public void dismissTask(long token, int task) {
@@ -1602,7 +1591,7 @@ final class InteractiveRecents {
             try {
                 if (published && browsing && !cancelled && active == null && catalogue != null && catalogueTasks != null) {
                     adopted = history.adopt(id, catalogue, catalogueTasks.stream()
-                        .filter(task -> !dismissedCatalogueTasks.contains(task.id())).toList(), () -> eligible(false));
+                        .filter(task -> !dismissedCatalogueTasks.contains(task.id())).toList(), () -> eligible(false), earlySelection);
                 }
             } finally {
                 // A replacement event already consumes the launcher-side live session. A second

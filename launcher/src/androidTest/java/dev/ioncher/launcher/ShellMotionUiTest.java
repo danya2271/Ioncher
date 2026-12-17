@@ -125,7 +125,7 @@ public class ShellMotionUiTest {
             Bundle older=new Bundle(liveMetadata);older.putInt("taskId",43);older.remove("live");
             var historyCommands=new IHistorySession.Stub(){
                 @Override public void finish(long id){}
-                @Override public void launchTask(long id,int task){historySelected.set(task);}
+                @Override public void launchTask(long id,int task,Rect card,float radius){historySelected.set(task);}
                 @Override public void dismissTask(long id,int task){}
                 @Override public void requestThumbnail(long id,int task,ITaskThumbnail callback){requestedThumbnail.set(task);}
             };
@@ -255,7 +255,7 @@ public class ShellMotionUiTest {
         var catalogue = new IHistorySession.Stub() {
             @Override public void finish(long id) {}
             @Override public void dismissTask(long id, int task) {}
-            @Override public void launchTask(long id, int task) {}
+            @Override public void launchTask(long id, int task, android.graphics.Rect card, float radius) {}
             @Override public void requestThumbnail(long id, int task, ITaskThumbnail callback) {}
         };
         var meta = new Bundle();

@@ -66,6 +66,14 @@ final class BridgeClient implements ServiceConnection {
     }
     void windowController(HomeTransitionController controller) { windows = controller; }
     boolean windowAnimating() { HomeTransitionController controller = windows; return controller != null && controller.animating(); }
+    boolean prepareOverview(int task, String app, android.graphics.Rect card, float radius, Runnable completed) {
+        HomeTransitionController controller = windows;
+        return controller != null && controller.prepareOverview(task, app, card, radius, completed);
+    }
+    void cancelOverview(Runnable owner) {
+        HomeTransitionController controller = windows;
+        if (controller != null) controller.cancelOverview(owner);
+    }
     android.graphics.Rect iconTarget(String app) {
         HomeTransitionController controller = windows;
         return controller == null ? null : controller.iconTarget(app);

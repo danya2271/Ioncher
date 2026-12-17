@@ -274,12 +274,14 @@ class RecentsAnimation(private val authenticate: () -> Unit) : Closeable {
             val token = uiGeneration.get()
             catalogue = input.toList()
             ui.showHistory(catalogue, { selected ->
+                val card = ui.cardBounds(selected)?.let(::Rect)
+                val radius = (ui as? PreviewHost)?.cardRadius(selected) ?: 0f
                 animation.post {
                     if (generation != token || session == null || endpoint != null) return@post
                     if (tasks.any { it.id == selected }) {
                         selectedTask = selected
                         settle(Protocol.GESTURE_CANCEL)
-                    } else runCatching { commands.launchTask(sessionId, selected) }
+                    } else if (card != null) runCatching { commands.launchTask(sessionId, selected, card, radius) }
                 }
             }, { task -> runCatching { commands.dismissTask(sessionId, task) } }, {
                 animation.post { if (generation == token) settle(Protocol.GESTURE_HOME) }

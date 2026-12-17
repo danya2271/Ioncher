@@ -49,6 +49,35 @@ public class ShellWindowMotionTest {
             assertTrue(checked.await(2,TimeUnit.SECONDS));
         }finally{handler.post(()->{if(owner.get()!=null)owner.get().close();});thread.quitSafely();thread.join(1000);}
     }
+    @Test public void overviewTaskStartsAtTheCardAndWaitsForItsOwnCommit() throws Exception {
+        HandlerThread thread=new HandlerThread("OverviewWindowTest");thread.start();Handler handler=new Handler(thread.getLooper());
+        var ready=new CountDownLatch(1);var ended=new CountDownLatch(1);var error=new AtomicReference<Throwable>();
+        var owner=new AtomicReference<ShellWindowMotion>();var ack=new AtomicReference<IFrameCommit>();
+        var last=new AtomicReference<RectF>();var count=new java.util.concurrent.atomic.AtomicInteger();
+        Rect card=new Rect(-132,306,562,1539);
+        handler.post(()->{
+            try {
+                var motion=ShellWindowMotion.fromOverview(SOURCE,card,69,dev.ioncher.bridge.AnimationSettings.DEFAULT,
+                    new ShellWindowMotion.Output(){
+                        @Override public void frame(RectF b,float a,float d,float r,float inset,IFrameCommit commit){
+                            last.set(new RectF(b));assertEquals(1,a,0);assertEquals(0,d,0);assertEquals(0,inset,0);
+                            if(commit!=null){assertEquals(new RectF(SOURCE),b);assertEquals(0,r,0);ack.set(commit);}
+                        }
+                        @Override public void complete(){count.incrementAndGet();ended.countDown();}
+                        @Override public void failed(){error.set(new AssertionError("Card motion failed"));ready.countDown();}
+                    });
+                owner.set(motion);motion.start();assertEquals(new RectF(card),last.get());
+                long now=System.nanoTime();motion.doFrame(now+100_000_000);assertTrue(last.get().width()>card.width());
+                motion.doFrame(now+500_000_000);assertNotNull(ack.get());assertEquals(0,count.get());
+            }catch(Throwable e){error.set(e);}finally{ready.countDown();}
+        });
+        try {
+            assertTrue(ready.await(2,TimeUnit.SECONDS));if(error.get()!=null)throw new AssertionError(error.get());
+            ack.get().committed(42);ack.get().committed(42);assertTrue(ended.await(2,TimeUnit.SECONDS));
+            var checked=new CountDownLatch(1);handler.post(()->{assertEquals(1,count.get());owner.get().close();checked.countDown();});
+            assertTrue(checked.await(2,TimeUnit.SECONDS));
+        }finally{handler.post(()->{if(owner.get()!=null)owner.get().close();});thread.quitSafely();thread.join(1000);}
+    }
     @Test public void retargetUsesCurrentPoseAndCloseCancelsPendingEndpoint() throws Exception {
         HandlerThread thread=new HandlerThread("WindowReverseTest");thread.start();Handler handler=new Handler(thread.getLooper());
         var checked=new CountDownLatch(1);var error=new AtomicReference<Throwable>();

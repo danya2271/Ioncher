@@ -28,6 +28,20 @@ public final class WindowTrajectory {
 
     public WindowTrajectory(float[] source, float[] icon, boolean opening, double[] snapshot, float wallpaperInset,
                             float wallpaperSpeed, boolean continuing, AnimationSettings settings) {
+        this(source, icon, opening, snapshot, wallpaperInset, wallpaperSpeed, continuing, settings, false);
+    }
+
+    /** An opaque task expands from its actual overview card, never from icon artwork. */
+    public static WindowTrajectory fromOverview(float[] source, float[] card, float radius, AnimationSettings settings) {
+        if (!Float.isFinite(radius) || radius < 0 || radius > 4096)
+            throw new IllegalArgumentException("Invalid card radius");
+        rect(card);
+        double[] pose = {card[0],0,card[1],0,card[2],0,card[3],0,1,0,0,0,radius,0};
+        return new WindowTrajectory(source, card, true, pose, 0f, 0f, false, settings, true);
+    }
+
+    private WindowTrajectory(float[] source, float[] icon, boolean opening, double[] snapshot, float wallpaperInset,
+                             float wallpaperSpeed, boolean continuing, AnimationSettings settings, boolean overview) {
         rect(source); rect(icon);
         if (!Float.isFinite(wallpaperInset) || wallpaperInset < 0 || wallpaperInset > AnimationSettings.MAX_INSET)
             throw new IllegalArgumentException("Invalid wallpaper inset");
@@ -43,11 +57,12 @@ public final class WindowTrajectory {
             state[i * 3 + 2] = to[i];
         }
         state[12] = state[15] = opening ? 0 : 1;
-        state[14] = state[17] = opening ? 1 : 0;
+        state[14] = opening ? 1 : 0;
+        state[17] = opening && !overview ? 1 : 0;
         state[18] = opening ? iconRadius : 0;
         state[20] = opening ? 0 : iconRadius;
         state[21] = wallpaperInset;
-        state[23] = opening ? settings.openingInset() : 0;
+        state[23] = opening && !overview ? settings.openingInset() : 0;
         if (snapshot != null) {
             MotionSnapshot.validate(snapshot);
             for (int i = 0; i < 7; i++) state[i * 3] = snapshot[i * 2];
@@ -55,7 +70,7 @@ public final class WindowTrajectory {
             // alpha and radius are still driven by the size morph.
             for (int i = 0; i < 4; i++) state[i * 3 + 1] = snapshot[i * 2 + 1];
         }
-        morph = new IconMorph(Math.min(source[2] - source[0], source[3] - source[1]),
+        morph = overview ? null : new IconMorph(Math.min(source[2] - source[0], source[3] - source[1]),
             Math.min(icon[2] - icon[0], icon[3] - icon[1]), size(), opening, state[12], state[18]);
         if (continuing && snapshot != null) {
             state[16] = snapshot[11];
@@ -110,9 +125,9 @@ public final class WindowTrajectory {
 
     public double value(int channel) { return state[channel * 3]; }
     private double size() { return Math.max(1, Math.min(32768, Math.min(value(2) - value(0), value(3) - value(1)))); }
-    public float alpha() { return morph.alpha(size()); }
+    public float alpha() { return morph == null ? 1f : morph.alpha(size()); }
     public float depth() { return (float) value(5); }
-    public float radius() { return morph.radius(size()); }
+    public float radius() { return morph == null ? (float) value(6) : morph.radius(size()); }
     public float wallpaperInset() { return (float) value(7); }
     public float wallpaperVelocity() { return (float) state[22]; }
     public void inheritDepth(WindowTrajectory previous) {
@@ -130,6 +145,7 @@ public final class WindowTrajectory {
             pose[i * 2] = state[i * 3];
             pose[i * 2 + 1] = MotionSnapshot.boundedVelocity(state[i * 3 + 1]);
         }
+        if (morph == null) return; // Card alpha and corners are already spring channels.
         // Export the rendered morph channels, not temporal alpha or radius.
         double size = size(), velocity = value(2) - value(0) <= value(3) - value(1) ?
             state[7] - state[1] : state[10] - state[4];

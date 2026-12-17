@@ -1,4 +1,35 @@
-# Verification — 2026-12-12
+# Verification — 2026-12-15
+
+## 0.1.38-dev / protocol 23 / versionCode 40
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/card-open/full-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **34**, bridge **53**, hook **33 legacy + 33 modern**.
+* Android 14 x86_64 instrumentation: launcher **69/69**, hook **122/122**,
+  provider **2/2** (**193 total**). Tests check opaque card-to-fullscreen spring
+  motion, shrinking corners, exact terminal pose, compositor acknowledgement,
+  one-use task/user/package matching, expiry and stale-session cancellation.
+  Launcher selection keeps the panel until completion and passes its actual bounds.
+* The initialized WMShell/InputDispatcher fixture selected Settings and Clock
+  from central and exposed side cards, both after app-origin overview and from
+  ordinary HOME history. A central card `(172,268)-(906,1573)` and side card
+  `(-132,306)-(562,1539)` matched the first live task pose and corner radius.
+  A later sample expanded toward fullscreen; the selected task acquired focus,
+  the overview closed, temporary layers cleared, and stock input was restored.
+  Logs: ignored `out/card-open/final-{app-center-1200,app-side-1200,home-side-1200}-*.log`
+  and `out/card-open/home-center-1200-*.log`.
+* A side-card tap 185 ms after gesture release, while the live recents session
+  was still active, waited for adoption and opened Clock from the correct pose.
+  A repeat interrupted by an emulator disconnect passed after reconnection;
+  see ignored `out/card-open/verified-early-side-run.log`.
+* Installer checks **11/11**, both hook flavors, Android lint, signing, alignment,
+  KernelSU payloads and checksums passed.
+* ZIP: `dist/Ioncher-0.1.38-dev-kernelsu.zip` (**5,078,077 bytes**), SHA-256
+  `53c13279b28eb6d963a4993e1610246a9a4fe930509681c58a5169273b07a1ab`.
+
+Physical LSPosed pacing, snapshot-to-live pixel continuity, cold task restoration,
+Android 15–17 and OEM layouts remain unverified.
 
 ## 0.1.37-dev / protocol 22 / versionCode 39
 
