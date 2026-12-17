@@ -10,6 +10,7 @@ import android.widget.FrameLayout
 import dev.ioncher.launcher.HomeActivity
 import dev.ioncher.launcher.motion.AnimationPreferences
 import dev.ioncher.launcher.motion.RecentsAnimation
+import dev.ioncher.launcher.motion.afterOverviewFrame
 import kotlin.math.roundToInt
 
 /** An app-owned overview window blurs the desktop without blurring the cards. */
@@ -72,6 +73,15 @@ class HistoryBackdrop(private val activity: HomeActivity, private val parent: Fr
         radius = next
         // Submit blur with the overview buffer, not as a separately layered dim surface.
         window.setBackgroundBlurRadius(next)
+    }
+    fun exitFrame(completed: () -> Unit) {
+        // The panel and desktop normally have distinct ViewRoots. Let both submit
+        // their final frames, with the existing bounded fallback for detached roots.
+        val overlay = dialog?.window?.decorView
+        var awaiting = if (overlay == null) 1 else 2
+        val submitted: (Boolean) -> Unit = { if (--awaiting == 0) completed() }
+        parent.afterOverviewFrame(submitted)
+        overlay?.afterOverviewFrame(submitted)
     }
     override fun hide() {
         val previous = dialog ?: return

@@ -1,4 +1,31 @@
-# Verification — 2026-12-15
+# Verification — 2026-12-17
+
+## 0.1.39-dev / protocol 23 / versionCode 41
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/exit-pin/full-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **36**, bridge **53**, hook **33 legacy + 33 modern**.
+* Android 14 x86_64 instrumentation: launcher **72/72**, hook **123/123**,
+  provider **2/2** (**197 total**). Coverage includes stale exit acknowledgements,
+  final-transaction recovery, shortcut identity and profile-specific placement.
+* A test publisher reported `isRequestPinShortcutSupported()` changing from
+  false to true. Cancellation left the workspace unchanged. Accepting twice kept
+  one tile; after restarting HOME, tapping it opened the test chat activity, not
+  the main screen. Adding and removing a second dynamic shortcut through the
+  menu preserved the first action. Removing the fixtures restored the original
+  layout. Logs: ignored `out/exit-pin/check.log`, `remove.log` and `menu.log`.
+* The live InputDispatcher/WMShell fixture opened Settings from its card and
+  returned to HOME from both app-origin and HOME-origin overview. The first
+  HOME run cancelled during entry, before the exit under test; the two reruns
+  reached overview and exited to HOME. Each successful run cleared the session
+  and restored stock input. Logs: ignored `out/exit-pin/after-app.log` and
+  `out/exit-pin/final-*-to-home.log`. Screen recordings are not proof of
+  physical frame pacing or the absence of a single-frame artifact on a phone.
+* Installer checks **11/11**, both hook flavors, Android lint, signing, alignment,
+  KernelSU payloads and checksums passed.
+* ZIP: `dist/Ioncher-0.1.39-dev-kernelsu.zip` (**5,088,285 bytes**), SHA-256
+  `7cba443967deb3284825244313af5b0d7c4d1815c17a517fec41228b9e3ded1a`.
 
 ## 0.1.38-dev / protocol 23 / versionCode 40
 

@@ -129,6 +129,37 @@ public class HistoryAnimationTest {
         });
     }
 
+    @Test public void transparentExitWaitsForDrawAndLateAckCannotCloseNewHistory() throws Exception {
+        var previous = HistoryAnimation.Companion.getExitFrame();
+        var frames = new java.util.concurrent.LinkedBlockingQueue<Function0<Unit>>();
+        var first = new Commands(); var next = new Commands();
+        try {
+            sync(() -> HistoryAnimation.Companion.setExitFrame(callback -> {
+                frames.add(callback); return Unit.INSTANCE;
+            }));
+            sync(() -> motion.show(21, new Bundle[]{task(42)}, first, true));
+            sync(() -> motion.progress(21, 1, Protocol.GESTURE_HOME));
+            var old = frames.poll(2, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull(old);
+            sync(() -> {
+                assertEquals(0f, host.progress, 0f);
+                assertEquals(0, host.hidden); assertEquals(0, first.finishes);
+                host.select.invoke(42); assertTrue(first.launches.isEmpty());
+                motion.show(22, new Bundle[]{task(43)}, next, true);
+                old.invoke();
+                assertEquals(1, first.finishes); assertEquals(0, next.finishes);
+                assertTrue(HistoryAnimation.Companion.getActive());
+            });
+            sync(() -> motion.progress(22, 1, Protocol.GESTURE_HOME));
+            var current = frames.poll(2, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull(current);
+            sync(() -> {
+                current.invoke(); current.invoke();
+                assertEquals(1, next.finishes); assertFalse(HistoryAnimation.Companion.getActive());
+            });
+        } finally { sync(() -> HistoryAnimation.Companion.setExitFrame(previous)); }
+    }
+
     @Test public void selectionIsCatalogueBoundAndOnlyOneLaunchCanBePending() {
         var commands = new Commands();
         sync(() -> motion.start(2, new Bundle[]{task(42), task(43)}, commands));

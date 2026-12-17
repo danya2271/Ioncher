@@ -59,6 +59,28 @@ public class OverviewLaunchTest {
         });
         main(()->assertEquals(1,finished.get()));
     }
+    @Test public void overviewReleaseWaitsForFinalTransactionWithBoundedRecovery() throws Exception {
+        var owner = controller();
+        for (boolean apply : new boolean[]{true, false}) {
+            var calls = new AtomicInteger();
+            var finished = new java.util.concurrent.CountDownLatch(1);
+            try (var tx = new android.view.SurfaceControl.Transaction()) {
+                main(() -> {
+                    var request = ticket(owner, () -> { calls.incrementAndGet(); finished.countDown(); });
+                    assertEquals(true, call(request,"claim",new Class<?>[0]));
+                    assertEquals(true, call(request,"finishAfterCommit",
+                        new Class<?>[]{android.view.SurfaceControl.Transaction.class, java.util.concurrent.Executor.class},
+                        tx, (java.util.concurrent.Executor) Runnable::run));
+                    assertEquals(0,calls.get());
+                    if (apply) tx.apply();
+                });
+                assertTrue(finished.await(2,java.util.concurrent.TimeUnit.SECONDS));
+                if (!apply) tx.apply(); // Late callback after the fallback must be harmless.
+                SystemClock.sleep(200);
+                assertEquals(1,calls.get());
+            }
+        }
+    }
     @Test public void staleCancellationCannotRemoveTheNextSessionsRequestAndExpiredTicketsCannotClaim() {
         var first=new AtomicInteger();var second=new AtomicInteger();
         main(()->{

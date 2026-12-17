@@ -39,6 +39,8 @@ import dev.ioncher.launcher.bridge.BridgeState
 import dev.ioncher.launcher.model.AppEntry
 import dev.ioncher.launcher.model.AppRepository
 import dev.ioncher.launcher.model.WorkspaceStore
+import dev.ioncher.launcher.model.ShortcutEntry
+import dev.ioncher.launcher.model.ShortcutKey
 import dev.ioncher.launcher.motion.AnimationPreferences
 import dev.ioncher.launcher.motion.NativeSpring
 import dev.ioncher.launcher.motion.HomeIconVisibility
@@ -82,6 +84,10 @@ class HomeActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var generation = 0
     private var apps = emptyList<AppEntry>()
+    private var pinned = emptyMap<String, ShortcutEntry>()
+    private val workspaceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "home" && !isDestroyed && store.refreshHome()) reload()
+    }
     private var drawerOpen = false
     private var pendingWidget = -1
     private val homeIcons = mutableListOf<Pair<String, AppIconView>>()
@@ -122,7 +128,14 @@ class HomeActivity : Activity() {
         if (!::recentsPanel.isInitialized || !recentsPanel.closeOverview()) closeDrawer()
     }
     private val callbacks = object : LauncherApps.Callback() {
-        override fun onPackageRemoved(packageName: String, user: UserHandle) = reload()
+        override fun onShortcutsChanged(packageName: String, shortcuts: List<ShortcutInfo>, user: UserHandle) {
+            if (store.home.any { ShortcutKey.parse(it)?.packageName == packageName }) reload()
+        }
+        override fun onPackageRemoved(packageName: String, user: UserHandle) {
+            val serial = runCatching { repository.profileSerial(user) }.getOrNull()
+            if (serial != null) store.removePackageShortcuts(packageName, serial)
+            reload()
+        }
         override fun onPackageAdded(packageName: String, user: UserHandle) = reload()
         override fun onPackageChanged(packageName: String, user: UserHandle) = reload()
         override fun onPackagesAvailable(names: Array<out String>, user: UserHandle, replacing: Boolean) = reload()
@@ -159,6 +172,7 @@ class HomeActivity : Activity() {
             } else historyBackdrop.hide()
         }
         HistoryAnimation.backdropReturning = historyBackdrop::returningHome
+        HistoryAnimation.exitFrame = historyBackdrop::exitFrame
         RecentsAnimation.overviewBackdrop = historyBackdrop
         RecentsAnimation.host = recentsPanel
         RecentsAnimation.homeTileTap = ::onHomeTileTap
@@ -208,6 +222,7 @@ class HomeActivity : Activity() {
             spring.flingTo(if (drawerOpen) 1f else 0f, velocity)
         }
         root.post { spring.snap(0f) }
+        store.observeHome(workspaceListener)
         repository.launcherApps.registerCallback(callbacks, main)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(
             OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
@@ -245,6 +260,7 @@ class HomeActivity : Activity() {
     override fun onDestroy() {
         generation++
         HomeIconVisibility.unbind(root)
+        store.stopObservingHome(workspaceListener)
         repository.launcherApps.unregisterCallback(callbacks)
         onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back)
         spring.close()
@@ -252,6 +268,7 @@ class HomeActivity : Activity() {
         HomeSurfaceAnimator.environment = null
         RecentsAnimation.environment = null
         historyBackdrop.hide(); HistoryAnimation.backdrop = null; HistoryAnimation.backdropReturning = null
+        HistoryAnimation.exitFrame = null
         main.removeCallbacks(publishTargets)
         launchGeneration++
         pendingLaunch?.run(); pendingLaunch = null
@@ -283,12 +300,15 @@ class HomeActivity : Activity() {
     private fun reload() {
         if (isDestroyed) return
         val token = ++generation
+        val workspace = store.home.toList()
         executor.execute {
             val loaded = runCatching { repository.load() }
+            val shortcuts = runCatching { repository.loadPinned(workspace) }.getOrDefault(emptyMap())
             main.post {
                 if (isDestroyed || token != generation) return@post
                 loaded.onSuccess {
                     apps = it
+                    pinned = shortcuts
                     recentsPanel.labels(it.associate { app -> app.component.packageName to app.label })
                     store.initialize(it)
                     renderDesktop()
@@ -362,6 +382,11 @@ class HomeActivity : Activity() {
         })
         root.addView(drawer, FrameLayout.LayoutParams(-1, -1))
     }
+    private fun workspaceEntries() = store.home.filter { key ->
+        key == WorkspacePlacement.EMPTY || key.startsWith(ShortcutKey.PREFIX) ||
+            (key.startsWith("folder:") && key in store.folders) ||
+            (key !in store.hidden && apps.any { it.key == key })
+    }
     private fun renderDesktop() {
         iconViews.clear()
         iconEntries.clear()
@@ -407,11 +432,7 @@ class HomeActivity : Activity() {
         pager.removeAllViews()
         pageNavigation.removeAllViews()
         dock.removeAllViews()
-        val entries = store.home.filter { key ->
-            if (key == WorkspacePlacement.EMPTY) true
-            else if (key.startsWith("folder:")) key in store.folders
-            else key !in store.hidden && apps.any { it.key == key }
-        }
+        val entries = workspaceEntries()
         val widgets = widgetHost.appWidgetIds.any { it != pendingWidget }
         val widgetPages = if (widgets) 1 else 0
         val count = ((entries.size + store.pageSize - 1) / store.pageSize).coerceAtLeast(1) + widgetPages
@@ -432,7 +453,11 @@ class HomeActivity : Activity() {
             }
             for (key in entries.drop(page * store.pageSize).take(store.pageSize)) {
                 if (key == WorkspacePlacement.EMPTY) grid.addView(Space(this))
-                else if (key.startsWith("folder:")) grid.addView(folderTile(key))
+                else if (key.startsWith(ShortcutKey.PREFIX)) {
+                    // Reserve the cell even while a profile is unavailable. Never substitute
+                    // the owning package's main activity for an unavailable shortcut.
+                    grid.addView(pinned[key]?.let(::shortcutTile) ?: Space(this))
+                } else if (key.startsWith("folder:")) grid.addView(folderTile(key))
                 else apps.find { it.key == key }?.let { grid.addView(appTile(it, trackIcon = true)) }
             }
             pager.addView(grid, FrameLayout.LayoutParams(-1, -1))
@@ -487,22 +512,41 @@ class HomeActivity : Activity() {
     }
     private fun appTile(app: AppEntry, compact: Boolean = false, trackIcon: Boolean = false,
                         onLight: Boolean = false, libraryDrag: Boolean = false): View {
+        val icon = AppIconView(this, app.icon, app.work)
+        val tile = iconTile(app.label, icon, app.work, compact, onLight)
+        tile.setOnLongClickListener { if (libraryDrag) beginWorkspaceDrag(app, icon) else { appMenu(app); true } }
+        tile.setOnClickListener { launch(app, icon) }
+        if (trackIcon) trackHomeIcon(app, icon)
+        if (trackIcon && app.user == android.os.Process.myUserHandle()) {
+            iconViews.getOrPut(app.component.packageName) { mutableListOf() }.add(icon)
+            homeTiles += AppTile(app, tile, icon)
+        }
+        return tile
+    }
+    private fun shortcutTile(entry: ShortcutEntry): View {
+        val work = entry.user != android.os.Process.myUserHandle()
+        val icon = AppIconView(this, entry.icon, work)
+        // Shortcut actions are not package launch targets or live-task resume candidates.
+        return iconTile(entry.label, icon, work, false, false).apply {
+            if (!entry.enabled) alpha = .5f
+            setOnClickListener {
+                if (entry.enabled) launchShortcut(entry, icon) else toast("Ярлык недоступен")
+            }
+            setOnLongClickListener {
+                AlertDialog.Builder(this@HomeActivity).setTitle(entry.label)
+                    .setItems(arrayOf("Убрать с рабочего стола")) { _, _ -> changeShortcut(entry, false) }.show()
+                true
+            }
+        }
+    }
+    private fun iconTile(title: String, icon: AppIconView, work: Boolean, compact: Boolean, onLight: Boolean): LinearLayout {
         val tile = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(2), dp(if (compact) 2 else 6), dp(2), dp(3))
             isFocusable = true
-            contentDescription = app.label + if (app.work) ", рабочий профиль" else ""
-            setOnLongClickListener { appMenu(app); true }
+            contentDescription = title + if (work) ", рабочий профиль" else ""
             background = touchBackground(Color.TRANSPARENT, 18)
-        }
-        val icon = AppIconView(this, app.icon, app.work)
-        if (trackIcon) trackHomeIcon(app, icon)
-        if (libraryDrag) tile.setOnLongClickListener { beginWorkspaceDrag(app, icon) }
-        tile.setOnClickListener { launch(app, icon) }
-        if (trackIcon && app.user == android.os.Process.myUserHandle()) {
-            iconViews.getOrPut(app.component.packageName) { mutableListOf() }.add(icon)
-            homeTiles += AppTile(app, tile, icon)
         }
         val size = if (store.columns >= 6) 42 else if (store.columns == 5) 50 else 58
         tile.addView(icon, LinearLayout.LayoutParams(dp(size), dp(size)))
@@ -514,7 +558,7 @@ class HomeActivity : Activity() {
             }
             false
         }
-        if (!compact) tile.addView(label(app.label, 11.5f, if (onLight) INK else Color.WHITE).apply {
+        if (!compact) tile.addView(label(title, 11.5f, if (onLight) INK else Color.WHITE).apply {
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -662,11 +706,7 @@ class HomeActivity : Activity() {
                 val (_, cell) = dragCell(event.x, event.y) ?: return false
                 val widgetPages = if (widgetHost.appWidgetIds.any { it != pendingWidget }) 1 else 0
                 val page = (pager.currentPage - widgetPages).coerceAtLeast(0)
-                val visible = store.home.filter { key ->
-                    key == WorkspacePlacement.EMPTY ||
-                        (key.startsWith("folder:") && key in store.folders) ||
-                        (key !in store.hidden && apps.any { it.key == key })
-                }
+                val visible = workspaceEntries()
                 store.home = WorkspacePlacement.place(visible, app.key, page * store.pageSize + cell)
                     .toMutableList()
                 store.hidden.remove(app.key)
@@ -774,6 +814,39 @@ class HomeActivity : Activity() {
         // Blurring this workspace's large View tree again invalidates and rerasterizes it
         // on nearly every gesture frame, increasing UI/GPU work without adding depth.
     }
+    private fun launchShortcut(entry: ShortcutEntry, icon: View) {
+        icon.animate().cancel(); icon.scaleX = 1f; icon.scaleY = 1f
+        val bounds = visibleIcon(icon)
+        val options = bounds?.let { ActivityOptions.makeScaleUpAnimation(icon, 0, 0, it.width(), it.height()).toBundle() }
+        val token = ++launchGeneration
+        pendingLaunch?.run(); pendingLaunch = null
+        launches.execute {
+            if (token != launchGeneration || isDestroyed) return@execute
+            runCatching {
+                val key = entry.identity
+                check(repository.profileSerial(entry.user) == key.serial)
+                repository.launcherApps.startShortcut(key.packageName, key.id, bounds, options, entry.user)
+            }.onFailure { main.post { if (!isDestroyed) toast("Ярлык недоступен или профиль заблокирован") } }
+        }
+    }
+    private fun changeShortcut(entry: ShortcutEntry, add: Boolean) {
+        val key = entry.identity
+        if (add && !store.canPlaceShortcut(key)) { toast("Нет места на рабочем столе"); return }
+        executor.execute {
+            val changed = runCatching { repository.changePin(key, entry.user, add) }.getOrDefault(false)
+            main.post {
+                if (!changed) {
+                    if (!isDestroyed) toast("Не удалось изменить ярлык")
+                    return@post
+                }
+                val workspace = WorkspaceStore(applicationContext)
+                if (add) {
+                    val placed = workspace.placeShortcut(key)
+                    if (!isDestroyed) toast(if (placed) "Ярлык добавлен" else "Нет места на рабочем столе")
+                } else workspace.removeShortcut(key)
+            }
+        }
+    }
     private fun launch(app: AppEntry, icon: View? = null, sourceBounds: Rect? = null, fromHomeTap: Boolean = false) {
         icon?.let { it.animate().cancel(); it.scaleX = 1f; it.scaleY = 1f }
         val bounds = (sourceBounds ?: visibleIcon(icon))?.let(::Rect)
@@ -875,6 +948,8 @@ class HomeActivity : Activity() {
             "Создать папку с…", "Скрыть приложение", "О приложении",
         )
         options.addAll(shortcuts.map { it.shortLabel.toString() })
+        val available = shortcuts.filter { it.isEnabled }
+        if (available.isNotEmpty()) options.add("Закрепить ярлык…")
         AlertDialog.Builder(this).setTitle(app.label).setItems(options.toTypedArray()) { _, which ->
             when (which) {
                 0 -> {
@@ -903,7 +978,13 @@ class HomeActivity : Activity() {
                 4 -> runCatching {
                     repository.launcherApps.startAppDetailsActivity(app.component, app.user, null, null)
                 }.onFailure { toast("Нет доступа к настройкам приложения") }
-                else -> runCatching {
+                else -> if (which == 5 + shortcuts.size) {
+                    AlertDialog.Builder(this).setTitle("Добавить на рабочий стол")
+                        .setItems(available.map { it.shortLabel }.toTypedArray()) { _, index ->
+                            val entry = runCatching { repository.shortcutEntry(available[index]) }.getOrNull()
+                            if (entry != null) changeShortcut(entry, true) else toast("Ярлык недоступен")
+                        }.show()
+                } else runCatching {
                     repository.launcherApps.startShortcut(shortcuts[which - 5], null, null)
                 }.onFailure { toast("Ярлык недоступен") }
             }

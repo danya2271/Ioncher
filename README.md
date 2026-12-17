@@ -1,7 +1,7 @@
 # Ioncher
 
 Android 14–17 HOME launcher with a C++ motion core and an optional LSPosed SystemUI
-adapter. Current development build: **0.1.38-dev, protocol 23, versionCode 40**.
+adapter. Current development build: **0.1.39-dev, protocol 23, versionCode 41**.
 Normal HOME works without root. Full Trebuchet parity and iOS-level physical frame
 pacing are not established.
 
@@ -20,6 +20,11 @@ Tapping a recent-task card expands the live app from that card's on-screen bound
 and rounded corners, without an icon morph. The same transition works from HOME
 history and an app-origin overview; the overview stays underneath until completion.
 Unsupported window layouts retain Android's animation.
+
+As the default HOME, Ioncher can confirm Android shortcut pin requests without
+root. Long-press an app on the workspace or dock and choose **Закрепить ярлык…**
+to pin a published shortcut. Long-press the shortcut itself to remove it. Each
+tile opens its own action rather than the package's main activity.
 
 In launcher settings, **Анимации приложений** controls both zoom amounts, blur strength
 and speed. Changes are saved and sent to SystemUI as you move a slider. The next
@@ -67,7 +72,7 @@ ctest --test-dir out/native --output-on-failure
 
 ## Install
 
-For the configured provider install `dist/Ioncher-0.1.38-dev-kernelsu.zip`, then reboot.
+For the configured provider install `dist/Ioncher-0.1.39-dev-kernelsu.zip`, then reboot.
 The module mounts the provider under `/product/app` and its overlay under
 `/product/overlay`; it installs launcher and legacy-hook updates after boot without
 uninstalling app data. KernelSU Next without a mount metamodule uses a RAM bind mirror

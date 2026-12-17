@@ -24,6 +24,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".PinShortcutActivity" android:exported="true"
+            android:permission="android.permission.ACCESS_SHORTCUTS"
+            android:theme="@style/Theme.Ioncher.Pin" android:excludeFromRecents="true"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <service android:name=".bridge.SystemUiBridgeService" android:exported="true"
             android:permission="android.permission.STATUS_BAR_SERVICE" />
         <service android:name=".bridge.QuickstepRelayService" android:exported="true"

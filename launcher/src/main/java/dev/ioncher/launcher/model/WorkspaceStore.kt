@@ -30,6 +30,43 @@ class WorkspaceStore(context: Context) {
             save()
         }
     }
+    // A pin confirmation is a separate Activity. Observe just its workspace change,
+    // not package broadcasts, so a running HOME never writes back an obsolete list.
+    fun observeHome(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    fun stopObservingHome(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    fun refreshHome(): Boolean {
+        val current = readList("home")
+        if (home == current) return false
+        home = current
+        return true
+    }
+    fun canPlaceShortcut(shortcut: ShortcutKey) = shortcut.key in home ||
+        WorkspacePlacement.EMPTY in home || home.size < 4096
+    fun placeShortcut(shortcut: ShortcutKey): Boolean {
+        if (shortcut.key in home) return true
+        if (!canPlaceShortcut(shortcut)) return false
+        val cell = home.indexOf(WorkspacePlacement.EMPTY).takeIf { it >= 0 } ?: home.size
+        home = WorkspacePlacement.place(home, shortcut.key, cell).toMutableList()
+        saveHome()
+        return true
+    }
+    fun removeShortcut(shortcut: ShortcutKey) = removeShortcuts { it == shortcut }
+    fun removePackageShortcuts(packageName: String, serial: Long) = removeShortcuts {
+        it.packageName == packageName && it.serial == serial
+    }
+    private fun removeShortcuts(matches: (ShortcutKey) -> Boolean) {
+        var changed = false
+        for (cell in home.indices) {
+            val key = ShortcutKey.parse(home[cell]) ?: continue
+            if (matches(key)) { home[cell] = WorkspacePlacement.EMPTY; changed = true }
+        }
+        if (!changed) return
+        while (home.lastOrNull() == WorkspacePlacement.EMPTY) home.removeAt(home.lastIndex)
+        saveHome()
+    }
+    private fun saveHome() { prefs.edit().putString("home", JSONArray(home).toString()).apply() }
     fun save() {
         val obj = JSONObject()
         folders.forEach { (key, contents) -> obj.put(key, JSONArray(contents)) }

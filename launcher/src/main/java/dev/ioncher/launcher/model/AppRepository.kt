@@ -3,6 +3,7 @@ package dev.ioncher.launcher.model
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.LauncherApps
+import android.content.pm.ShortcutInfo
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Process
@@ -19,6 +20,14 @@ data class AppEntry(
     val work: Boolean,
 )
 
+data class ShortcutEntry(
+    val identity: ShortcutKey,
+    val label: String,
+    val user: UserHandle,
+    val icon: Drawable,
+    val enabled: Boolean,
+)
+
 class AppRepository(private val context: Context) {
     val launcherApps: LauncherApps = context.getSystemService(LauncherApps::class.java)
     private val users = context.getSystemService(UserManager::class.java)
@@ -26,11 +35,9 @@ class AppRepository(private val context: Context) {
     fun load(): List<AppEntry> {
         val result = ArrayList<AppEntry>()
         for (user in launcherApps.profiles) {
-            // Private Space needs a dedicated unlock/visibility UX, not leaked search results.
-            if (Build.VERSION.SDK_INT >= 35) {
-                val type = runCatching { launcherApps.getLauncherUserInfo(user)?.userType }.getOrNull()
-                if (type == "android.os.usertype.profile.PRIVATE") continue
-            }
+            // Keep normal HOME enumeration available if an OEM lacks launcher user metadata.
+            if (Build.VERSION.SDK_INT >= 35 && runCatching { launcherApps.getLauncherUserInfo(user)?.userType }
+                    .getOrNull() == "android.os.usertype.profile.PRIVATE") continue
             val serial = users.getSerialNumberForUser(user)
             val activities = try { launcherApps.getActivityList(null, user) }
                 catch (_: SecurityException) { continue }
@@ -46,5 +53,61 @@ class AppRepository(private val context: Context) {
         }
         val collator = Collator.getInstance()
         return result.sortedWith { a, b -> collator.compare(a.label, b.label) }
+    }
+
+    // Private Space needs a dedicated unlock/visibility UX, including for pinned tiles.
+    fun profileSerial(user: UserHandle): Long? {
+        if (Build.VERSION.SDK_INT >= 35) {
+            val type = runCatching { launcherApps.getLauncherUserInfo(user)?.userType }.getOrNull()
+                ?: if (user == Process.myUserHandle()) null else return null
+            if (type == "android.os.usertype.profile.PRIVATE") return null
+        }
+        return users.getSerialNumberForUser(user).takeIf { it >= 0 }
+    }
+    fun shortcutEntry(info: ShortcutInfo): ShortcutEntry? {
+        val user = info.userHandle
+        if (user !in launcherApps.profiles) return null
+        val serial = profileSerial(user) ?: return null
+        val key = ShortcutKey(serial, info.`package`, info.id)
+        val icon = runCatching {
+            launcherApps.getShortcutBadgedIconDrawable(info, context.resources.displayMetrics.densityDpi)
+        }.getOrNull() ?: runCatching {
+            val app = launcherApps.getApplicationInfo(key.packageName, 0, user)
+            context.packageManager.getUserBadgedIcon(app.loadIcon(context.packageManager), user)
+        }.getOrNull() ?: context.packageManager.defaultActivityIcon
+        val label = info.shortLabel?.toString()?.take(160)?.takeIf { it.isNotBlank() } ?: key.packageName
+        return ShortcutEntry(key, label, user, icon, info.isEnabled)
+    }
+    private fun pinned(user: UserHandle, pkg: String? = null): List<ShortcutInfo>? {
+        val query = LauncherApps.ShortcutQuery().setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+        if (pkg != null) query.setPackage(pkg)
+        return launcherApps.getShortcuts(query, user)
+    }
+    fun loadPinned(home: List<String>): Map<String, ShortcutEntry> {
+        val wanted = home.mapNotNull(ShortcutKey::parse).toSet()
+        if (wanted.isEmpty() || !launcherApps.hasShortcutHostPermission()) return emptyMap()
+        val result = mutableMapOf<String, ShortcutEntry>()
+        for (user in launcherApps.profiles) {
+            val serial = profileSerial(user) ?: continue
+            if (wanted.none { it.serial == serial }) continue
+            // A locked profile must not prevent the rest of HOME from loading.
+            for (info in runCatching { pinned(user) }.getOrNull().orEmpty()) {
+                val key = runCatching { ShortcutKey(serial, info.`package`, info.id) }.getOrNull() ?: continue
+                if (key !in wanted || info.userHandle != user) continue
+                val entry = runCatching { shortcutEntry(info) }.getOrNull() ?: continue
+                result[key.key] = entry
+            }
+        }
+        return result
+    }
+    /** pinShortcuts replaces the whole package list. Keep the other IDs on this profile. */
+    fun changePin(key: ShortcutKey, user: UserHandle, add: Boolean): Boolean {
+        if (!launcherApps.hasShortcutHostPermission() || user !in launcherApps.profiles ||
+            profileSerial(user) != key.serial) return false
+        val ids = pinned(user, key.packageName)?.map { it.id }?.toMutableSet() ?: return false
+        val changed = if (add) ids.add(key.id) else ids.remove(key.id)
+        if (!changed) return true
+        launcherApps.pinShortcuts(key.packageName, ids.toList(), user)
+        return pinned(user, key.packageName)?.any { it.id == key.id } == add
     }
 }

@@ -68,6 +68,18 @@ final class HomeTransitionController {
                 (Integer) PrivateAccess.get(info, "userId") == user && info.baseActivity != null &&
                 app.equals(info.baseActivity.getPackageName());
         }
+        // Acknowledging Shell submits its final transaction. Retain the launcher buffer
+        // until that transaction actually hides HOME, without delaying Shell's callback.
+        boolean finishAfterCommit(SurfaceControl.Transaction transaction, Executor executor) {
+            if (transaction == null || !main.postDelayed(timeout, 160)) return false;
+            try {
+                transaction.addTransactionCommittedListener(executor, this::finish);
+                return true;
+            } catch (RuntimeException unavailable) {
+                main.removeCallbacks(timeout);
+                return false;
+            }
+        }
         void finish() {
             if (!done.compareAndSet(false, true)) return;
             main.removeCallbacks(timeout);
@@ -451,11 +463,15 @@ final class HomeTransitionController {
             } finally {
                 Log.i("IoncherHook", "Window transition completed; opening=" + candidate.opening() +
                     ", reason=" + reason);
+                OverviewLaunch overview = candidate.overview();
+                boolean waitingForHide = overview != null && !consumed && !callbackDelivered &&
+                    reason == TransitionLease.Reason.FINISHED && group.handoff == null &&
+                    overview.finishAfterCommit(finishTransaction, frameExecutor);
                 if (!consumed && !callbackDelivered) {
                     try { acknowledge(); }
                     catch (ReflectiveOperationException error) { Log.e("IoncherHook", "Shell completion failed", error); }
                 }
-                if (candidate.overview() != null) candidate.overview().finish();
+                if (overview != null && !waitingForHide) overview.finish();
                 wrapper.release();
                 for (Backdrop backdrop : backdrops) backdrop.wrapper().release();
                 if (blurLayer != null) blurLayer.release();

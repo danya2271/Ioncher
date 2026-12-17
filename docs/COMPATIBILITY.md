@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-15. Version 0.1.38-dev, protocol 23, versionCode 40.
+Updated: 2026-12-17. Version 0.1.39-dev, protocol 23, versionCode 41.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,28 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.38 — expand a recent-task card into the live app
+## Current 0.1.39 — overview exit and pinned shortcuts
+
+On return to HOME, the launcher waits for the transparent overview window and
+restored desktop to submit their final buffers before dismissing the dialog.
+The existing 240 ms ViewRoot fallback bounds this wait. When opening a task
+from a card, Shell still gets its finish callback immediately. The launcher
+releases the overview on commit of the transaction hiding HOME, with a 160 ms
+fallback. Cancellation and gesture handoff do not wait for this commit.
+
+The default HOME handles Android's `CONFIRM_PIN_SHORTCUT` request with user
+confirmation. Shortcut tiles use the profile serial, package and opaque ID,
+keep their workspace cell, and launch via `LauncherApps.startShortcut` without
+resuming the package's main task. The context menu supports published dynamic
+and manifest shortcuts. This needs shortcut host permission, not root or the
+SystemUI bridge. The bridge protocol remains 23.
+
+AOSP Android 14 x86_64 was tested with a separate shortcut publisher, not the
+actual ProxGram action. Work-profile and OEM pin flows, Android 15–17, physical
+LSPosed timing and whether every display is free of a last-frame flash remain
+unverified. Private Space shortcuts are not supported.
+
+## 0.1.38 — expand a recent-task card into the live app
 
 Selecting a supported fullscreen task from overview opens its real WMShell leash
 from the tapped card's current screen bounds and corner radius. It stays opaque

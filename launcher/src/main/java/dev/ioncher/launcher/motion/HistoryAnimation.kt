@@ -23,6 +23,7 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
         @Volatile var active = false
         var backdrop: ((Boolean, Float) -> Unit)? = null
         var backdropReturning: (() -> Unit)? = null
+        var exitFrame: ((() -> Unit) -> Unit)? = null
     }
     private val main = Handler(Looper.getMainLooper())
     private var id = 0L
@@ -75,7 +76,10 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
     private fun settle(current: Long, show: Boolean) {
         if (current != token || session == null || pendingAction) return
         destination = if (show) Protocol.GESTURE_RECENTS else Protocol.GESTURE_CANCEL
-        if (!show) { RecentsAnimation.host?.returningHome(); backdropReturning?.invoke() }
+        if (!show) {
+            pendingAction = true
+            RecentsAnimation.host?.returningHome(); backdropReturning?.invoke()
+        }
         val start = progress
         val end = if (show) 1f else 0f
         motion?.close()
@@ -85,7 +89,12 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
                 RecentsAnimation.host?.progress(progress)
                 RecentsAnimation.environment?.invoke(progress)
                 backdrop?.invoke(true, progress)
-                if (!show && fraction == 1f) closeCurrent(true)
+                if (!show && fraction == 1f) {
+                    // Dismissing in this Choreographer callback would discard the final
+                    // transparent dialog buffer before ViewRoot has submitted it.
+                    val finish = { if (current == token && session != null) closeCurrent(true) }
+                    exitFrame?.invoke(finish) ?: finish()
+                }
             }
         }
         motion?.start(320, if (show) dev.ioncher.bridge.NativeMotion::quadratic else MotionTiming::window)
@@ -148,8 +157,8 @@ class HistoryAnimation(private val authenticate: () -> Unit) {
         motion?.close(); motion = null
         requested.clear(); ids = emptySet(); pendingAction = false
         if (active) {
-            backdrop?.invoke(false, 0f)
             RecentsAnimation.host?.hide(); RecentsAnimation.environment?.invoke(0f)
+            backdrop?.invoke(false, 0f)
             active = false
         }
         if (notify && previous != null) runCatching { previous.finish(previousId) }
