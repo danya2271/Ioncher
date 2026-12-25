@@ -44,6 +44,34 @@ public class ShortcutWorkspaceTest {
         assertFalse(store.getFolders().containsKey(folder));
         assertEquals(List.of("second", "other", "first", "last", "hidden"), store.getHome());
     }
+    @Test public void missingSystemPinsUseFreeCellsWithoutMovingOtherTiles() {
+        var target = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        var prefs = target.getSharedPreferences("orphan-pin-test", Context.MODE_PRIVATE);
+        var context = new ContextWrapper(target) {
+            @Override public SharedPreferences getSharedPreferences(String name, int mode) { return prefs; }
+        };
+        prefs.edit().clear().apply();
+        try {
+            var store = new WorkspaceStore(context);
+            var existing = new ShortcutKey(0, "test.app", "already-there");
+            var missing = new ShortcutKey(0, "test.app", "chat:inbox");
+            var other = new ShortcutKey(0, "test.app", "second-chat");
+            var unavailable = new ShortcutKey(10, "test.app", "chat:inbox");
+            store.setHome(new ArrayList<>(List.of("first", WorkspacePlacement.EMPTY,
+                unavailable.getKey(), existing.getKey())));
+            store.save();
+            var systemPins = List.of(existing, missing, missing, other);
+            store.restoreMissingPins(systemPins);
+            var expected = List.of("first", missing.getKey(), unavailable.getKey(), existing.getKey(), other.getKey());
+            assertEquals(expected, new WorkspaceStore(context).getHome());
+            store.restoreMissingPins(systemPins);
+            assertEquals(expected, store.getHome());
+            store.removeShortcut(missing);
+            store.restoreMissingPins(List.of(existing, other));
+            assertEquals(List.of("first", WorkspacePlacement.EMPTY, unavailable.getKey(), existing.getKey(), other.getKey()),
+                new WorkspaceStore(context).getHome());
+        } finally { prefs.edit().clear().apply(); }
+    }
     @Test public void pinUsesEmptySlotSurvivesReloadAndUninstallIsProfileScoped() {
         var target = InstrumentationRegistry.getInstrumentation().getTargetContext();
         var prefs = target.getSharedPreferences("shortcut-test-workspace", Context.MODE_PRIVATE);

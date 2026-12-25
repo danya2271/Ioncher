@@ -138,7 +138,7 @@ class HomeActivity : Activity() {
     }
     private val callbacks = object : LauncherApps.Callback() {
         override fun onShortcutsChanged(packageName: String, shortcuts: List<ShortcutInfo>, user: UserHandle) {
-            if (store.home.any { ShortcutKey.parse(it)?.packageName == packageName }) reload()
+            if (shortcuts.any { it.isPinned } || store.home.any { ShortcutKey.parse(it)?.packageName == packageName }) reload()
         }
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
             val serial = runCatching { repository.profileSerial(user) }.getOrNull()
@@ -322,10 +322,9 @@ class HomeActivity : Activity() {
     private fun reload() {
         if (isDestroyed) return
         val token = ++generation
-        val workspace = store.home.toList()
         executor.execute {
             val loaded = runCatching { repository.load() }
-            val shortcuts = runCatching { repository.loadPinned(workspace) }.getOrDefault(emptyMap())
+            val shortcuts = runCatching { repository.loadPinned() }.getOrDefault(emptyMap())
             main.post {
                 if (isDestroyed || token != generation) return@post
                 if (drag != null) { reloadAfterDrag = true; return@post }
@@ -334,6 +333,7 @@ class HomeActivity : Activity() {
                     pinned = shortcuts
                     recentsPanel.labels(it.associate { app -> app.component.packageName to app.label })
                     store.initialize(it)
+                    store.restoreMissingPins(shortcuts.values.map { entry -> entry.identity })
                     renderDesktop()
                     renderDrawer()
                     displayPendingPin()
@@ -1075,7 +1075,8 @@ class HomeActivity : Activity() {
                 repository.launcherApps.getShortcuts(
                     LauncherApps.ShortcutQuery().setPackage(app.component.packageName)
                         .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
-                            LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST), app.user
+                            LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                            LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED), app.user
                 ).orEmpty().filter { it.isEnabled }.take(5).mapNotNull { repository.shortcutEntry(it) }
             } else emptyList()
         }.getOrDefault(emptyList())
@@ -1400,6 +1401,7 @@ class HomeActivity : Activity() {
     @Deprecated("Platform widget consent uses activity results")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 10 && resultCode == RESULT_OK) reload()
         if (requestCode !in 20..21 || pendingWidget < 0) return
         if (resultCode != RESULT_OK) { cancelWidget(); return }
         if (requestCode == 20) {

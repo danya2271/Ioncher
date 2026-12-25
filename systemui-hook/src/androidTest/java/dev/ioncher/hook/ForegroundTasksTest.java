@@ -55,6 +55,17 @@ public class ForegroundTasksTest {
         assertNull(ForegroundTasks.select(List.of(app)));
         assertNull(ForegroundTasks.select(java.util.Collections.nCopies(32,app)));
     }
+    @Test public void cappedInventoryStillHasAnAuthoritativeFocusedTask() throws Exception {
+        var focused = task(90, 1, 1, "test.settings", true);
+        var other = task(10, 1, 1, "test.chat", false);
+        var inventory = new java.util.ArrayList<ActivityManager.RunningTaskInfo>(
+            java.util.Collections.nCopies(32, other));
+        inventory.set(2, task(20, 2, 1, "test.pip", true));
+        inventory.set(4, focused);
+        assertSame(focused, ForegroundTasks.select(inventory));
+        inventory.add(other);
+        assertNull(ForegroundTasks.select(inventory));
+    }
     @Test public void unknownActivityOrTaskDoesNotJoinLaunch() throws Exception {
         var context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         var info=new ActivityInfo();info.flags=0;

@@ -51,6 +51,22 @@ class WorkspaceStore(context: Context) {
         saveHome()
         return true
     }
+    /** Additive repair: never delete or reuse an unavailable profile's reserved cell. */
+    fun restoreMissingPins(pins: Collection<ShortcutKey>) {
+        if (pins.isEmpty()) return
+        val known = home.toHashSet()
+        var next = 0
+        var changed = false
+        for (pin in pins) {
+            val key = pin.key
+            if (!known.add(key)) continue
+            while (next < home.size && home[next] != WorkspacePlacement.EMPTY) next++
+            if (next >= 4096) break
+            if (next == home.size) home.add(key) else home[next] = key
+            changed = true
+        }
+        if (changed) saveHome()
+    }
     fun placeVisible(visible: List<String>, key: String, cell: Int, folder: String? = null): Boolean {
         if (cell !in 0..4095 || visible.size > 4096 ||
             (key !in visible && visible.size == 4096 && WorkspacePlacement.EMPTY !in visible)) return false

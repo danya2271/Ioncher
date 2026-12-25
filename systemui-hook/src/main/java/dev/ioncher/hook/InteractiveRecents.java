@@ -309,6 +309,16 @@ final class InteractiveRecents {
     void homeProgress(long id, float progress, int destination) {
         if (history != null) history.progress(id, progress, destination);
     }
+    // A fresh monitor DOWN proves the previous single-touch stream ended. Retargeting
+    // can reuse a session ID, so only abandon the exact drag that lost its terminal event.
+    void abandonProviderDrag(long app, long home, long down, IBinder lifetime) {
+        if (home != 0 && history != null) history.abandonDrag(home);
+        Session session = active;
+        if (app == 0 || session == null || session.id != app || session.lifetime != lifetime ||
+            session.gestureDownAt != down || session.destination != Protocol.GESTURE_DRAG || session.done.get()) return;
+        session.endReason = "input-replaced";
+        session.finish(false);
+    }
     boolean canQuickSwitch() { return active == null && history != null && !history.active() && history.allowed(); }
     boolean historyActive() { return history != null && history.active(); }
     void quickSwitch(int direction) { if (canQuickSwitch()) history.quickSwitch(direction); }
@@ -967,7 +977,14 @@ final class InteractiveRecents {
                     if (type == 2 && Protocol.LAUNCHER_PACKAGE.equals(task.baseActivity.getPackageName())) continue;
                     LaunchJoin request = launchJoins.values().stream().filter(value -> value.matches(task, now))
                         .min(java.util.Comparator.comparingLong(LaunchJoin::uptime)).orElse(null);
-                    if (request == null || target != null) throw new IllegalStateException("Ambiguous opening tasks");
+                    if (request == null) {
+                        // A notification or Settings can open while our gesture is in flight.
+                        // Do not adopt that task or reorder HOME over it.
+                        endReason = "external-launch";
+                        finish(false);
+                        return;
+                    }
+                    if (target != null) throw new IllegalStateException("Ambiguous opening tasks");
                     target = candidate; info = task; pending = request;
                 }
                 if (pending == null) return; // Shell only reported HOME, no app to adopt yet.
@@ -1467,8 +1484,9 @@ final class InteractiveRecents {
             if (!done.compareAndSet(false, true)) return;
             resolveResume(!home && ("shell-reopen-commit".equals(endReason) ||
                 "shell-reopen-fallback".equals(endReason)));
-            access.executor.execute(() -> {
-                if (home && homeIconEndpoint && homeIcons != null && !shellCancelled.get()) {
+            access.enqueueFinish(() -> {
+                if (cleaned.get() || shellCancelled.get()) return;
+                if (home && homeIconEndpoint && homeIcons != null) {
                     // done prevents further surface frames. Keep terminal artwork alive
                     // until the revealed HOME icon is submitted, then finish Shell once.
                     homeIcons.handoff(() -> finishOnShell(home, after));

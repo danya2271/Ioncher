@@ -105,7 +105,12 @@ final class ProviderInput {
                 return;
             }
             int action = motion.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) returnTap = 0;
+            if (action == MotionEvent.ACTION_DOWN) {
+                if (gesture != 0 || homeGesture != 0)
+                    recents.abandonProviderDrag(gesture, homeGesture, down, lifetime);
+                gesture = homeGesture = returnTap = 0;
+                pending = horizontal = false;
+            }
             if (returnTap != 0) {
                 int routedAction = motion.getPointerCount() == 1 ? action : MotionEvent.ACTION_CANCEL;
                 recents.overviewLocal(returnTap, routedAction, motion.getX(), motion.getY(),

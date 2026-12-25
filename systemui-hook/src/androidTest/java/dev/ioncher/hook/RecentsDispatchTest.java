@@ -4,6 +4,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.ArrayDeque;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
@@ -49,6 +50,24 @@ public class RecentsDispatchTest {
         });
         try { assertTrue(done.await(2,TimeUnit.SECONDS)); if(failure.get()!=null) throw new AssertionError(failure.get()); }
         finally { thread.quitSafely(); thread.join(1000); }
+    }
+    @Test public void finishCannotReenterShellBeforeTheIncomingMergeIsRecorded() throws Exception {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var shell = new Handler(Looper.getMainLooper());
+        var access = new RecentsAccess();
+        access.executor = action -> {
+            if (Looper.myLooper() == shell.getLooper()) action.run();
+            else if (!shell.post(action)) throw new IllegalStateException("Test looper stopped");
+        };
+        capture(access, access.executor, shell.getLooper());
+        var order = new java.util.ArrayList<String>();
+        instrumentation.runOnMainSync(() -> {
+            // Same-process onTasksAppeared arrives before onMerged records the incoming transition.
+            access.execute(() -> access.enqueueFinish(() -> order.add("finish")));
+            order.add("merged");
+            assertEquals(java.util.List.of("merged"), order);
+        });
+        instrumentation.runOnMainSync(() -> assertEquals(java.util.List.of("merged", "finish"), order));
     }
     @Test public void foreignCallerRemainsOnTheCapturedShellQueue() throws Exception {
         HandlerThread thread=new HandlerThread("ShellForeignDispatchTest"); thread.start();

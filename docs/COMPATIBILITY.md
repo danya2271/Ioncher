@@ -1,6 +1,6 @@
 # Compatibility and Trebuchet feature tracking
 
-Updated: 2026-12-17. Version 0.1.40-dev, protocol 24, versionCode 42.
+Updated: 2026-12-25. Version 0.1.41-dev, protocol 24, versionCode 43.
 Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overlay together.
 
 | Target | Build target | Standalone input handoff | Actual LSPosed gestures |
@@ -11,7 +11,29 @@ Minimum SDK 34, target/compile SDK 37. Update launcher, hook, provider and overl
 | Android 17 / API 37 | compile target | modern overview contract candidate; Launcher3 teardown runtime unverified | unverified |
 | HyperOS / ColorOS / other OEM | no guarantee | unknown layouts keep stock | no OEM bypass |
 
-## Current 0.1.40 — workspace dragging, shortcut placement and animation
+## Current 0.1.41 — interrupted gestures and missing shortcut tiles
+
+The Shell recents runner can receive `onTasksAppeared` midway through a merge.
+When an unrelated app opens (e.g. Settings from Quick Settings), Ioncher leaves
+that task to Android and queues controller completion behind the current Shell
+callback. Frame delivery still runs inline on the proven Shell thread. A fresh
+monitor DOWN clears an abandoned drag, not a released or retargeted gesture.
+At the 32-task query limit the adapter accepts an explicitly focused, eligible
+fullscreen task; it does not guess from visibility on a truncated list.
+
+HOME now reads its own Android pins even if the workspace has no shortcut keys.
+Missing keys fill empty cells before extending the workspace, without moving
+existing tiles or discarding unavailable profile slots. Pinned-only actions are
+also eligible for the app menu. This cannot recover shortcuts Android no longer
+lists for Ioncher, another launcher's pins, or an app's internal “already added”
+flag. Private Space remains unsupported.
+
+AOSP Android 14 x86_64 reproduced the stuck controller and the missing tile.
+The reported physical SystemUI restart has no device crash trace yet. Physical
+LSPosed injection, OEM merge ordering, Android 15–17, work profiles and the real
+ProxGram publisher are unverified.
+
+## 0.1.40 — workspace dragging, shortcut placement and animation
 
 A stationary long press opens an in-window menu. Moving past the system touch
 slop dismisses it and transfers the same gesture to the workspace. Existing

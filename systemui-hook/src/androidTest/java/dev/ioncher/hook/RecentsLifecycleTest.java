@@ -201,9 +201,35 @@ public class RecentsLifecycleTest {
         });
         main(() -> assertNull(get(fixture[0].interactive, "active")));
     }
-    @Test public void shellStartsDuringDragBeforePipEligibilityIsKnown() {
+    @Test public void freshDownOnlyReleasesTheMatchingAbandonedProviderDrag() {
+        Fixture[] fixture = new Fixture[1];
         main(() -> {
-            Fixture f = new Fixture(); f.readyToStart();
+            Fixture f = fixture[0] = new Fixture();
+            f.attachController();
+            var owner = new android.os.Binder();
+            set(f.session, "lifetime", owner);
+            set(f.session, "gestureDownAt", 900L);
+            f.interactive.abandonProviderDrag(41, 0, 900, owner);
+            f.interactive.abandonProviderDrag(42, 0, 899, owner);
+            f.interactive.abandonProviderDrag(42, 0, 900, new android.os.Binder());
+            set(f.session, "destination", dev.ioncher.bridge.Protocol.GESTURE_HOME);
+            f.interactive.abandonProviderDrag(42, 0, 900, owner);
+            f.drain();
+            assertEquals(0, f.finishes);
+            set(f.session, "destination", dev.ioncher.bridge.Protocol.GESTURE_DRAG);
+            f.interactive.abandonProviderDrag(42, 0, 900, owner);
+            f.interactive.abandonProviderDrag(42, 0, 900, owner);
+            f.drain();
+            assertEquals(1, f.finishes);
+            assertFalse(f.finishedHome);
+            assertEquals("input-replaced", get(f.session, "endReason"));
+        });
+        main(() -> assertNull(get(fixture[0].interactive, "active")));
+    }
+    @Test public void shellStartsDuringDragBeforePipEligibilityIsKnown() {
+        Fixture[] fixture = new Fixture[1];
+        main(() -> {
+            Fixture f = fixture[0] = new Fixture(); f.readyToStart();
             call(f.session,"start",new Class<?>[0]);
             assertFalse("Shell startup was deferred until release", f.queue.isEmpty());
             f.drain();
@@ -211,8 +237,17 @@ public class RecentsLifecycleTest {
             assertEquals(dev.ioncher.bridge.Protocol.GESTURE_DRAG,get(f.session,"destination"));
             assertFalse(((java.util.concurrent.atomic.AtomicBoolean)get(f.session,"done")).get());
             f.requestFinish(); f.drain();
-            assertEquals(1,f.pending.cancels); assertEquals(0,f.finishes);
+            // start() captured this looper as Shell. Never cancel inside its current dispatch.
+            assertEquals(0, f.pending.cancels);
+            assertSame(f.session, get(f.interactive, "active"));
         });
+        main(() -> {
+            Fixture f = fixture[0];
+            f.drain();
+            assertEquals(1, f.pending.cancels);
+            assertEquals(0, f.finishes);
+        });
+        main(() -> assertNull(get(fixture[0].interactive, "active")));
     }
     @Test public void autoPipHomeFinishesTheOwnedControllerWithUserLeaveExactlyOnce() {
         Fixture[] fixture = new Fixture[1];

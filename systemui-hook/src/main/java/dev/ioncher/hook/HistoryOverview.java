@@ -113,6 +113,11 @@ final class HistoryOverview {
         session.progress = Math.max(0, Math.min(1, value)); session.destination = destination;
         if (session.published) client.historyProgress(id, session.progress, destination);
     }
+    void abandonDrag(long id) {
+        Session session = active;
+        if (session != null && session.id == id && session.destination == Protocol.GESTURE_DRAG)
+            session.close();
+    }
     boolean show(boolean toggle) {
         if (active != null) { if (toggle) active.close(); return true; }
         long id = begin();

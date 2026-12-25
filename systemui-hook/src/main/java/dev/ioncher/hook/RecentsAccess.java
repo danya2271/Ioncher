@@ -32,6 +32,19 @@ final class RecentsAccess {
             android.os.Looper.myLooper() == owner.looper()) action.run();
         else shell.execute(action);
     }
+    /** Unlike frame dispatch, controller completion must never re-enter Shell's ready queue.
+     * HandlerExecutor can run inline on its own looper. In particular onTasksAppeared runs
+     * after releaseAnimSurfaces but BEFORE onMerged has removed the incoming transition.
+     */
+    void enqueueFinish(Runnable action) {
+        Executor shell = executor;
+        ShellThread owner = shellThread;
+        if (owner != null && shell == owner.executor() && owner.looper() != null &&
+            android.os.Looper.myLooper() == owner.looper()) {
+            if (!new android.os.Handler(owner.looper()).post(action))
+                throw new java.util.concurrent.RejectedExecutionException("Shell looper stopped");
+        } else shell.execute(action);
+    }
     void handoff(IBinder runner, GestureHandoff value) {
         if (handoffs.size() >= 1) throw new IllegalStateException("Gesture handoff already pending");
         handoffs.put(runner, value);

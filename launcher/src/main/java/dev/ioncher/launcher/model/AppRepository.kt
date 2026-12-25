@@ -85,19 +85,19 @@ class AppRepository(private val context: Context) {
         if (pkg != null) query.setPackage(pkg)
         return launcherApps.getShortcuts(query, user)
     }
-    fun loadPinned(home: List<String>): Map<String, ShortcutEntry> {
-        val wanted = home.mapNotNull(ShortcutKey::parse).toSet()
-        if (wanted.isEmpty() || !launcherApps.hasShortcutHostPermission()) return emptyMap()
+    /** Android may have committed the pin before HOME saved its workspace. Query only
+     * this launcher's pins (not FLAG_MATCH_PINNED_BY_ANY_LAUNCHER), even on an empty grid. */
+    fun loadPinned(): Map<String, ShortcutEntry> {
+        if (!launcherApps.hasShortcutHostPermission()) return emptyMap()
         val result = mutableMapOf<String, ShortcutEntry>()
         for (user in launcherApps.profiles) {
-            val serial = profileSerial(user) ?: continue
-            if (wanted.none { it.serial == serial }) continue
+            val serial = runCatching { profileSerial(user) }.getOrNull() ?: continue
             // A locked profile must not prevent the rest of HOME from loading.
             for (info in runCatching { pinned(user) }.getOrNull().orEmpty()) {
-                val key = runCatching { ShortcutKey(serial, info.`package`, info.id) }.getOrNull() ?: continue
-                if (key !in wanted || info.userHandle != user) continue
+                if (result.size >= 4096) return result
+                if (!info.isPinned || info.userHandle != user) continue
                 val entry = runCatching { shortcutEntry(info) }.getOrNull() ?: continue
-                result[key.key] = entry
+                if (entry.identity.serial == serial) result[entry.identity.key] = entry
             }
         }
         return result

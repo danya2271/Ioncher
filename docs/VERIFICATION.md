@@ -1,4 +1,34 @@
-# Verification — 2026-12-17
+# Verification — 2026-12-25
+
+## 0.1.41-dev / protocol 24 / versionCode 43
+
+Command: `ANDROID_SERIAL=emulator-5580 ./build.sh --device-tests`.
+Full output: ignored `out/stability/full-build.log`.
+
+* Native CTest **6/6**; JVM: launcher **37**, bridge **54**, hook **33 legacy + 33 modern**.
+* Android 14 x86_64 instrumentation: launcher **75/75**, hook **128/128**,
+  provider **2/2** (**205 total**). Coverage includes deferred completion on an
+  inline executor, cancellation after the callback returns, abandoned input,
+  focused tasks at the query cap and profile-scoped pin repair.
+* On 0.1.40 the live Shell fixture launched Settings while a Clock gesture was
+  still active. The controller finished inside the task-appearance callback;
+  Shell tried to reuse an already released transition root and admission stayed
+  blocked. On 0.1.41 both direct launch during a drag and tapping the expanded
+  Quick Settings gear over an artificially interrupted session ended with
+  `external-launch`. Each subsequent HOME swipe reached `shell-home-commit`.
+  SystemUI kept the same PID across the scenarios, temporary layers cleared and
+  stock input was restored. Logs: ignored `out/stability/before-runtime.log` and
+  `out/stability/final-shade-runtime.log`. This did not reproduce a phone reboot
+  or establish the cause of the reported physical SystemUI restart.
+* A test publisher pinned `proxgram.chats`. Reinstating only the pre-pin grid
+  left Android's pin intact but invisible on 0.1.40. With the new launcher the
+  missing tile appeared at index 12, launched the chat activity, survived a
+  restart without duplication and stayed gone after explicit removal. Logs:
+  ignored `out/stability/orphan.log` and `out/stability/pin-test.log`.
+* Installer checks **11/11**, Android lint, both hook variants, signing,
+  alignment, KernelSU payloads and checksums passed.
+* ZIP: `dist/Ioncher-0.1.41-dev-kernelsu.zip` (**5,120,361 bytes**), SHA-256
+  `0ea4ac364b01568448106e6a0cd1ba153076fd82e81fcef121f8869914452e23`.
 
 ## 0.1.40-dev / protocol 24 / versionCode 42
 
